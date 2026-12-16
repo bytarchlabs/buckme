@@ -108,7 +108,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
               decoration: BoxDecoration(
                 color: AppTheme.card,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: widget.color.withOpacity( 0.4)),
+                border: Border.all(color: widget.color.withValues(alpha: 0.4)),
                 boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 20, offset: Offset(0, 8))],
               ),
               child: Row(
@@ -117,7 +117,7 @@ class _ToastState extends State<_Toast> with SingleTickerProviderStateMixin {
                     width: 36,
                     height: 36,
                     decoration: BoxDecoration(
-                      color: widget.color.withOpacity( 0.15),
+                      color: widget.color.withValues(alpha: 0.15),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(widget.icon, color: widget.color, size: 20),

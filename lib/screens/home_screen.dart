@@ -139,7 +139,7 @@ class _CheckingCard extends StatelessWidget {
               child: Text(
                 'b',
                 style: TextStyle(
-                  color: Colors.white.withOpacity( 0.08),
+                  color: Colors.white.withValues(alpha: 0.08),
                   fontSize: 180,
                   fontWeight: FontWeight.w900,
                   fontStyle: FontStyle.italic,
@@ -262,7 +262,7 @@ class _SavingsCard extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: AppTheme.savings.withOpacity( 0.12),
+                  color: AppTheme.savings.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Icon(Icons.lock, color: AppTheme.savings),
@@ -280,7 +280,7 @@ class _SavingsCard extends StatelessWidget {
                 width: 56,
                 height: 56,
                 decoration: BoxDecoration(
-                  color: AppTheme.primary.withOpacity( 0.12),
+                  color: AppTheme.primary.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(28),
                 ),
                 child: const Center(
@@ -370,7 +370,7 @@ class _SettingsCard extends StatelessWidget {
               width: 44,
               height: 44,
               decoration: BoxDecoration(
-                color: AppTheme.primary.withOpacity( 0.12),
+                color: AppTheme.primary.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(Icons.settings, color: AppTheme.primary),
@@ -409,7 +409,7 @@ class _SpendingCard extends StatelessWidget {
           children: [
             Container(
               width: 44, height: 44,
-              decoration: BoxDecoration(color: AppTheme.primary.withOpacity( 0.12), borderRadius: BorderRadius.circular(12)),
+              decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
               child: const Icon(Icons.pie_chart_outline, color: AppTheme.primary),
             ),
             const SizedBox(width: 12),
@@ -452,7 +452,7 @@ class _AtmCard extends StatelessWidget {
                 width: 40,
                 height: 40,
                 decoration: BoxDecoration(
-                  color: AppTheme.primary.withOpacity( 0.12),
+                  color: AppTheme.primary.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: const Icon(Icons.atm, color: AppTheme.primary),

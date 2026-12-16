@@ -290,7 +290,7 @@ class _BankPage extends StatelessWidget {
             decoration: BoxDecoration(
               color: AppTheme.card,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppTheme.primary.withOpacity( 0.3)),
+              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
             ),
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
@@ -349,7 +349,7 @@ class _SuccessPage extends StatelessWidget {
             width: 100,
             height: 100,
             decoration: BoxDecoration(
-              color: AppTheme.savings.withOpacity( 0.15),
+              color: AppTheme.savings.withValues(alpha: 0.15),
               shape: BoxShape.circle,
             ),
             child: const Icon(Icons.check_rounded, color: AppTheme.savings, size: 56),

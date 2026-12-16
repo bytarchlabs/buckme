@@ -26,7 +26,6 @@ class _AtmScreenState extends State<AtmScreen> {
   StreamSubscription<List<ConnectivityResult>>? _connSub;
   Atm? _selected;
   List<LatLng> _route = [];
-  bool _routing = false;
   bool _online = true;
 
   @override
@@ -133,13 +132,11 @@ class _AtmScreenState extends State<AtmScreen> {
   Future<void> _showRoute(Atm atm) async {
     setState(() {
       _selected = atm;
-      _routing = true;
       _route = [];
     });
     final route = await RoutingService.getRoute(_userLatLng, LatLng(atm.lat, atm.lng));
     if (mounted) setState(() {
       _route = route;
-      _routing = false;
     });
   }
 
@@ -171,7 +168,7 @@ class _AtmScreenState extends State<AtmScreen> {
                             width: 40,
                             height: 40,
                             decoration: BoxDecoration(
-                              color: AppTheme.primary.withOpacity( 0.12),
+                              color: AppTheme.primary.withValues(alpha: 0.12),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: const Icon(Icons.account_balance, color: AppTheme.primary),
@@ -272,7 +269,7 @@ class _AtmScreenState extends State<AtmScreen> {
                                       width: 36,
                                       height: 36,
                                       decoration: BoxDecoration(
-                                        color: AppTheme.savings.withOpacity( 0.12),
+                                        color: AppTheme.savings.withValues(alpha: 0.12),
                                         borderRadius: BorderRadius.circular(10),
                                       ),
                                       child: const Icon(Icons.atm, color: AppTheme.savings, size: 18),
@@ -321,7 +318,7 @@ class _DetailCard extends StatelessWidget {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: AppTheme.savings.withOpacity( 0.12),
+                  color: AppTheme.savings.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Icon(Icons.atm, color: AppTheme.savings),

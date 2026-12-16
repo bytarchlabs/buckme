@@ -167,7 +167,7 @@ class _SpendingScreenState extends State<SpendingScreen> {
                     color: AppTheme.card,
                     child: ListTile(
                       leading: CircleAvatar(
-                        backgroundColor: AppTheme.primary.withOpacity( 0.15),
+                        backgroundColor: AppTheme.primary.withValues(alpha: 0.15),
                         child: Icon(Icons.arrow_upward, color: AppTheme.primary),
                       ),
                       title: Text(t.title, style: const TextStyle(fontWeight: FontWeight.w600, color: AppTheme.textDark)),
