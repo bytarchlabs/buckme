@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/services/bytarch_client.dart';
 
 class CloudReceiptResult {
   final String? merchant;
@@ -12,8 +13,7 @@ class CloudReceiptResult {
 }
 
 class CloudOcrService {
-  static const String endpoint = 'https://portal.bytarch.com/v1/chat/completions';
-  static const String clientHeader = 'buckme-savings/1.0 (flutter-android)';
+  static const String endpoint = BytArchClient.chatEndpoint;
 
   static Future<CloudReceiptResult> extract(String ocrText) async {
     final apiKey = AppData.instance.apiKey;
@@ -41,11 +41,7 @@ $ocrText''';
 
     final resp = await http.post(
       Uri.parse(endpoint),
-      headers: {
-        'Authorization': 'Bearer $apiKey',
-        'Content-Type': 'application/json',
-        'X-Client': clientHeader,
-      },
+      headers: BytArchClient.headers(apiKey, json: true),
       body: body,
     );
 

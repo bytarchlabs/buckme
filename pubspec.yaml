@@ -34,18 +34,23 @@ flutter:
   assets:
     - assets/icons/
     - assets/icon.jpg
+    - assets/icon_foreground.png
+    - assets/icon_launcher.png
+    - assets/icon_splash.png
     - assets/data/bus_schedules.json
+    - assets/data/bus_locations.json
 
 flutter_launcher_icons:
   android: true
   ios: false
-  image_path: "assets/icon.jpg"
+  image_path: "assets/icon_launcher.png"
   adaptive_icon_background: "#6B21A8"
-  adaptive_icon_foreground: "assets/icon.jpg"
+  adaptive_icon_foreground: "assets/icon_foreground.png"
+  adaptive_icon_foreground_inset: 0
 
 flutter_native_splash:
   color: "#000000"
-  image: assets/icon.jpg
+  image: assets/icon_splash.png
   android: true
   ios: false
   web: false

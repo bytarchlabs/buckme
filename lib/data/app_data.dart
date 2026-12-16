@@ -23,7 +23,6 @@ class AppData extends ChangeNotifier {
   double _checkingBalance = 0.0;
   double _savingsBalance = 0.0;
   double _savingsGoal = 0.0;
-  double _checkingLimit = 100000.0;
 
   String _apiKey = '';
   String _apiModel = '';
@@ -39,7 +38,6 @@ class AppData extends ChangeNotifier {
   double get checkingBalance => _checkingBalance;
   double get savingsBalance => _savingsBalance;
   double get savingsGoal => _savingsGoal;
-  double get checkingLimit => _checkingLimit;
 
   String get apiKey => _apiKey;
   String get apiModel => _apiModel;
@@ -68,7 +66,6 @@ class AppData extends ChangeNotifier {
     _checkingBalance = (_prefs!.getDouble('checking_balance') ?? 0.0);
     _savingsBalance = (_prefs!.getDouble('savings_balance') ?? 0.0);
     _savingsGoal = (_prefs!.getDouble('savings_goal') ?? 0.0);
-    _checkingLimit = (_prefs!.getDouble('checking_limit') ?? 100000.0);
 
     _apiKey = _prefs!.getString('cloud_api_key') ?? '';
     _apiModel = _prefs!.getString('cloud_api_model') ?? '';
@@ -121,12 +118,6 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setCheckingLimit(double v) async {
-    _checkingLimit = v;
-    await _prefs!.setDouble('checking_limit', v);
-    notifyListeners();
-  }
-
   Future<void> setApiKey(String v) async {
     _apiKey = v;
     await _prefs!.setString('cloud_api_key', v);
@@ -164,7 +155,6 @@ class AppData extends ChangeNotifier {
     _checkingBalance = 0.0;
     _savingsBalance = 0.0;
     _savingsGoal = 0.0;
-    _checkingLimit = 100000.0;
     _apiKey = '';
     _apiModel = '';
     _cloudOcr = false;

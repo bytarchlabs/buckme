@@ -1,9 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/models/bus_route.dart';
 import 'package:buckme_savings/services/bus_schedule_service.dart';
+import 'package:buckme_savings/services/bus_location_service.dart';
+import 'package:buckme_savings/services/routing_service.dart';
+import 'package:buckme_savings/screens/bus_route_map_screen.dart';
 
 class BusScheduleScreen extends StatefulWidget {
   const BusScheduleScreen({super.key});
@@ -33,10 +41,153 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
   String _resultTitle = '';
   List<BusRoute> _results = [];
 
+  // Map / live position state (mirrors the ATM finder experience).
+  final MapController _mapCtrl = MapController();
+  StreamSubscription<Position>? _posSub;
+  Position? _position;
+  String? _locationError;
+  List<BusLocation> _terminals = [];
+  BusRoute? _activeRoute;
+  List<BusLocation> _waypoints = [];
+  List<LatLng> _userRoute = [];
+
+  static const LatLng _belizeCenter = LatLng(17.1899, -88.4976);
+
+  LatLng get _userLatLng => _position == null
+      ? _belizeCenter
+      : LatLng(_position!.latitude, _position!.longitude);
+
   @override
   void initState() {
     super.initState();
     _load();
+    _initLocation();
+  }
+
+  @override
+  void dispose() {
+    _posSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _initLocation() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        if (mounted) setState(() => _locationError = 'Location services are disabled');
+        return;
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        if (mounted) setState(() => _locationError = 'Location permission not granted');
+        return;
+      }
+      final pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.medium);
+      if (!mounted) return;
+      setState(() {
+        _position = pos;
+        _locationError = null;
+      });
+      _posSub?.cancel();
+      _posSub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, distanceFilter: 20),
+      ).listen((p) {
+        if (mounted) setState(() => _position = p);
+      });
+    } catch (_) {
+      if (mounted) setState(() => _locationError = 'Live location unavailable');
+    }
+  }
+
+  double _zoomFor(List<LatLng> points) {
+    if (points.length < 2) return 12;
+    var minLat = points.first.latitude, maxLat = points.first.latitude;
+    var minLng = points.first.longitude, maxLng = points.first.longitude;
+    for (final p in points) {
+      if (p.latitude < minLat) minLat = p.latitude;
+      if (p.latitude > maxLat) maxLat = p.latitude;
+      if (p.longitude < minLng) minLng = p.longitude;
+      if (p.longitude > maxLng) maxLng = p.longitude;
+    }
+    final span = (maxLat - minLat) > (maxLng - minLng)
+        ? maxLat - minLat
+        : maxLng - minLng;
+    if (span > 8) return 5;
+    if (span > 4) return 6;
+    if (span > 2) return 6.8;
+    if (span > 1) return 7.5;
+    if (span > 0.5) return 8.5;
+    if (span > 0.2) return 9.5;
+    if (span > 0.08) return 10.5;
+    return 12;
+  }
+
+  void _focusMap(List<LatLng> points) {
+    if (points.isEmpty) return;
+    final all = [...points];
+    if (_position != null) all.add(_userLatLng);
+    double lat = 0, lng = 0;
+    for (final p in points) {
+      lat += p.latitude;
+      lng += p.longitude;
+    }
+    final center = points.length == 1 ? points.first : LatLng(lat / points.length, lng / points.length);
+    try {
+      _mapCtrl.move(center, _zoomFor(all));
+    } catch (_) {}
+  }
+
+  Future<void> _setWaypoints(List<String> names, {BusRoute? route}) async {
+    final service = BusLocationService.instance;
+    var points = await service.findAll(names);
+    if (points.isEmpty && route != null) {
+      points = await service.findAll([route.origin, route.destination]);
+    }
+    if (!mounted) return;
+    setState(() {
+      _activeRoute = route;
+      _waypoints = points;
+      _userRoute = [];
+    });
+    if (points.isEmpty) {
+      try {
+        _mapCtrl.move(_userLatLng, 8);
+      } catch (_) {}
+      return;
+    }
+    _focusMap(points.map((e) => e.point).toList());
+    if (_position != null) {
+      final target = points.first.point;
+      final path = await RoutingService.getRoute(_userLatLng, target);
+      if (mounted && path.isNotEmpty) setState(() => _userRoute = path);
+    }
+  }
+
+  void _syncMapFromSelection() {
+    final from = _from;
+    final to = _to;
+    if (from != null || to != null) {
+      _setWaypoints([if (from != null) from, if (to != null) to]);
+    } else {
+      setState(() {
+        _activeRoute = null;
+        _waypoints = [];
+        _userRoute = [];
+      });
+      try {
+        _mapCtrl.move(_userLatLng, 8);
+      } catch (_) {}
+    }
+  }
+
+  void _showRouteMap(BusRoute route) {
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => BusRouteMapScreen(route: route, position: _position)),
+    );
   }
 
   Future<void> _load() async {
@@ -50,11 +201,14 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
     final loc = r[0] as BusListResult<List<String>>;
     final comp = r[1] as BusListResult<List<String>>;
     final init = r[2] as BusListResult<List<BusRoute>>;
+    final allLocations = await BusLocationService.instance.all();
+    if (!mounted) return;
     setState(() {
       _locations = loc.data;
       _companies = comp.data;
       _popular = init.data;
       _offline = loc.offline || comp.offline || init.offline;
+      _terminals = allLocations.where((l) => l.kind == 'terminal').toList();
       _loading = false;
     });
   }
@@ -79,6 +233,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       _company = null;
       _depTime = null;
     });
+    _syncMapFromSelection();
   }
 
   Future<void> _search() async {
@@ -123,6 +278,15 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       _error = res.error;
       _resultTitle = hasRoute ? 'Buses from $from to $to' : '$company schedules';
     });
+    if (res.routes.isNotEmpty) {
+      final first = res.routes.first;
+      final names = first.stops.isNotEmpty
+          ? first.stops.map((s) => s.location)
+          : [first.origin, first.destination];
+      _setWaypoints(names, route: first);
+    } else {
+      _syncMapFromSelection();
+    }
     if (res.offline) AppToast.info(context, 'Offline — showing saved schedule data');
     if (res.error != null) {
       AppToast.error(context, res.error!);
@@ -148,6 +312,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
             children: [
               _buildHeader(),
               const SizedBox(height: 12),
+              _buildMap(),
+              const SizedBox(height: 12),
               _buildSearchCard(),
               const SizedBox(height: 18),
               if (_error != null) _buildError(),
@@ -163,7 +329,17 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
                 if (list.isEmpty) _buildEmpty(),
                 ...list.map((r) => Padding(
                       padding: const EdgeInsets.only(bottom: 10),
-                      child: _RouteCard(route: r, onTap: () => _showDetails(r)),
+                      child: _RouteCard(
+                        route: r,
+                        onTap: () => _showDetails(r),
+                        onMap: () {
+                          _showRouteMap(r);
+                          _setWaypoints(
+                            r.stops.isNotEmpty ? r.stops.map((s) => s.location) : [r.origin, r.destination],
+                            route: r,
+                          );
+                        },
+                      ),
                     )),
               ],
             ],
@@ -196,6 +372,172 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
           icon: const Icon(Icons.refresh, color: AppTheme.textMuted),
         ),
       ],
+    );
+  }
+
+  Widget _buildMap() {
+    final waypointPoints = _waypoints.map((e) => e.point).toList();
+    final terminalMarkers = _waypoints.isEmpty
+        ? _terminals.map((t) => Marker(
+            point: t.point,
+            width: 34,
+            height: 34,
+            child: GestureDetector(
+              onTap: () => _setWaypoints([t.name]),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: AppTheme.card,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: AppTheme.primary, width: 2),
+                ),
+                child: const Icon(Icons.directions_bus, color: AppTheme.primary, size: 17),
+              ),
+            ),
+          ))
+        : <Marker>[];
+
+    return Container(
+      height: 240,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.25)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          FlutterMap(
+            mapController: _mapCtrl,
+            options: MapOptions(
+              initialCenter: _userLatLng,
+              initialZoom: _position == null ? 7 : 12,
+              onTap: (_, __) {},
+            ),
+            children: [
+              TileLayer(
+                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                userAgentPackageName: 'com.buckme.savings',
+              ),
+              if (waypointPoints.length > 1)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(points: waypointPoints, color: AppTheme.primary.withValues(alpha: 0.85), strokeWidth: 4),
+                  ],
+                ),
+              if (_userRoute.length > 1)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(points: _userRoute, color: AppTheme.savings, strokeWidth: 4),
+                  ],
+                ),
+              MarkerLayer(
+                markers: [
+                  Marker(
+                    point: _userLatLng,
+                    width: 34,
+                    height: 34,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: AppTheme.primary,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 2),
+                        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 5)],
+                      ),
+                      child: const Icon(Icons.person, color: Colors.white, size: 17),
+                    ),
+                  ),
+                  ...terminalMarkers,
+                  ...List.generate(_waypoints.length, (i) {
+                    final w = _waypoints[i];
+                    final last = i == _waypoints.length - 1;
+                    return Marker(
+                      point: w.point,
+                      width: 36,
+                      height: 36,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          color: last ? AppTheme.savings : AppTheme.primary,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                        child: Center(
+                          child: Text(
+                            '${i + 1}',
+                            style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ),
+                    );
+                  }),
+                ],
+              ),
+            ],
+          ),
+          Positioned(
+            left: 10,
+            top: 10,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(color: const Color(0xAA000000), borderRadius: BorderRadius.circular(10)),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.directions_bus, color: AppTheme.primary, size: 14),
+                  const SizedBox(width: 6),
+                  Text(
+                    _activeRoute != null
+                        ? '${_activeRoute!.company} · ${_waypoints.length} waypoints'
+                        : 'Bus terminals near you',
+                    style: const TextStyle(color: AppTheme.textDark, fontSize: 11, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Positioned(
+            right: 10,
+            top: 10,
+            child: Column(
+              children: [
+                _mapButton(Icons.my_location, 'Recenter', () {
+                  try {
+                    _mapCtrl.move(_userLatLng, 12);
+                  } catch (_) {}
+                }),
+                const SizedBox(height: 6),
+                _mapButton(Icons.fullscreen, 'Full map', () {
+                  if (_activeRoute != null) {
+                    _showRouteMap(_activeRoute!);
+                  } else {
+                    AppToast.info(context, 'Select a route to see its waypoints');
+                  }
+                }),
+              ],
+            ),
+          ),
+          if (_locationError != null)
+            Positioned(
+              left: 10,
+              bottom: 10,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                decoration: BoxDecoration(color: const Color(0xAA000000), borderRadius: BorderRadius.circular(8)),
+                child: Text(_locationError!, style: const TextStyle(color: AppTheme.warning, fontSize: 10)),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _mapButton(IconData icon, String tooltip, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(color: const Color(0xAA000000), borderRadius: BorderRadius.circular(9)),
+        child: Tooltip(message: tooltip, child: Icon(icon, color: AppTheme.textDark, size: 18)),
+      ),
     );
   }
 
@@ -256,18 +598,24 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
             icon: Icons.trip_origin,
             value: _from,
             items: _locations,
-            onChanged: (v) => setState(() => _from = v),
+            onChanged: (v) {
+              setState(() => _from = v);
+              _syncMapFromSelection();
+            },
           ),
           const SizedBox(height: 8),
           Align(
             alignment: Alignment.center,
             child: InkWell(
               borderRadius: BorderRadius.circular(20),
-              onTap: () => setState(() {
-                final tmp = _from;
-                _from = _to;
-                _to = tmp;
-              }),
+              onTap: () {
+                setState(() {
+                  final tmp = _from;
+                  _from = _to;
+                  _to = tmp;
+                });
+                _syncMapFromSelection();
+              },
               child: Container(
                 padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), shape: BoxShape.circle),
@@ -281,7 +629,10 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
             icon: Icons.place_outlined,
             value: _to,
             items: _locations,
-            onChanged: (v) => setState(() => _to = v),
+            onChanged: (v) {
+              setState(() => _to = v);
+              _syncMapFromSelection();
+            },
           ),
           const SizedBox(height: 8),
           _buildDropdown(
@@ -440,7 +791,14 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _RouteDetailsSheet(route: route),
+      builder: (_) => _RouteDetailsSheet(route: route, onMap: () {
+        Navigator.pop(context);
+        _showRouteMap(route);
+        _setWaypoints(
+          route.stops.isNotEmpty ? route.stops.map((s) => s.location) : [route.origin, route.destination],
+          route: route,
+        );
+      }),
     );
   }
 }
@@ -448,8 +806,9 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
 class _RouteCard extends StatelessWidget {
   final BusRoute route;
   final VoidCallback onTap;
+  final VoidCallback onMap;
 
-  const _RouteCard({required this.route, required this.onTap});
+  const _RouteCard({required this.route, required this.onTap, required this.onMap});
 
   @override
   Widget build(BuildContext context) {
@@ -501,6 +860,11 @@ class _RouteCard extends StatelessWidget {
                 ),
                 _timeBlock('ARRIVES', arr ?? '--'),
                 const Spacer(),
+                IconButton(
+                  tooltip: 'Show on map',
+                  icon: const Icon(Icons.map_outlined, color: AppTheme.primary, size: 20),
+                  onPressed: onMap,
+                ),
                 if (route.stops.isNotEmpty)
                   Row(
                     children: [
@@ -542,7 +906,8 @@ class _RouteCard extends StatelessWidget {
 
 class _RouteDetailsSheet extends StatelessWidget {
   final BusRoute route;
-  const _RouteDetailsSheet({required this.route});
+  final VoidCallback onMap;
+  const _RouteDetailsSheet({required this.route, required this.onMap});
 
   Future<void> _call(BuildContext context, String phone) async {
     final cleaned = phone.replaceAll(RegExp(r'[^0-9+]'), '');
@@ -579,6 +944,21 @@ class _RouteDetailsSheet extends StatelessWidget {
                 _header(),
                 const SizedBox(height: 14),
                 _summary(dep, arr, from, to),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: onMap,
+                    icon: const Icon(Icons.map_outlined, size: 18),
+                    label: const Text('View waypoints on map'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppTheme.primary,
+                      side: const BorderSide(color: AppTheme.primary),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
                 const SizedBox(height: 16),
                 if (route.stops.isNotEmpty) _stops(),
                 if (route.notes != null && route.notes!.isNotEmpty) ...[

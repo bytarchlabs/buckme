@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/services/bytarch_client.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -14,6 +15,13 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _notifications = true;
   bool _biometric = false;
+
+  List<BytArchModel> _models = [];
+  bool _loadingModels = false;
+  String? _modelError;
+  final TextEditingController _modelSearch = TextEditingController();
+  bool _sheetInitialized = false;
+  bool _sheetOpen = false;
 
   @override
   Widget build(BuildContext context) {
@@ -76,13 +84,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onChanged: (v) => setState(() => _biometric = v),
             ),
             const SizedBox(height: 8),
-            _Section(title: 'Limits & Goals'),
-            _Tile(
-              icon: Icons.credit_card,
-              title: 'Checking limit',
-              trailing: Text('\$${data.checkingLimit.toStringAsFixed(0)}', style: const TextStyle(color: AppTheme.textMuted)),
-              onTap: () => _editCheckingLimit(context, data),
-            ),
+            _Section(title: 'Goals'),
             _Tile(
               icon: Icons.flag,
               title: 'Savings goal',
@@ -107,7 +109,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: Icons.smart_toy_outlined,
               title: 'Model',
               trailing: Text(data.apiModel.isEmpty ? 'Not set' : data.apiModel, style: const TextStyle(color: AppTheme.textMuted)),
-              onTap: () => _editApiModel(context, data),
+              onTap: () => _selectModel(context, data),
             ),
             const SizedBox(height: 8),
             _Section(title: 'Data'),
@@ -167,58 +169,165 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _editApiModel(BuildContext context, AppData data) async {
-    final ctrl = TextEditingController(text: data.apiModel);
-    final v = await showDialog<String>(
+  void _selectModel(BuildContext context, AppData data) {
+    _modelSearch.clear();
+    _models = [];
+    _modelError = null;
+    _sheetInitialized = false;
+    _sheetOpen = true;
+    showModalBottomSheet<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
-        title: const Text('Model name', style: TextStyle(color: AppTheme.textDark)),
-        content: TextField(
-          controller: ctrl,
-          style: const TextStyle(color: AppTheme.textDark),
-          decoration: const InputDecoration(hintText: 'e.g. gpt-4o-mini'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Save')),
-        ],
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          if (!_sheetInitialized) {
+            _sheetInitialized = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && _sheetOpen) _loadModelsForSheet(setSheetState);
+            });
+          }
+          final query = _modelSearch.text.trim().toLowerCase();
+          final visible = query.isEmpty
+              ? _models
+              : _models
+                  .where((m) => m.id.toLowerCase().contains(query) || (m.ownedBy ?? '').toLowerCase().contains(query))
+                  .toList();
+          return Container(
+            height: MediaQuery.of(ctx).size.height * 0.78,
+            decoration: const BoxDecoration(
+              color: AppTheme.bg,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            ),
+            child: Column(
+              children: [
+                const SizedBox(height: 10),
+                Container(width: 40, height: 4, decoration: BoxDecoration(color: AppTheme.locked, borderRadius: BorderRadius.circular(2))),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.smart_toy_outlined, color: AppTheme.primary),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text('Select Model', style: TextStyle(color: AppTheme.textDark, fontSize: 17, fontWeight: FontWeight.bold)),
+                      ),
+                      IconButton(
+                        tooltip: 'Refresh models',
+                        onPressed: () => _loadModelsForSheet(setSheetState, force: true),
+                        icon: const Icon(Icons.refresh, color: AppTheme.textMuted),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: const Icon(Icons.close, color: AppTheme.textMuted),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: TextField(
+                    controller: _modelSearch,
+                    onChanged: (_) => setSheetState(() {}),
+                    style: const TextStyle(color: AppTheme.textDark),
+                    decoration: InputDecoration(
+                      hintText: 'Search models',
+                      hintStyle: const TextStyle(color: AppTheme.textMuted),
+                      prefixIcon: const Icon(Icons.search, color: AppTheme.textMuted),
+                      filled: true,
+                      fillColor: AppTheme.card,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: _loadingModels
+                      ? const Center(child: CircularProgressIndicator(color: AppTheme.primary))
+                      : _modelError != null
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(Icons.cloud_off, color: AppTheme.warning, size: 36),
+                                    const SizedBox(height: 12),
+                                    Text(_modelError!, textAlign: TextAlign.center, style: const TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                                    const SizedBox(height: 12),
+                                    ElevatedButton.icon(
+                                      onPressed: () => _loadModelsForSheet(setSheetState, force: true),
+                                      icon: const Icon(Icons.refresh, size: 16),
+                                      label: const Text('Retry'),
+                                      style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : visible.isEmpty
+                              ? const Center(child: Text('No matching models', style: TextStyle(color: AppTheme.textMuted)))
+                              : ListView.separated(
+                                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+                                  itemCount: visible.length,
+                                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                                  itemBuilder: (_, i) {
+                                    final m = visible[i];
+                                    final selected = data.apiModel == m.id;
+                                    return ListTile(
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                      tileColor: AppTheme.card,
+                                      leading: Icon(selected ? Icons.check_circle : Icons.circle_outlined, color: selected ? AppTheme.savings : AppTheme.textMuted),
+                                      title: Text(m.id, style: const TextStyle(color: AppTheme.textDark, fontSize: 14, fontWeight: FontWeight.w600)),
+                                      subtitle: (m.ownedBy != null && m.ownedBy!.isNotEmpty)
+                                          ? Text(m.ownedBy!, style: const TextStyle(color: AppTheme.textMuted, fontSize: 11))
+                                          : null,
+                                      onTap: () async {
+                                        await data.setApiModel(m.id);
+                                        if (ctx.mounted) Navigator.pop(ctx);
+                                        if (context.mounted) AppToast.success(context, 'Model set to ${m.id}');
+                                      },
+                                    );
+                                  },
+                                ),
+                ),
+              ],
+            ),
+          );
+        },
       ),
-    );
-    if (v != null) {
-      await data.setApiModel(v);
-      if (!mounted) return;
-      AppToast.success(context, 'Model saved');
-    }
+    ).whenComplete(() => _sheetOpen = false);
   }
 
-  Future<void> _editCheckingLimit(BuildContext context, AppData data) async {
-    final ctrl = TextEditingController(text: data.checkingLimit.toStringAsFixed(0));
-    final v = await showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
-        title: const Text('Set Checking Limit', style: TextStyle(color: AppTheme.textDark)),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          style: const TextStyle(color: AppTheme.textDark),
-          decoration: const InputDecoration(prefixText: '\$ '),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () {
-            final p = double.tryParse(ctrl.text);
-            if (p != null && p > 0) Navigator.pop(ctx, p);
-          }, child: const Text('Save')),
-        ],
-      ),
-    );
-    if (v != null) {
-      await data.setCheckingLimit(v);
-      if (!mounted) return;
-      AppToast.success(context, 'Checking limit updated');
+  void _loadModelsForSheet(StateSetter setSheetState, {bool force = false}) {
+    if (_loadingModels && !force) return;
+    if (_models.isNotEmpty && !force) return;
+    final apiKey = AppData.instance.apiKey;
+    if (apiKey.trim().isEmpty) {
+      setSheetState(() {
+        _models = [];
+        _loadingModels = false;
+        _modelError = 'Add your BytArch API key first';
+      });
+      return;
     }
+    setSheetState(() {
+      _loadingModels = true;
+      _modelError = null;
+    });
+    BytArchClient.fetchModels(apiKey).then((models) {
+      if (!mounted || !_sheetOpen) return;
+      setSheetState(() {
+        _models = models;
+        _loadingModels = false;
+        if (models.isEmpty) _modelError = 'No models available for this key';
+      });
+    }).catchError((e) {
+      if (!mounted || !_sheetOpen) return;
+      setSheetState(() {
+        _loadingModels = false;
+        _modelError = e.toString().replaceFirst('Exception: ', '');
+      });
+    });
   }
 
   Future<void> _editSavingsGoal(BuildContext context, AppData data) async {

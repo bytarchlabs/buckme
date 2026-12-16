@@ -94,17 +94,6 @@ class UserPrefs {
     await prefs.setBool('cloud_ocr_enabled', v);
   }
 
-  // Checking limit
-  static Future<double> getCheckingLimit() async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getDouble('checking_limit') ?? 100000.0;
-  }
-
-  static Future<void> saveCheckingLimit(double v) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setDouble('checking_limit', v);
-  }
-
   // Transactions
   static Future<List<Tx>> getTransactions() async {
     final prefs = await SharedPreferences.getInstance();

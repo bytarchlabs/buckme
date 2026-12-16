@@ -45,11 +45,6 @@ class CheckingScreen extends StatelessWidget {
                   '\$${data.checkingBalance.toStringAsFixed(2)}',
                   style: const TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.bold),
                 ),
-                const SizedBox(height: 8),
-                GestureDetector(
-                  onTap: () => _editLimit(context, data),
-                  child: Text('Limit \$${data.checkingLimit.toStringAsFixed(0)}  (tap to change)', style: const TextStyle(color: Colors.white60, fontSize: 12)),
-                ),
               ],
             ),
           ),
@@ -111,32 +106,6 @@ class CheckingScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _editLimit(BuildContext context, AppData data) async {
-    final ctrl = TextEditingController(text: data.checkingLimit.toStringAsFixed(0));
-    final v = await showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
-        title: const Text('Set Checking Limit', style: TextStyle(color: AppTheme.textDark)),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          style: const TextStyle(color: AppTheme.textDark),
-          decoration: const InputDecoration(prefixText: '\$ '),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () {
-            final p = double.tryParse(ctrl.text);
-            if (p != null && p > 0) Navigator.pop(ctx, p);
-          }, child: const Text('Save')),
-        ],
-      ),
-    );
-    if (v != null) {
-      await data.setCheckingLimit(v);
-    }
-  }
 }
 
 class _ActionTile extends StatelessWidget {

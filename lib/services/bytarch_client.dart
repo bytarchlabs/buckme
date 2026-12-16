@@ -1,0 +1,80 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+
+/// Shared configuration for the upstream BytArch AI portal.
+class BytArchClient {
+  /// Identifier registered with the portal for this app.
+  static const String client = 'buckme';
+
+  static const String baseUrl = 'https://portal.bytarch.com';
+  static const String modelsEndpoint = '$baseUrl/v1/models';
+  static const String chatEndpoint = '$baseUrl/v1/chat/completions';
+  static const Duration timeout = Duration(seconds: 12);
+
+  static Map<String, String> headers(String apiKey, {bool json = false}) => {
+        'Accept': 'application/json',
+        'Authorization': 'Bearer $apiKey',
+        'X-Client': client,
+        if (json) 'Content-Type': 'application/json',
+      };
+
+  /// Fetches the models available to the given API key for the `buckme` client.
+  ///
+  /// Supports the OpenAI-style `{ "data": [{ "id": "..." }] }` shape as well
+  /// as a bare list of model ids/names.
+  static Future<List<BytArchModel>> fetchModels(String apiKey) async {
+    if (apiKey.trim().isEmpty) {
+      throw Exception('Add your BytArch API key first');
+    }
+    final response = await http
+        .get(Uri.parse(modelsEndpoint), headers: headers(apiKey))
+        .timeout(timeout);
+    if (response.statusCode != 200) {
+      String message = 'Request failed (${response.statusCode})';
+      try {
+        final body = jsonDecode(response.body);
+        if (body is Map) {
+          final error = body['error'];
+          if (error is Map && error['message'] != null) {
+            message = error['message'].toString();
+          } else if (error is String) {
+            message = error;
+          }
+        }
+      } catch (_) {}
+      throw Exception(message);
+    }
+
+    final data = jsonDecode(response.body);
+    final raw = data is Map ? data['data'] : data;
+    if (raw is! List) throw Exception('Unexpected models response');
+
+    final models = <BytArchModel>[];
+    final seen = <String>{};
+    for (final item in raw) {
+      final id = item is String
+          ? item
+          : (item is Map ? item['id']?.toString() ?? item['name']?.toString() : null);
+      if (id == null || id.trim().isEmpty) continue;
+      final key = id.trim().toLowerCase();
+      if (!seen.add(key)) continue;
+      final map = item is Map ? item : null;
+      models.add(BytArchModel(
+        id: id.trim(),
+        ownedBy: map?['owned_by']?.toString(),
+        contextWindow: map?['context_window']?.toString(),
+      ));
+    }
+    models.sort((a, b) => a.id.toLowerCase().compareTo(b.id.toLowerCase()));
+    return models;
+  }
+}
+
+class BytArchModel {
+  final String id;
+  final String? ownedBy;
+  final String? contextWindow;
+
+  const BytArchModel({required this.id, this.ownedBy, this.contextWindow});
+}

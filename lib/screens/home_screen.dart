@@ -44,19 +44,25 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text('BuckMe', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
-                    Text('Hi there', style: const TextStyle(fontSize: 13, color: AppTheme.textMuted)),
-                  ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('BuckMe', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
+                      Text('Hi there', style: const TextStyle(fontSize: 13, color: AppTheme.textMuted)),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pushNamed(context, '/settings'),
+                  tooltip: 'Settings',
+                  icon: const Icon(Icons.settings_outlined, color: AppTheme.textDark),
                 ),
               ],
             ),
             const SizedBox(height: 20),
             _CheckingCard(
               balance: data.checkingBalance,
-              limit: data.checkingLimit.toInt(),
               cardholder: data.bank.toUpperCase().isEmpty ? 'USER' : data.bank.toUpperCase(),
               onTap: () => Navigator.pushNamed(context, '/checking'),
             ),
@@ -84,11 +90,10 @@ class HomeScreen extends StatelessWidget {
 
 class _CheckingCard extends StatelessWidget {
   final double balance;
-  final int limit;
   final String cardholder;
   final VoidCallback onTap;
 
-  const _CheckingCard({required this.balance, required this.limit, required this.cardholder, required this.onTap});
+  const _CheckingCard({required this.balance, required this.cardholder, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -140,39 +145,7 @@ class _CheckingCard extends StatelessWidget {
                         letterSpacing: 1.2,
                       ),
                     ),
-                    Container(
-                      width: 44,
-                      height: 32,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFD4AF37),
-                        borderRadius: BorderRadius.circular(6),
-                        gradient: const LinearGradient(
-                          colors: [Color(0xFFE8C547), Color(0xFFB8860B)],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            '\$${_fmt(limit.toDouble())}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const Text(
-                            'limit',
-                            style: TextStyle(
-                              color: Colors.white70,
-                              fontSize: 7,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                    const Icon(Icons.contactless_outlined, color: Colors.white70, size: 22),
                   ],
                 ),
                 const SizedBox(height: 12),
