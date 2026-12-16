@@ -78,8 +78,6 @@ class HomeScreen extends StatelessWidget {
             const SizedBox(height: 16),
             _BusScheduleCard(onTap: () => Navigator.pushNamed(context, '/bus-schedule')),
             const SizedBox(height: 16),
-            _SettingsCard(onTap: () => Navigator.pushNamed(context, '/settings')),
-            const SizedBox(height: 16),
             _SpendingCard(onTap: () => Navigator.pushNamed(context, '/spending')),
           ],
         ),
@@ -324,57 +322,6 @@ class _AtmCard extends StatelessWidget {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               ),
               child: const Text('Set Destination', style: TextStyle(fontWeight: FontWeight.w600)),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SettingsCard extends StatelessWidget {
-  final VoidCallback onTap;
-  const _SettingsCard({required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppTheme.card,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: AppTheme.primary.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(Icons.settings, color: AppTheme.primary),
-              ),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Text('Settings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: onTap,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primary,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              child: const Text('Open Settings', style: TextStyle(fontWeight: FontWeight.w600)),
             ),
           ),
         ],

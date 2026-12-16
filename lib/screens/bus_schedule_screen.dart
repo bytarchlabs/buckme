@@ -43,6 +43,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
 
   // Map / live position state (mirrors the ATM finder experience).
   final MapController _mapCtrl = MapController();
+  final DraggableScrollableController _sheetCtrl = DraggableScrollableController();
   StreamSubscription<Position>? _posSub;
   Position? _position;
   String? _locationError;
@@ -67,6 +68,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
   @override
   void dispose() {
     _posSub?.cancel();
+    _sheetCtrl.dispose();
     super.dispose();
   }
 
@@ -236,24 +238,31 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
     _syncMapFromSelection();
   }
 
-  Future<void> _search() async {
-    FocusScope.of(context).unfocus();
+  bool _validateSearch() {
     final from = _from;
     final to = _to;
     final company = _company;
     final hasRoute = from != null && to != null;
     if (!hasRoute && (company == null || company.isEmpty)) {
       AppToast.warning(context, 'Choose a departure and destination');
-      return;
+      return false;
     }
     if ((from == null) != (to == null)) {
       AppToast.warning(context, 'Choose both departure and destination');
-      return;
+      return false;
     }
     if (from == to) {
       AppToast.warning(context, 'Departure and destination must differ');
-      return;
+      return false;
     }
+    return true;
+  }
+
+  Future<void> _search() async {
+    final from = _from;
+    final to = _to;
+    final company = _company;
+    final hasRoute = from != null && to != null;
     setState(() {
       _searching = true;
       _error = null;
@@ -278,6 +287,9 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       _error = res.error;
       _resultTitle = hasRoute ? 'Buses from $from to $to' : '$company schedules';
     });
+    if (_sheetCtrl.isAttached) {
+      _sheetCtrl.animateTo(0.72, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic);
+    }
     if (res.routes.isNotEmpty) {
       final first = res.routes.first;
       final names = first.stops.isNotEmpty
@@ -297,35 +309,131 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final list = _hasSearched ? _results : _popular;
-    final offline = _hasSearched ? _resultOffline : _offline;
     return Scaffold(
       backgroundColor: AppTheme.bg,
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: _load,
-          color: AppTheme.primary,
-          backgroundColor: AppTheme.card,
+      body: Stack(
+        children: [
+          Positioned.fill(child: _buildMap()),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            child: SafeArea(bottom: false, child: _buildTopBar()),
+          ),
+          _buildRoutesSheet(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 6, 8, 10),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xE6000000), Color(0x00000000)],
+        ),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: () => Navigator.pop(context),
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
+          ),
+          const SizedBox(width: 2),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Bus Schedule', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
+                Text('Belize bus routes & times', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: _loading ? null : _load,
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh, color: AppTheme.textDark),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRoutesSheet() {
+    final list = _hasSearched ? _results : _popular;
+    final offline = _hasSearched ? _resultOffline : _offline;
+    return DraggableScrollableSheet(
+      controller: _sheetCtrl,
+      initialChildSize: 0.42,
+      minChildSize: 0.16,
+      maxChildSize: 0.88,
+      snap: true,
+      snapSizes: const [0.16, 0.42, 0.88],
+      builder: (sheetCtx, scrollController) {
+        return Container(
+          decoration: const BoxDecoration(
+            color: AppTheme.bg,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            boxShadow: [BoxShadow(color: Colors.black87, blurRadius: 18, offset: Offset(0, -4))],
+          ),
           child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+            controller: scrollController,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
             children: [
-              _buildHeader(),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(color: AppTheme.locked, borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
               const SizedBox(height: 12),
-              _buildMap(),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _hasSearched ? _resultTitle : 'Popular Routes',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 16),
+                    ),
+                  ),
+                  if (_hasSearched)
+                    TextButton(
+                      onPressed: _clearSearch,
+                      child: const Text('Clear', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
+                    ),
+                  Text('${list.length} found', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () => _showFindBusSheet(context),
+                  icon: const Icon(Icons.search, size: 20),
+                  label: const Text('Find a Bus', style: TextStyle(fontWeight: FontWeight.w600)),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
               const SizedBox(height: 12),
-              _buildSearchCard(),
-              const SizedBox(height: 18),
               if (_error != null) _buildError(),
               if (offline) _buildOfflineBadge(),
-              if (_loading)
+              if (_loading || _searching)
                 const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 48),
+                  padding: EdgeInsets.symmetric(vertical: 36),
                   child: Center(child: CircularProgressIndicator(color: AppTheme.primary)),
                 )
               else ...[
-                _buildSectionHeader(list.length),
-                const SizedBox(height: 10),
                 if (list.isEmpty) _buildEmpty(),
                 ...list.map((r) => Padding(
                       padding: const EdgeInsets.only(bottom: 10),
@@ -344,34 +452,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
               ],
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildHeader() {
-    return Row(
-      children: [
-        IconButton(
-          onPressed: () => Navigator.pop(context),
-          icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
-        ),
-        const SizedBox(width: 2),
-        const Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Bus Schedule', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
-              Text('Belize bus routes & times', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
-            ],
-          ),
-        ),
-        IconButton(
-          onPressed: _loading ? null : _load,
-          tooltip: 'Refresh',
-          icon: const Icon(Icons.refresh, color: AppTheme.textMuted),
-        ),
-      ],
+        );
+      },
     );
   }
 
@@ -396,13 +478,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
           ))
         : <Marker>[];
 
-    return Container(
-      height: 240,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.25)),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return SizedBox.expand(
       child: Stack(
         children: [
           FlutterMap(
@@ -474,7 +550,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
           ),
           Positioned(
             left: 10,
-            top: 10,
+            top: 78,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(color: const Color(0xAA000000), borderRadius: BorderRadius.circular(10)),
@@ -495,7 +571,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
           ),
           Positioned(
             right: 10,
-            top: 10,
+            top: 82,
             child: Column(
               children: [
                 _mapButton(Icons.my_location, 'Recenter', () {
@@ -517,7 +593,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
           if (_locationError != null)
             Positioned(
               left: 10,
-              bottom: 10,
+              top: 112,
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 decoration: BoxDecoration(color: const Color(0xAA000000), borderRadius: BorderRadius.circular(8)),
@@ -574,106 +650,160 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
     );
   }
 
-  Widget _buildSearchCard() {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppTheme.card,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.25)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
-            children: [
-              Icon(Icons.directions_bus, color: AppTheme.primary, size: 20),
-              SizedBox(width: 8),
-              Text('Find a Bus', style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 15)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _buildDropdown(
-            label: 'From',
-            icon: Icons.trip_origin,
-            value: _from,
-            items: _locations,
-            onChanged: (v) {
-              setState(() => _from = v);
-              _syncMapFromSelection();
-            },
-          ),
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.center,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: () {
-                setState(() {
-                  final tmp = _from;
-                  _from = _to;
-                  _to = tmp;
-                });
-                _syncMapFromSelection();
-              },
-              child: Container(
-                padding: const EdgeInsets.all(6),
-                decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), shape: BoxShape.circle),
-                child: const Icon(Icons.swap_vert, color: AppTheme.primary, size: 18),
+  void _showFindBusSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          void rebuild(VoidCallback fn) {
+            fn();
+            if (mounted) setState(() {});
+            setSheetState(() {});
+          }
+
+          return Padding(
+            padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+            child: Container(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.9),
+              decoration: const BoxDecoration(
+                color: AppTheme.bg,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(color: AppTheme.locked, borderRadius: BorderRadius.circular(2)),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(10)),
+                          child: const Icon(Icons.directions_bus, color: AppTheme.primary, size: 19),
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Text('Find a Bus', style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 17)),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(sheetCtx),
+                          tooltip: 'Close',
+                          icon: const Icon(Icons.close, color: AppTheme.textMuted),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    _buildDropdown(
+                      label: 'From',
+                      icon: Icons.trip_origin,
+                      value: _from,
+                      items: _locations,
+                      onChanged: (v) {
+                        _from = v;
+                        _syncMapFromSelection();
+                        setSheetState(() {});
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.center,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () {
+                          rebuild(() {
+                            final tmp = _from;
+                            _from = _to;
+                            _to = tmp;
+                          });
+                          _syncMapFromSelection();
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), shape: BoxShape.circle),
+                          child: const Icon(Icons.swap_vert, color: AppTheme.primary, size: 18),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _buildDropdown(
+                      label: 'To',
+                      icon: Icons.place_outlined,
+                      value: _to,
+                      items: _locations,
+                      onChanged: (v) {
+                        _to = v;
+                        _syncMapFromSelection();
+                        setSheetState(() {});
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _buildDropdown(
+                      label: 'Bus company (optional)',
+                      icon: Icons.business_outlined,
+                      value: _company,
+                      items: _companies,
+                      allowAny: true,
+                      onChanged: (v) => rebuild(() => _company = (v == null || v.isEmpty) ? null : v),
+                    ),
+                    const SizedBox(height: 8),
+                    _buildTimeRow(onChanged: () => setSheetState(() {})),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _searching
+                            ? null
+                            : () {
+                                FocusScope.of(ctx).unfocus();
+                                if (_validateSearch()) {
+                                  Navigator.pop(sheetCtx);
+                                  _search();
+                                }
+                              },
+                        icon: _searching
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.search, size: 20),
+                        label: Text(_searching ? 'Searching...' : 'Find a Bus', style: const TextStyle(fontWeight: FontWeight.w600)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.primary,
+                          foregroundColor: Colors.white,
+                          disabledBackgroundColor: AppTheme.primaryDark,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 8),
-          _buildDropdown(
-            label: 'To',
-            icon: Icons.place_outlined,
-            value: _to,
-            items: _locations,
-            onChanged: (v) {
-              setState(() => _to = v);
-              _syncMapFromSelection();
-            },
-          ),
-          const SizedBox(height: 8),
-          _buildDropdown(
-            label: 'Bus company (optional)',
-            icon: Icons.business_outlined,
-            value: _company,
-            items: _companies,
-            allowAny: true,
-            onChanged: (v) => setState(() => _company = (v == null || v.isEmpty) ? null : v),
-          ),
-          const SizedBox(height: 8),
-          _buildTimeRow(),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton.icon(
-              onPressed: _searching ? null : _search,
-              icon: _searching
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Icon(Icons.search, size: 20),
-              label: Text(_searching ? 'Searching...' : 'Find a Bus', style: const TextStyle(fontWeight: FontWeight.w600)),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primary,
-                foregroundColor: Colors.white,
-                disabledBackgroundColor: AppTheme.primaryDark,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
 
-  Widget _buildTimeRow() {
+  Widget _buildTimeRow({VoidCallback? onChanged}) {
     final label = _depTime == null
         ? 'Departure time: Any'
         : 'Departure time: ${formatBusTime(_depTime!.hour, _depTime!.minute)}';
     return InkWell(
-      onTap: _pickTime,
+      onTap: () async {
+        await _pickTime();
+        onChanged?.call();
+      },
       borderRadius: BorderRadius.circular(12),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
@@ -694,7 +824,10 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
             ),
             if (_depTime != null)
               GestureDetector(
-                onTap: () => setState(() => _depTime = null),
+                onTap: () {
+                  setState(() => _depTime = null);
+                  onChanged?.call();
+                },
                 child: const Icon(Icons.close, color: AppTheme.textMuted, size: 18),
               )
             else
@@ -702,25 +835,6 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildSectionHeader(int count) {
-    return Row(
-      children: [
-        Expanded(
-          child: Text(
-            _hasSearched ? _resultTitle : 'Popular Routes',
-            style: const TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 15),
-          ),
-        ),
-        if (_hasSearched)
-          TextButton(
-            onPressed: _clearSearch,
-            child: const Text('Clear', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
-          ),
-        Text('$count found', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-      ],
     );
   }
 
