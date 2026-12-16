@@ -112,6 +112,7 @@ class _AtmScreenState extends State<AtmScreen> {
   @override
   void dispose() {
     _posSub?.cancel();
+    _connSub?.cancel();
     super.dispose();
   }
 
