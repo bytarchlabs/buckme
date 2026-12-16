@@ -14,6 +14,7 @@ import 'package:buckme_savings/screens/settings_screen.dart';
 import 'package:buckme_savings/screens/scan_receipt_screen.dart';
 import 'package:buckme_savings/screens/spending_screen.dart';
 import 'package:buckme_savings/screens/add_spending_screen.dart';
+import 'package:buckme_savings/screens/bus_schedule_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -71,6 +72,9 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/add-spending':
             page = const AddSpendingScreen();
+            break;
+          case '/bus-schedule':
+            page = const BusScheduleScreen();
             break;
           default:
             page = const HomeScreen();

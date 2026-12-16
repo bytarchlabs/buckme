@@ -34,6 +34,7 @@ flutter:
   assets:
     - assets/icons/
     - assets/icon.jpg
+    - assets/data/bus_schedules.json
 
 flutter_launcher_icons:
   android: true
