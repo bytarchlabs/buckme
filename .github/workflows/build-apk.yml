@@ -31,6 +31,9 @@ jobs:
       - name: Generate launcher icons
         run: flutter pub run flutter_launcher_icons
 
+      - name: Generate native splash
+        run: flutter pub run flutter_native_splash:create
+
       - name: Analyze
         run: flutter analyze --no-fatal-infos
 

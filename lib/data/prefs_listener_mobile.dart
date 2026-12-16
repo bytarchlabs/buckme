@@ -4,7 +4,7 @@ import 'prefs_listener.dart';
 class MobilePrefsListener implements PrefsListener {
   @override
   void listen(SharedPreferences prefs, void Function() onChange) {
-    prefs.onChange.listen((_, __) => onChange());
+    // No-op: all writes go through AppData setters which notify listeners.
   }
 }
 
