@@ -350,7 +350,7 @@ class _SwitchTile extends StatelessWidget {
         secondary: Icon(icon, color: AppTheme.primary),
         title: Text(title, style: const TextStyle(color: AppTheme.textDark)),
         value: value,
-        activeThumbColor: AppTheme.primary,
+        activeColor: AppTheme.primary,
         onChanged: onChanged,
       ),
     );

@@ -179,7 +179,7 @@ class _ActionTile extends StatelessWidget {
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
         leading: CircleAvatar(
-          backgroundColor: AppTheme.primary.withValues(alpha: 0.12),
+          backgroundColor: AppTheme.primary.withOpacity( 0.12),
           child: Icon(icon, color: AppTheme.primary),
         ),
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600, color: AppTheme.textDark)),

@@ -66,7 +66,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     color: AppTheme.card,
                     child: ListTile(
                       leading: CircleAvatar(
-                        backgroundColor: t.positive ? AppTheme.savings.withValues(alpha: 0.15) : AppTheme.primary.withValues(alpha: 0.15),
+                        backgroundColor: t.positive ? AppTheme.savings.withOpacity( 0.15) : AppTheme.primary.withOpacity( 0.15),
                         child: Icon(
                           t.positive ? Icons.arrow_downward : Icons.arrow_upward,
                           color: t.positive ? AppTheme.savings : AppTheme.primary,

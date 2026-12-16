@@ -6,7 +6,6 @@ import 'package:buckme_savings/storage/user_prefs.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/services/receipt_ocr.dart';
 import 'package:buckme_savings/services/cloud_ocr.dart';
-import 'package:buckme_savings/storage/user_prefs.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 

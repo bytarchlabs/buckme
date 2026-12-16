@@ -171,7 +171,7 @@ class _AtmScreenState extends State<AtmScreen> {
                             width: 40,
                             height: 40,
                             decoration: BoxDecoration(
-                              color: AppTheme.primary.withValues(alpha: 0.12),
+                              color: AppTheme.primary.withOpacity( 0.12),
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: const Icon(Icons.account_balance, color: AppTheme.primary),
@@ -272,7 +272,7 @@ class _AtmScreenState extends State<AtmScreen> {
                                       width: 36,
                                       height: 36,
                                       decoration: BoxDecoration(
-                                        color: AppTheme.savings.withValues(alpha: 0.12),
+                                        color: AppTheme.savings.withOpacity( 0.12),
                                         borderRadius: BorderRadius.circular(10),
                                       ),
                                       child: const Icon(Icons.atm, color: AppTheme.savings, size: 18),
@@ -321,7 +321,7 @@ class _DetailCard extends StatelessWidget {
                 width: 44,
                 height: 44,
                 decoration: BoxDecoration(
-                  color: AppTheme.savings.withValues(alpha: 0.12),
+                  color: AppTheme.savings.withOpacity( 0.12),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: const Icon(Icons.atm, color: AppTheme.savings),
