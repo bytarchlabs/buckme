@@ -281,7 +281,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
     if (res.routes.isNotEmpty) {
       final first = res.routes.first;
       final names = first.stops.isNotEmpty
-          ? first.stops.map((s) => s.location)
+          ? first.stops.map((s) => s.location).toList()
           : [first.origin, first.destination];
       _setWaypoints(names, route: first);
     } else {
@@ -335,7 +335,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
                         onMap: () {
                           _showRouteMap(r);
                           _setWaypoints(
-                            r.stops.isNotEmpty ? r.stops.map((s) => s.location) : [r.origin, r.destination],
+                            r.stops.isNotEmpty ? r.stops.map((s) => s.location).toList() : [r.origin, r.destination],
                             route: r,
                           );
                         },
@@ -795,7 +795,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
         Navigator.pop(context);
         _showRouteMap(route);
         _setWaypoints(
-          route.stops.isNotEmpty ? route.stops.map((s) => s.location) : [route.origin, route.destination],
+          route.stops.isNotEmpty ? route.stops.map((s) => s.location).toList() : [route.origin, route.destination],
           route: route,
         );
       }),
