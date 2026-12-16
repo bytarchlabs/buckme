@@ -1,0 +1,49 @@
+name: buckme_savings
+description: A personal savings app inspired by BuckMe (GTA VI).
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.6
+  shared_preferences: ^2.2.3
+  smooth_page_indicator: ^1.1.0
+  geolocator: ^11.0.0
+  flutter_map: ^7.0.2
+  latlong2: ^0.9.1
+  url_launcher: ^6.3.0
+  http: ^1.2.0
+  connectivity_plus: ^6.0.5
+  image_picker: ^1.1.2
+  google_mlkit_text_recognition: ^0.15.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+  flutter_launcher_icons: ^0.13.1
+  flutter_native_splash: ^2.4.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icons/
+    - assets/icon.jpg
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/icon.jpg"
+  adaptive_icon_background: "#6B21A8"
+  adaptive_icon_foreground: "assets/icon.jpg"
+
+flutter_native_splash:
+  color: "#000000"
+  image: assets/icon.jpg
+  android: true
+  ios: false
+  web: false

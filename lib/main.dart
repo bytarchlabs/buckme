@@ -1,0 +1,89 @@
+import 'package:flutter/material.dart';
+import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/screens/splash_screen.dart';
+import 'package:buckme_savings/screens/onboarding_screen.dart';
+import 'package:buckme_savings/screens/home_screen.dart';
+import 'package:buckme_savings/screens/checking_screen.dart';
+import 'package:buckme_savings/screens/savings_screen.dart';
+import 'package:buckme_savings/screens/buck_yourself_screen.dart';
+import 'package:buckme_savings/screens/transactions_screen.dart';
+import 'package:buckme_savings/screens/atm_screen.dart';
+import 'package:buckme_savings/screens/settings_screen.dart';
+import 'package:buckme_savings/screens/scan_receipt_screen.dart';
+import 'package:buckme_savings/screens/spending_screen.dart';
+import 'package:buckme_savings/screens/add_spending_screen.dart';
+
+void main() {
+  runApp(const BuckMeApp());
+}
+
+class BuckMeApp extends StatelessWidget {
+  const BuckMeApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      title: 'BuckMe Savings',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.dark,
+      initialRoute: '/splash',
+      onGenerateRoute: (settings) {
+        Widget page;
+        switch (settings.name) {
+          case '/splash':
+            page = const SplashScreen();
+            break;
+          case '/onboarding':
+            page = const OnboardingScreen();
+            break;
+          case '/':
+            page = const HomeScreen();
+            break;
+          case '/checking':
+            page = const CheckingScreen();
+            break;
+          case '/savings':
+            page = const SavingsScreen();
+            break;
+          case '/buck-yourself':
+            page = const BuckYourselfScreen();
+            break;
+          case '/transactions':
+            page = const TransactionsScreen();
+            break;
+          case '/atm':
+            page = const AtmScreen();
+            break;
+          case '/settings':
+            page = const SettingsScreen();
+            break;
+          case '/scan-receipt':
+            page = const ScanReceiptScreen();
+            break;
+          case '/spending':
+            page = const SpendingScreen();
+            break;
+          case '/add-spending':
+            page = const AddSpendingScreen();
+            break;
+          default:
+            page = const HomeScreen();
+        }
+        return PageRouteBuilder(
+          settings: settings,
+          pageBuilder: (_, __, ___) => page,
+          transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            final fade = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+            final slide = Tween<Offset>(begin: const Offset(0.06, 0), end: Offset.zero).animate(fade);
+            return FadeTransition(
+              opacity: fade,
+              child: SlideTransition(position: slide, child: child),
+            );
+          },
+          transitionDuration: const Duration(milliseconds: 280),
+          reverseTransitionDuration: const Duration(milliseconds: 220),
+        );
+      },
+    );
+  }
+}
