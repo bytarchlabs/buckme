@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/storage/user_prefs.dart';
-import 'package:buckme_savings/models/transaction.dart';
+import 'package:buckme_savings/data/app_data.dart';
 
 const List<Map<String, dynamic>> _categories = [
   {'key': 'food', 'label': 'Food & Dining', 'icon': Icons.restaurant, 'color': Color(0xFFFF9500)},
@@ -14,6 +14,13 @@ const List<Map<String, dynamic>> _categories = [
   {'key': 'other', 'label': 'Other', 'icon': Icons.category, 'color': Color(0xFF8E8E93)},
 ];
 
+String _fmt(double v) {
+  if (v >= 1000) {
+    return v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
+  }
+  return v.toStringAsFixed(2);
+}
+
 class SpendingScreen extends StatefulWidget {
   const SpendingScreen({super.key});
 
@@ -22,50 +29,26 @@ class SpendingScreen extends StatefulWidget {
 }
 
 class _SpendingScreenState extends State<SpendingScreen> {
-  List<Tx> _items = [];
-  bool _loading = true;
   String _filter = 'all';
 
   @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final items = await UserPrefs.getTransactions();
-    if (mounted) setState(() {
-      _items = items.where((t) => !t.positive).toList();
-      _loading = false;
-    });
-  }
-
-  Map<String, double> get _byCategory {
-    final map = <String, double>{};
-    for (final t in _items) {
-      final c = t.category.isEmpty ? 'other' : t.category;
-      map[c] = (map[c] ?? 0) + t.amount.abs();
-    }
-    return map;
-  }
-
-  double get _total => _items.fold(0.0, (s, t) => s + t.amount.abs());
-
-  List<Tx> get _filtered {
-    if (_filter == 'all') return _items;
-    return _items.where((t) => t.category == _filter).toList();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final byCat = _byCategory;
+    final data = context.watch<AppData>();
+    final items = data.transactions.where((t) => !t.positive).toList();
+    final byCat = <String, double>{};
+    for (final t in items) {
+      final c = t.category.isEmpty ? 'other' : t.category;
+      byCat[c] = (byCat[c] ?? 0) + t.amount.abs();
+    }
+    final total = items.fold(0.0, (s, t) => s + t.amount.abs());
+    final filtered = _filter == 'all' ? items : items.where((t) => t.category == _filter).toList();
+
     return Scaffold(
       backgroundColor: AppTheme.bg,
       floatingActionButton: FloatingActionButton(
         backgroundColor: AppTheme.primary,
         onPressed: () async {
           await Navigator.pushNamed(context, '/add-spending');
-          if (mounted) _load();
         },
         child: const Icon(Icons.add, color: Colors.white),
       ),
@@ -83,7 +66,6 @@ class _SpendingScreenState extends State<SpendingScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          // Total
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
@@ -92,20 +74,19 @@ class _SpendingScreenState extends State<SpendingScreen> {
               children: [
                 const Text('Total spending', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
                 const SizedBox(height: 6),
-                Text('\$${_fmt(_total)}', style: const TextStyle(color: AppTheme.primary, fontSize: 32, fontWeight: FontWeight.bold)),
+                Text('\$${_fmt(total)}', style: const TextStyle(color: AppTheme.primary, fontSize: 32, fontWeight: FontWeight.bold)),
                 const SizedBox(height: 4),
-                Text('${_items.length} transactions', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                Text('${items.length} transactions', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
               ],
             ),
           ),
           const SizedBox(height: 16),
-          // Category breakdown
           if (byCat.isNotEmpty) ...[
             const Text('By category', style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 15)),
             const SizedBox(height: 8),
             ...byCat.entries.map((e) {
               final cat = _categories.firstWhere((c) => c['key'] == e.key, orElse: () => _categories.last);
-              final pct = _total > 0 ? e.value / _total : 0.0;
+              final pct = total > 0 ? e.value / total : 0.0;
               return Container(
                 margin: const EdgeInsets.only(bottom: 8),
                 padding: const EdgeInsets.all(12),
@@ -136,7 +117,6 @@ class _SpendingScreenState extends State<SpendingScreen> {
             }),
             const SizedBox(height: 16),
           ],
-          // Filter chips
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -147,9 +127,7 @@ class _SpendingScreenState extends State<SpendingScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          if (_loading)
-            const Center(child: CircularProgressIndicator())
-          else if (_filtered.isEmpty)
+          if (filtered.isEmpty)
             Padding(
               padding: const EdgeInsets.all(40),
               child: Column(
@@ -161,7 +139,7 @@ class _SpendingScreenState extends State<SpendingScreen> {
               ),
             )
           else
-            ..._filtered.map((t) => Padding(
+            ...filtered.map((t) => Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Card(
                     color: AppTheme.card,
@@ -199,11 +177,4 @@ class _SpendingScreenState extends State<SpendingScreen> {
     final cat = _categories.firstWhere((c) => c['key'] == key, orElse: () => _categories.last);
     return cat['label'] as String;
   }
-}
-
-String _fmt(double v) {
-  if (v >= 1000) {
-    return v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
-  }
-  return v.toStringAsFixed(2);
 }

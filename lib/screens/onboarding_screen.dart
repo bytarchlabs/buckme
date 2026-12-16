@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/data/app_data.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -32,9 +33,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       return;
     }
     setState(() => _saving = true);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('bank_name', _selectedBank!);
-    await prefs.setBool('onboarded', true);
+    final data = context.read<AppData>();
+    await data.setBank(_selectedBank!);
+    await data.setOnboarded(true);
     if (!mounted) return;
     Navigator.of(context).pushReplacementNamed('/');
   }

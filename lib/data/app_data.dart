@@ -1,0 +1,175 @@
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:buckme_savings/data/prefs_listener.dart';
+import 'package:buckme_savings/models/transaction.dart';
+
+/// Central reactive store for all app data.
+///
+/// Reads from shared_preferences on init, caches values in memory, and
+/// listens for cross-process/shared-pref changes so every screen rebuilds
+/// automatically whenever any value is updated (from any screen).
+class AppData extends ChangeNotifier {
+  static final AppData instance = AppData._internal();
+  factory AppData() => instance;
+  AppData._internal();
+
+  SharedPreferences? _prefs;
+
+  // ---- cached values ----
+  String _bank = '';
+  String _userName = 'User';
+  String _accountNumber = '';
+
+  double _checkingBalance = 0.0;
+  double _savingsBalance = 0.0;
+  double _savingsGoal = 0.0;
+  double _checkingLimit = 100000.0;
+
+  String _apiKey = '';
+  String _apiModel = '';
+  bool _cloudOcr = false;
+
+  List<Tx> _transactions = [];
+
+  // ---- getters ----
+  String get bank => _bank;
+  String get userName => _userName;
+  String get accountNumber => _accountNumber;
+
+  double get checkingBalance => _checkingBalance;
+  double get savingsBalance => _savingsBalance;
+  double get savingsGoal => _savingsGoal;
+  double get checkingLimit => _checkingLimit;
+
+  String get apiKey => _apiKey;
+  String get apiModel => _apiModel;
+  bool get cloudOcr => _cloudOcr;
+
+  List<Tx> get transactions => _transactions;
+
+  bool _initialized = false;
+
+  Future<void> init() async {
+    if (_initialized) return;
+    _prefs = await SharedPreferences.getInstance();
+    _loadAll();
+    _prefs!.setString('initialized', '1');
+    prefsListener().listen(_prefs!, () {
+      _loadAll();
+    });
+    _initialized = true;
+  }
+
+  void _loadAll() {
+    _bank = _prefs!.getString('bank_name') ?? '';
+    _userName = _prefs!.getString('user_name') ?? 'User';
+    _accountNumber = _prefs!.getString('account_number') ?? '';
+
+    _checkingBalance = (_prefs!.getDouble('checking_balance') ?? 0.0);
+    _savingsBalance = (_prefs!.getDouble('savings_balance') ?? 0.0);
+    _savingsGoal = (_prefs!.getDouble('savings_goal') ?? 0.0);
+    _checkingLimit = (_prefs!.getDouble('checking_limit') ?? 100000.0);
+
+    _apiKey = _prefs!.getString('cloud_api_key') ?? '';
+    _apiModel = _prefs!.getString('cloud_api_model') ?? '';
+    _cloudOcr = _prefs!.getBool('cloud_ocr_enabled') ?? false;
+
+    _transactions = Tx.decode(_prefs!.getString('transactions') ?? '');
+
+    notifyListeners();
+  }
+
+  // ---- setters that persist + notify ----
+  Future<void> setBank(String v) async {
+    _bank = v;
+    await _prefs!.setString('bank_name', v);
+    notifyListeners();
+  }
+
+  Future<void> setUserName(String v) async {
+    _userName = v;
+    await _prefs!.setString('user_name', v);
+    notifyListeners();
+  }
+
+  Future<void> setAccountNumber(String v) async {
+    _accountNumber = v;
+    await _prefs!.setString('account_number', v);
+    notifyListeners();
+  }
+
+  Future<void> setOnboarded(bool v) async {
+    await _prefs!.setBool('onboarded', v);
+    notifyListeners();
+  }
+
+  Future<void> setCheckingBalance(double v) async {
+    _checkingBalance = v;
+    await _prefs!.setDouble('checking_balance', v);
+    notifyListeners();
+  }
+
+  Future<void> setSavingsBalance(double v) async {
+    _savingsBalance = v;
+    await _prefs!.setDouble('savings_balance', v);
+    notifyListeners();
+  }
+
+  Future<void> setSavingsGoal(double v) async {
+    _savingsGoal = v;
+    await _prefs!.setDouble('savings_goal', v);
+    notifyListeners();
+  }
+
+  Future<void> setCheckingLimit(double v) async {
+    _checkingLimit = v;
+    await _prefs!.setDouble('checking_limit', v);
+    notifyListeners();
+  }
+
+  Future<void> setApiKey(String v) async {
+    _apiKey = v;
+    await _prefs!.setString('cloud_api_key', v);
+    notifyListeners();
+  }
+
+  Future<void> setApiModel(String v) async {
+    _apiModel = v;
+    await _prefs!.setString('cloud_api_model', v);
+    notifyListeners();
+  }
+
+  Future<void> setCloudOcr(bool v) async {
+    _cloudOcr = v;
+    await _prefs!.setBool('cloud_ocr_enabled', v);
+    notifyListeners();
+  }
+
+  Future<void> setTransactions(List<Tx> items) async {
+    _transactions = items;
+    await _prefs!.setString('transactions', Tx.encode(items));
+    notifyListeners();
+  }
+
+  Future<void> addTransaction(Tx tx) async {
+    _transactions.insert(0, tx);
+    await _prefs!.setString('transactions', Tx.encode(_transactions));
+    notifyListeners();
+  }
+
+  Future<void> clearAll() async {
+    _bank = '';
+    _userName = 'User';
+    _accountNumber = '';
+    _checkingBalance = 0.0;
+    _savingsBalance = 0.0;
+    _savingsGoal = 0.0;
+    _checkingLimit = 100000.0;
+    _apiKey = '';
+    _apiModel = '';
+    _cloudOcr = false;
+    _transactions = [];
+    await _prefs!.clear();
+    notifyListeners();
+  }
+}

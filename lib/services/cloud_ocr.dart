@@ -1,6 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:buckme_savings/storage/user_prefs.dart';
+import 'package:buckme_savings/data/app_data.dart';
 
 class CloudReceiptResult {
   final String? merchant;
@@ -16,8 +16,8 @@ class CloudOcrService {
   static const String clientHeader = 'buckme-savings/1.0 (flutter-android)';
 
   static Future<CloudReceiptResult> extract(String ocrText) async {
-    final apiKey = await UserPrefs.getApiKey();
-    final model = await UserPrefs.getApiModel();
+    final apiKey = AppData.instance.apiKey;
+    final model = AppData.instance.apiModel;
     if (apiKey.isEmpty || model.isEmpty) {
       throw Exception('API key or model not configured');
     }

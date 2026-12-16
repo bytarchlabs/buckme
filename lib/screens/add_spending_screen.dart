@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/storage/user_prefs.dart';
+import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
@@ -41,8 +42,9 @@ class _AddSpendingScreenState extends State<AddSpendingScreen> {
       return;
     }
     setState(() => _saving = true);
+    final data = context.read<AppData>();
     for (final i in valid) {
-      await UserPrefs.addTransaction(Tx(
+      await data.addTransaction(Tx(
         title: i.titleCtrl.text.trim(),
         amount: double.parse(i.amountCtrl.text),
         date: _today(),

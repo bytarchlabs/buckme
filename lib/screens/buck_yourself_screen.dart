@@ -1,8 +1,22 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
-import 'package:buckme_savings/storage/user_prefs.dart';
+import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/transaction.dart';
+
+String _fmt(double v) {
+  if (v >= 1000) {
+    return v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
+  }
+  return v.toStringAsFixed(2);
+}
+
+String _today() {
+  final now = DateTime.now();
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '${months[now.month - 1]} ${now.day}';
+}
 
 class BuckYourselfScreen extends StatefulWidget {
   const BuckYourselfScreen({super.key});
@@ -13,29 +27,21 @@ class BuckYourselfScreen extends StatefulWidget {
 
 class _BuckYourselfScreenState extends State<BuckYourselfScreen> {
   double _amount = 100;
-  double _checking = 0;
-  double _savings = 0;
-  double _goal = 0;
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final c = await UserPrefs.getCheckingBalance();
-    final s = await UserPrefs.getSavingsBalance();
-    final g = await UserPrefs.getSavingsGoal();
-    if (mounted) setState(() {
-      _checking = c;
-      _savings = s;
-      _goal = g <= 0 ? 100000 : g;
+  void _setAmount(double v) {
+    if (v < 100) return;
+    setState(() {
+      _amount = v;
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    final data = context.watch<AppData>();
+    final checking = data.checkingBalance;
+    final savings = data.savingsBalance;
+    final goal = data.savingsGoal <= 0 ? 100000 : data.savingsGoal;
+
     return Scaffold(
       backgroundColor: AppTheme.bg,
       body: Padding(
@@ -78,13 +84,13 @@ class _BuckYourselfScreenState extends State<BuckYourselfScreen> {
             const Text('Amount', textAlign: TextAlign.center, style: TextStyle(color: AppTheme.textMuted, fontSize: 14)),
             const SizedBox(height: 6),
             Text(
-              '\$${_amount.toStringAsFixed(0)}',
+              '\$${_fmt(_amount)}',
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 52, fontWeight: FontWeight.bold, color: AppTheme.primary),
             ),
             const SizedBox(height: 8),
             Text(
-              'Goal \$${(_goal / 1000).toStringAsFixed(0)}K',
+              'Goal \$${(goal / 1000).toStringAsFixed(0)}K',
               textAlign: TextAlign.center,
               style: const TextStyle(color: AppTheme.textMuted, fontSize: 13),
             ),
@@ -95,13 +101,13 @@ class _BuckYourselfScreenState extends State<BuckYourselfScreen> {
                 _StepButton(
                   icon: Icons.remove,
                   enabled: _amount > 100,
-                  onTap: () => setState(() => _amount -= 100),
+                  onTap: () => _setAmount(_amount - 100),
                 ),
                 const SizedBox(width: 32),
                 _StepButton(
                   icon: Icons.add,
                   enabled: true,
-                  onTap: () => setState(() => _amount += 100),
+                  onTap: () => _setAmount(_amount + 100),
                 ),
               ],
             ),
@@ -114,22 +120,22 @@ class _BuckYourselfScreenState extends State<BuckYourselfScreen> {
               ),
               child: Column(
                 children: [
-                  _PreviewRow(label: 'Checking Account', value: '\$${_fmt(_checking - _amount)}'),
+                  _PreviewRow(label: 'Checking Account', value: '\$${_fmt(checking - _amount)}'),
                   const SizedBox(height: 8),
-                  _PreviewRow(label: 'Family Savings', value: '\$${_fmt(_savings + _amount)}'),
+                  _PreviewRow(label: 'Family Savings', value: '\$${_fmt(savings + _amount)}'),
                 ],
               ),
             ),
             const Spacer(),
             ElevatedButton(
               onPressed: () async {
-                if (_amount > _checking) {
+                if (_amount > checking) {
                   AppToast.error(context, 'Insufficient checking balance');
                   return;
                 }
-                await UserPrefs.saveCheckingBalance(_checking - _amount);
-                await UserPrefs.saveSavingsBalance(_savings + _amount);
-                await UserPrefs.addTransaction(Tx(
+                await data.setCheckingBalance(checking - _amount);
+                await data.setSavingsBalance(savings + _amount);
+                await data.addTransaction(Tx(
                   title: 'Buck Yourself',
                   amount: _amount,
                   date: _today(),
@@ -138,7 +144,7 @@ class _BuckYourselfScreenState extends State<BuckYourselfScreen> {
                 AppToast.success(context, 'Bucking Complete — Money successfully moved!');
                 Navigator.pop(context);
               },
-              child: const Text('Buck \'Em'),
+              child: const Text("Buck 'Em"),
             ),
             const SizedBox(height: 8),
             TextButton(
@@ -193,17 +199,4 @@ class _PreviewRow extends StatelessWidget {
       ],
     );
   }
-}
-
-String _today() {
-  final now = DateTime.now();
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return '${months[now.month - 1]} ${now.day}';
-}
-
-String _fmt(double v) {
-  if (v >= 1000) {
-    return v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
-  }
-  return v.toStringAsFixed(2);
 }

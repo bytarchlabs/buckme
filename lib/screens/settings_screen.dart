@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/storage/user_prefs.dart';
+import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -11,179 +12,12 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  String _bank = '';
   bool _notifications = true;
   bool _biometric = false;
-  double _checkingLimit = 100000;
-  double _savingsGoal = 0;
-  String _apiKey = '';
-  String _apiModel = '';
-  bool _cloudOcr = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final bank = await UserPrefs.getBankName();
-    final limit = await UserPrefs.getCheckingLimit();
-    final goal = await UserPrefs.getSavingsGoal();
-    final key = await UserPrefs.getApiKey();
-    final model = await UserPrefs.getApiModel();
-    final cloud = await UserPrefs.getCloudOcrEnabled();
-    if (mounted) setState(() {
-      _bank = bank;
-      _checkingLimit = limit;
-      _savingsGoal = goal;
-      _apiKey = key;
-      _apiModel = model;
-      _cloudOcr = cloud;
-    });
-  }
-
-  Future<void> _changeBank(String v) async {
-    await UserPrefs.saveBankName(v);
-    if (mounted) {
-      setState(() => _bank = v);
-      AppToast.success(context, 'Bank updated');
-    }
-  }
-
-  Future<void> _clearData() async {
-    await UserPrefs.clearAll();
-    if (mounted) {
-      setState(() {
-        _bank = '';
-        _checkingLimit = 100000;
-        _savingsGoal = 0;
-        _apiKey = '';
-        _apiModel = '';
-        _cloudOcr = false;
-      });
-      AppToast.info(context, 'Data cleared');
-    }
-  }
-
-  Future<void> _editApiKey() async {
-    final ctrl = TextEditingController(text: _apiKey);
-    final v = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
-        title: const Text('API Key (bytarch)', style: TextStyle(color: AppTheme.textDark)),
-        content: TextField(
-          controller: ctrl,
-          style: const TextStyle(color: AppTheme.textDark),
-          decoration: const InputDecoration(hintText: 'bsk_...'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Save')),
-        ],
-      ),
-    );
-    if (v != null) {
-      await UserPrefs.saveApiKey(v);
-      if (mounted) {
-        setState(() => _apiKey = v);
-        AppToast.success(context, 'API key saved');
-      }
-    }
-  }
-
-  Future<void> _editApiModel() async {
-    final ctrl = TextEditingController(text: _apiModel);
-    final v = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
-        title: const Text('Model name', style: TextStyle(color: AppTheme.textDark)),
-        content: TextField(
-          controller: ctrl,
-          style: const TextStyle(color: AppTheme.textDark),
-          decoration: const InputDecoration(hintText: 'e.g. gpt-4o-mini'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Save')),
-        ],
-      ),
-    );
-    if (v != null) {
-      await UserPrefs.saveApiModel(v);
-      if (mounted) {
-        setState(() => _apiModel = v);
-        AppToast.success(context, 'Model saved');
-      }
-    }
-  }
-
-  Future<void> _editCheckingLimit() async {
-    final ctrl = TextEditingController(text: _checkingLimit.toStringAsFixed(0));
-    final v = await showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
-        title: const Text('Set Checking Limit', style: TextStyle(color: AppTheme.textDark)),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          style: const TextStyle(color: AppTheme.textDark),
-          decoration: const InputDecoration(prefixText: '\$ '),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () {
-            final p = double.tryParse(ctrl.text);
-            if (p != null && p > 0) Navigator.pop(ctx, p);
-          }, child: const Text('Save')),
-        ],
-      ),
-    );
-    if (v != null) {
-      await UserPrefs.saveCheckingLimit(v);
-      if (mounted) {
-        setState(() => _checkingLimit = v);
-        AppToast.success(context, 'Checking limit updated');
-      }
-    }
-  }
-
-  Future<void> _editSavingsGoal() async {
-    final ctrl = TextEditingController(text: _savingsGoal.toStringAsFixed(0));
-    final v = await showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
-        title: const Text('Set Savings Goal', style: TextStyle(color: AppTheme.textDark)),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          style: const TextStyle(color: AppTheme.textDark),
-          decoration: const InputDecoration(prefixText: '\$ '),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () {
-            final p = double.tryParse(ctrl.text);
-            if (p != null && p > 0) Navigator.pop(ctx, p);
-          }, child: const Text('Save')),
-        ],
-      ),
-    );
-    if (v != null) {
-      await UserPrefs.saveSavingsGoal(v);
-      if (mounted) {
-        setState(() => _savingsGoal = v);
-        AppToast.success(context, 'Savings goal updated');
-      }
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
+    final data = context.watch<AppData>();
     return Scaffold(
       backgroundColor: AppTheme.bg,
       body: SafeArea(
@@ -206,7 +40,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: Icons.account_balance,
               title: 'Bank',
               trailing: DropdownButton<String>(
-                value: _bank.isEmpty ? null : _bank,
+                value: data.bank.isEmpty ? null : data.bank,
                 hint: const Text('Select', style: TextStyle(color: AppTheme.textMuted)),
                 underline: const SizedBox.shrink(),
                 dropdownColor: AppTheme.card,
@@ -214,13 +48,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 items: const [
                   DropdownMenuItem(value: 'Belize Bank', child: Text('Belize Bank')),
                 ],
-                onChanged: (v) { if (v != null) _changeBank(v); },
+                onChanged: (v) {
+                  if (v != null) {
+                    data.setBank(v);
+                    AppToast.success(context, 'Bank updated');
+                  }
+                },
               ),
             ),
             _Tile(
               icon: Icons.person,
               title: 'Cardholder',
-              trailing: Text(_bank.isEmpty ? 'USER' : _bank.toUpperCase(), style: const TextStyle(color: AppTheme.textMuted)),
+              trailing: Text(data.bank.isEmpty ? 'USER' : data.bank.toUpperCase(), style: const TextStyle(color: AppTheme.textMuted)),
             ),
             const SizedBox(height: 8),
             _Section(title: 'Preferences'),
@@ -241,44 +80,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _Tile(
               icon: Icons.credit_card,
               title: 'Checking limit',
-              trailing: Text('\$${_checkingLimit.toStringAsFixed(0)}', style: const TextStyle(color: AppTheme.textMuted)),
-              onTap: _editCheckingLimit,
+              trailing: Text('\$${data.checkingLimit.toStringAsFixed(0)}', style: const TextStyle(color: AppTheme.textMuted)),
+              onTap: () => _editCheckingLimit(context, data),
             ),
             _Tile(
               icon: Icons.flag,
               title: 'Savings goal',
-              trailing: Text(_savingsGoal > 0 ? '\$${_savingsGoal.toStringAsFixed(0)}' : 'Not set', style: const TextStyle(color: AppTheme.textMuted)),
-              onTap: _editSavingsGoal,
+              trailing: Text(data.savingsGoal > 0 ? '\$${data.savingsGoal.toStringAsFixed(0)}' : 'Not set', style: const TextStyle(color: AppTheme.textMuted)),
+              onTap: () => _editSavingsGoal(context, data),
             ),
             const SizedBox(height: 8),
             _Section(title: 'Cloud AI (bytarch)'),
             _SwitchTile(
               icon: Icons.cloud_outlined,
               title: 'Use cloud OCR when online',
-              value: _cloudOcr,
-              onChanged: (v) async {
-                await UserPrefs.saveCloudOcrEnabled(v);
-                if (mounted) setState(() => _cloudOcr = v);
-              },
+              value: data.cloudOcr,
+              onChanged: (v) => data.setCloudOcr(v),
             ),
             _Tile(
               icon: Icons.key,
               title: 'API key',
-              trailing: Text(_apiKey.isEmpty ? 'Not set' : '••••${_apiKey.length > 4 ? _apiKey.substring(_apiKey.length - 4) : ''}', style: const TextStyle(color: AppTheme.textMuted)),
-              onTap: _editApiKey,
+              trailing: Text(data.apiKey.isEmpty ? 'Not set' : '••••${data.apiKey.length > 4 ? data.apiKey.substring(data.apiKey.length - 4) : ''}', style: const TextStyle(color: AppTheme.textMuted)),
+              onTap: () => _editApiKey(context, data),
             ),
             _Tile(
               icon: Icons.smart_toy_outlined,
               title: 'Model',
-              trailing: Text(_apiModel.isEmpty ? 'Not set' : _apiModel, style: const TextStyle(color: AppTheme.textMuted)),
-              onTap: _editApiModel,
+              trailing: Text(data.apiModel.isEmpty ? 'Not set' : data.apiModel, style: const TextStyle(color: AppTheme.textMuted)),
+              onTap: () => _editApiModel(context, data),
             ),
             const SizedBox(height: 8),
             _Section(title: 'Data'),
             _Tile(
               icon: Icons.delete_outline,
               title: 'Clear saved data',
-              onTap: _clearData,
+              onTap: () => _clearData(context, data),
               trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
             ),
             const SizedBox(height: 8),
@@ -298,6 +134,120 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _clearData(BuildContext context, AppData data) async {
+    await data.clearAll();
+    if (!mounted) return;
+    AppToast.info(context, 'Data cleared');
+  }
+
+  Future<void> _editApiKey(BuildContext context, AppData data) async {
+    final ctrl = TextEditingController(text: data.apiKey);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('API Key (bytarch)', style: TextStyle(color: AppTheme.textDark)),
+        content: TextField(
+          controller: ctrl,
+          style: const TextStyle(color: AppTheme.textDark),
+          decoration: const InputDecoration(hintText: 'bsk_...'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (v != null) {
+      await data.setApiKey(v);
+      if (!mounted) return;
+      AppToast.success(context, 'API key saved');
+    }
+  }
+
+  Future<void> _editApiModel(BuildContext context, AppData data) async {
+    final ctrl = TextEditingController(text: data.apiModel);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Model name', style: TextStyle(color: AppTheme.textDark)),
+        content: TextField(
+          controller: ctrl,
+          style: const TextStyle(color: AppTheme.textDark),
+          decoration: const InputDecoration(hintText: 'e.g. gpt-4o-mini'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (v != null) {
+      await data.setApiModel(v);
+      if (!mounted) return;
+      AppToast.success(context, 'Model saved');
+    }
+  }
+
+  Future<void> _editCheckingLimit(BuildContext context, AppData data) async {
+    final ctrl = TextEditingController(text: data.checkingLimit.toStringAsFixed(0));
+    final v = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Set Checking Limit', style: TextStyle(color: AppTheme.textDark)),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          style: const TextStyle(color: AppTheme.textDark),
+          decoration: const InputDecoration(prefixText: '\$ '),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () {
+            final p = double.tryParse(ctrl.text);
+            if (p != null && p > 0) Navigator.pop(ctx, p);
+          }, child: const Text('Save')),
+        ],
+      ),
+    );
+    if (v != null) {
+      await data.setCheckingLimit(v);
+      if (!mounted) return;
+      AppToast.success(context, 'Checking limit updated');
+    }
+  }
+
+  Future<void> _editSavingsGoal(BuildContext context, AppData data) async {
+    final ctrl = TextEditingController(text: data.savingsGoal.toStringAsFixed(0));
+    final v = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Set Savings Goal', style: TextStyle(color: AppTheme.textDark)),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          style: const TextStyle(color: AppTheme.textDark),
+          decoration: const InputDecoration(prefixText: '\$ '),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () {
+            final p = double.tryParse(ctrl.text);
+            if (p != null && p > 0) Navigator.pop(ctx, p);
+          }, child: const Text('Save')),
+        ],
+      ),
+    );
+    if (v != null) {
+      await data.setSavingsGoal(v);
+      if (!mounted) return;
+      AppToast.success(context, 'Savings goal updated');
+    }
   }
 }
 

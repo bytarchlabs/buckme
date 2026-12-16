@@ -4,8 +4,9 @@ import 'package:geolocator/geolocator.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/storage/user_prefs.dart';
+import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/atm.dart';
 import 'package:buckme_savings/services/routing_service.dart';
 
@@ -35,8 +36,8 @@ class _AtmScreenState extends State<AtmScreen> {
   }
 
   Future<void> _init() async {
-    final bank = await UserPrefs.getBankName();
-    if (mounted) setState(() => _bank = bank);
+    final data = context.read<AppData>();
+    if (mounted) setState(() => _bank = data.bank);
     final conn = await Connectivity().checkConnectivity();
     if (mounted) setState(() => _online = !conn.contains(ConnectivityResult.none));
     _connSub = Connectivity().onConnectivityChanged.listen((results) {

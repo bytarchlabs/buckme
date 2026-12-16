@@ -1,35 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/storage/user_prefs.dart';
-import 'package:buckme_savings/models/transaction.dart';
+import 'package:buckme_savings/data/app_data.dart';
 
-class TransactionsScreen extends StatefulWidget {
+class TransactionsScreen extends StatelessWidget {
   const TransactionsScreen({super.key});
 
   @override
-  State<TransactionsScreen> createState() => _TransactionsScreenState();
-}
-
-class _TransactionsScreenState extends State<TransactionsScreen> {
-  List<Tx> _items = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final items = await UserPrefs.getTransactions();
-    if (mounted) setState(() {
-      _items = items;
-      _loading = false;
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
+    final data = context.watch<AppData>();
+    final items = data.transactions;
+
     return Scaffold(
       backgroundColor: AppTheme.bg,
       body: ListView(
@@ -46,9 +27,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          if (_loading)
-            const Center(child: CircularProgressIndicator())
-          else if (_items.isEmpty)
+          if (items.isEmpty)
             Padding(
               padding: const EdgeInsets.all(40),
               child: Column(
@@ -60,7 +39,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               ),
             )
           else
-            ..._items.map((t) => Padding(
+            ...items.map((t) => Padding(
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Card(
                     color: AppTheme.card,

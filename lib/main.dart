@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/screens/splash_screen.dart';
 import 'package:buckme_savings/screens/onboarding_screen.dart';
 import 'package:buckme_savings/screens/home_screen.dart';
@@ -13,7 +15,9 @@ import 'package:buckme_savings/screens/scan_receipt_screen.dart';
 import 'package:buckme_savings/screens/spending_screen.dart';
 import 'package:buckme_savings/screens/add_spending_screen.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AppData().init();
   runApp(const BuckMeApp());
 }
 
@@ -22,8 +26,10 @@ class BuckMeApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'BuckMe Savings',
+    return ChangeNotifierProvider.value(
+      value: AppData.instance,
+      child: MaterialApp(
+      title: 'BuckMe',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.dark,
       initialRoute: '/splash',
@@ -84,6 +90,6 @@ class BuckMeApp extends StatelessWidget {
           reverseTransitionDuration: const Duration(milliseconds: 220),
         );
       },
-    );
+    ));
   }
 }

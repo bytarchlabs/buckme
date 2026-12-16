@@ -1,8 +1,9 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/storage/user_prefs.dart';
+import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/services/receipt_ocr.dart';
 import 'package:buckme_savings/services/cloud_ocr.dart';
@@ -38,9 +39,10 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
       // Try cloud LLM enhancement when online + enabled + configured
       final conn = await Connectivity().checkConnectivity();
       final online = !conn.contains(ConnectivityResult.none);
-      final cloudEnabled = await UserPrefs.getCloudOcrEnabled();
-      final apiKey = await UserPrefs.getApiKey();
-      final model = await UserPrefs.getApiModel();
+      final data = context.read<AppData>();
+      final cloudEnabled = data.cloudOcr;
+      final apiKey = data.apiKey;
+      final model = data.apiModel;
       double? parsed;
       String finalText = text;
       if (online && cloudEnabled && apiKey.isNotEmpty && model.isNotEmpty) {
@@ -104,11 +106,12 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
       AppToast.error(context, 'Enter a valid amount');
       return;
     }
-    final checking = await UserPrefs.getCheckingBalance();
+    final data = context.read<AppData>();
+    final checking = data.checkingBalance;
     final newBalance = _isExpense ? checking - _amount! : checking + _amount!;
-    await UserPrefs.saveCheckingBalance(newBalance);
-    final cat = _isExpense ? 'other' : 'other';
-    await UserPrefs.addTransaction(Tx(
+    await data.setCheckingBalance(newBalance);
+    final cat = 'other';
+    await data.addTransaction(Tx(
       title: _isExpense ? 'Receipt expense' : 'Receipt income',
       amount: _amount!,
       date: _today(),

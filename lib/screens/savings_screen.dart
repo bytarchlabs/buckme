@@ -1,67 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/data/app_data.dart';
 
-import 'package:buckme_savings/storage/user_prefs.dart';
+String _fmt(double v) {
+  if (v >= 1000) {
+    return v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
+  }
+  return v.toStringAsFixed(2);
+}
 
-class SavingsScreen extends StatefulWidget {
+class SavingsScreen extends StatelessWidget {
   const SavingsScreen({super.key});
 
   @override
-  State<SavingsScreen> createState() => _SavingsScreenState();
-}
-
-class _SavingsScreenState extends State<SavingsScreen> {
-  double _balance = 0;
-  double _goal = 0;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final b = await UserPrefs.getSavingsBalance();
-    final g = await UserPrefs.getSavingsGoal();
-    if (mounted) setState(() {
-      _balance = b;
-      _goal = g;
-    });
-  }
-
-
-  Future<void> _editGoal() async {
-    final ctrl = TextEditingController(text: _goal.toStringAsFixed(0));
-    final v = await showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
-        title: const Text('Set Savings Goal', style: TextStyle(color: AppTheme.textDark)),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          style: const TextStyle(color: AppTheme.textDark),
-          decoration: const InputDecoration(prefixText: '\$ '),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () {
-            final p = double.tryParse(ctrl.text);
-            if (p != null && p > 0) Navigator.pop(ctx, p);
-          }, child: const Text('Save')),
-        ],
-      ),
-    );
-    if (v != null) {
-      await UserPrefs.saveSavingsGoal(v);
-      if (mounted) setState(() => _goal = v);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final balance = _balance;
-    final goal = _goal;
+    final data = context.watch<AppData>();
+    final balance = data.savingsBalance;
+    final goal = data.savingsGoal;
     final hasGoal = goal > 0;
     final effectiveGoal = hasGoal ? goal : 1.0;
     final progress = (balance / effectiveGoal).clamp(0.0, 1.0);
@@ -149,7 +105,7 @@ class _SavingsScreenState extends State<SavingsScreen> {
             children: [
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: _editGoal,
+                  onPressed: () => _editGoal(context, data),
                   icon: const Icon(Icons.flag),
                   label: const Text('Set Goal'),
                 ),
@@ -157,33 +113,7 @@ class _SavingsScreenState extends State<SavingsScreen> {
               const SizedBox(width: 12),
               Expanded(
                 child: ElevatedButton.icon(
-                  onPressed: () async {
-                    final ctrl = TextEditingController(text: _balance.toStringAsFixed(2));
-                    final v = await showDialog<double>(
-                      context: context,
-                      builder: (ctx) => AlertDialog(
-                        backgroundColor: AppTheme.card,
-                        title: const Text('Set Savings Balance', style: TextStyle(color: AppTheme.textDark)),
-                        content: TextField(
-                          controller: ctrl,
-                          keyboardType: TextInputType.number,
-                          style: const TextStyle(color: AppTheme.textDark),
-                          decoration: const InputDecoration(prefixText: '\$ '),
-                        ),
-                        actions: [
-                          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-                          TextButton(onPressed: () {
-                            final p = double.tryParse(ctrl.text);
-                            if (p != null) Navigator.pop(ctx, p);
-                          }, child: const Text('Save')),
-                        ],
-                      ),
-                    );
-                    if (v != null) {
-                      await UserPrefs.saveSavingsBalance(v);
-                      if (mounted) setState(() => _balance = v);
-                    }
-                  },
+                  onPressed: () => _setBalance(context, data),
                   icon: const Icon(Icons.edit),
                   label: const Text('Set Balance'),
                 ),
@@ -207,6 +137,60 @@ class _SavingsScreenState extends State<SavingsScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _setBalance(BuildContext context, AppData data) async {
+    final ctrl = TextEditingController(text: data.savingsBalance.toStringAsFixed(2));
+    final v = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Set Savings Balance', style: TextStyle(color: AppTheme.textDark)),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          style: const TextStyle(color: AppTheme.textDark),
+          decoration: const InputDecoration(prefixText: '\$ '),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () {
+            final p = double.tryParse(ctrl.text);
+            if (p != null) Navigator.pop(ctx, p);
+          }, child: const Text('Save')),
+        ],
+      ),
+    );
+    if (v != null) {
+      await data.setSavingsBalance(v);
+    }
+  }
+
+  Future<void> _editGoal(BuildContext context, AppData data) async {
+    final ctrl = TextEditingController(text: data.savingsGoal.toStringAsFixed(0));
+    final v = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Set Savings Goal', style: TextStyle(color: AppTheme.textDark)),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          style: const TextStyle(color: AppTheme.textDark),
+          decoration: const InputDecoration(prefixText: '\$ '),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () {
+            final p = double.tryParse(ctrl.text);
+            if (p != null && p > 0) Navigator.pop(ctx, p);
+          }, child: const Text('Save')),
+        ],
+      ),
+    );
+    if (v != null) {
+      await data.setSavingsGoal(v);
+    }
   }
 }
 
@@ -239,11 +223,4 @@ class _ActionTile extends StatelessWidget {
       ),
     );
   }
-}
-
-String _fmt(double v) {
-  if (v >= 1000) {
-    return v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
-  }
-  return v.toStringAsFixed(2);
 }

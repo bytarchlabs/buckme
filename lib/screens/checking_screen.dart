@@ -1,63 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/storage/user_prefs.dart';
+import 'package:buckme_savings/data/app_data.dart';
 
-class CheckingScreen extends StatefulWidget {
+class CheckingScreen extends StatelessWidget {
   const CheckingScreen({super.key});
 
   @override
-  State<CheckingScreen> createState() => _CheckingScreenState();
-}
-
-class _CheckingScreenState extends State<CheckingScreen> {
-  double _balance = 0;
-  double _limit = 100000;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final b = await UserPrefs.getCheckingBalance();
-    final l = await UserPrefs.getCheckingLimit();
-    if (mounted) setState(() {
-      _balance = b;
-      _limit = l;
-    });
-  }
-
-  Future<void> _editLimit() async {
-    final ctrl = TextEditingController(text: _limit.toStringAsFixed(0));
-    final v = await showDialog<double>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
-        title: const Text('Set Checking Limit', style: TextStyle(color: AppTheme.textDark)),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.number,
-          style: const TextStyle(color: AppTheme.textDark),
-          decoration: const InputDecoration(prefixText: '\$ '),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          TextButton(onPressed: () {
-            final p = double.tryParse(ctrl.text);
-            if (p != null && p > 0) Navigator.pop(ctx, p);
-          }, child: const Text('Save')),
-        ],
-      ),
-    );
-    if (v != null) {
-      await UserPrefs.saveCheckingLimit(v);
-      if (mounted) setState(() => _limit = v);
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
+    final data = context.watch<AppData>();
     return Scaffold(
       backgroundColor: AppTheme.bg,
       body: ListView(
@@ -91,13 +42,13 @@ class _CheckingScreenState extends State<CheckingScreen> {
                 const Text('Balance', style: TextStyle(color: Colors.white70, fontSize: 14)),
                 const SizedBox(height: 8),
                 Text(
-                  '\$${_balance.toStringAsFixed(2)}',
+                  '\$${data.checkingBalance.toStringAsFixed(2)}',
                   style: const TextStyle(color: Colors.white, fontSize: 36, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
                 GestureDetector(
-                  onTap: _editLimit,
-                  child: Text('Limit \$${_limit.toStringAsFixed(0)}  (tap to change)', style: const TextStyle(color: Colors.white60, fontSize: 12)),
+                  onTap: () => _editLimit(context, data),
+                  child: Text('Limit \$${data.checkingLimit.toStringAsFixed(0)}  (tap to change)', style: const TextStyle(color: Colors.white60, fontSize: 12)),
                 ),
               ],
             ),
@@ -105,33 +56,7 @@ class _CheckingScreenState extends State<CheckingScreen> {
           const SizedBox(height: 24),
           // Action buttons
           ElevatedButton.icon(
-            onPressed: () async {
-              final ctrl = TextEditingController(text: _balance.toStringAsFixed(2));
-              final v = await showDialog<double>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  backgroundColor: AppTheme.card,
-                  title: const Text('Set Checking Balance', style: TextStyle(color: AppTheme.textDark)),
-                  content: TextField(
-                    controller: ctrl,
-                    keyboardType: TextInputType.number,
-                    style: const TextStyle(color: AppTheme.textDark),
-                    decoration: const InputDecoration(prefixText: '\$ '),
-                  ),
-                  actions: [
-                    TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-                    TextButton(onPressed: () {
-                      final p = double.tryParse(ctrl.text);
-                      if (p != null) Navigator.pop(ctx, p);
-                    }, child: const Text('Save')),
-                  ],
-                ),
-              );
-              if (v != null) {
-                await UserPrefs.saveCheckingBalance(v);
-                if (mounted) setState(() => _balance = v);
-              }
-            },
+            onPressed: () => _setBalance(context, data),
             icon: const Icon(Icons.edit),
             label: const Text('Set Balance'),
           ),
@@ -157,6 +82,60 @@ class _CheckingScreenState extends State<CheckingScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _setBalance(BuildContext context, AppData data) async {
+    final ctrl = TextEditingController(text: data.checkingBalance.toStringAsFixed(2));
+    final v = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Set Checking Balance', style: TextStyle(color: AppTheme.textDark)),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          style: const TextStyle(color: AppTheme.textDark),
+          decoration: const InputDecoration(prefixText: '\$ '),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () {
+            final p = double.tryParse(ctrl.text);
+            if (p != null) Navigator.pop(ctx, p);
+          }, child: const Text('Save')),
+        ],
+      ),
+    );
+    if (v != null) {
+      await data.setCheckingBalance(v);
+    }
+  }
+
+  Future<void> _editLimit(BuildContext context, AppData data) async {
+    final ctrl = TextEditingController(text: data.checkingLimit.toStringAsFixed(0));
+    final v = await showDialog<double>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Set Checking Limit', style: TextStyle(color: AppTheme.textDark)),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          style: const TextStyle(color: AppTheme.textDark),
+          decoration: const InputDecoration(prefixText: '\$ '),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () {
+            final p = double.tryParse(ctrl.text);
+            if (p != null && p > 0) Navigator.pop(ctx, p);
+          }, child: const Text('Save')),
+        ],
+      ),
+    );
+    if (v != null) {
+      await data.setCheckingLimit(v);
+    }
   }
 }
 

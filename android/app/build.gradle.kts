@@ -32,9 +32,12 @@ android {
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.create("release") {
+                storeFile = rootProject.file("keystore/buckme-release.jks")
+                storePassword = "buckme123"
+                keyAlias = "buckme-release"
+                keyPassword = "buckme123"
+            }
             isMinifyEnabled = false
             isShrinkResources = false
         }
