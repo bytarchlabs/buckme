@@ -29,6 +29,8 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
   Position? _position;
   List<BusLocation> _waypoints = [];
   List<LatLng> _userRoute = [];
+  List<LatLng> _roadRoute = [];
+  int _routeRequestId = 0;
   int? _selected;
   bool _loading = true;
   String? _error;
@@ -66,8 +68,21 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
       _loading = false;
     });
     _focusMap();
+    _fetchRoadRoute();
     await _initLocation();
     if (_position != null) _fetchUserRoute();
+  }
+
+  Future<void> _fetchRoadRoute() async {
+    final targets = _waypoints.map((e) => e.point).toList();
+    if (targets.length < 2) return;
+    final requestId = ++_routeRequestId;
+    final path = await RoutingService.getRouteVia(targets);
+    if (!mounted || requestId != _routeRequestId) return;
+    if (path.length > 1) {
+      setState(() => _roadRoute = path);
+      _focusMap();
+    }
   }
 
   Future<void> _initLocation() async {
@@ -111,7 +126,9 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
   }
 
   void _focusMap() {
-    final points = _waypoints.map((e) => e.point).toList();
+    final points = _roadRoute.length > 1
+        ? _roadRoute
+        : _waypoints.map((e) => e.point).toList();
     if (points.isEmpty) {
       try {
         _mapCtrl.move(_userLatLng, 7);
@@ -230,10 +247,16 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
                           urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                           userAgentPackageName: 'com.buckme.savings',
                         ),
-                        if (waypointPoints.length > 1)
+                        if (waypointPoints.length > 1 && _roadRoute.length > 1)
                           PolylineLayer(
                             polylines: [
-                              Polyline(points: waypointPoints, color: AppTheme.primary.withValues(alpha: 0.9), strokeWidth: 5),
+                              Polyline(points: _roadRoute, color: AppTheme.primary, strokeWidth: 5, borderColor: Colors.black54, borderStrokeWidth: 1.5),
+                            ],
+                          )
+                        else if (waypointPoints.length > 1 && _roadRoute.isEmpty)
+                          PolylineLayer(
+                            polylines: [
+                              Polyline(points: waypointPoints, color: AppTheme.primary.withValues(alpha: 0.55), strokeWidth: 3),
                             ],
                           ),
                         if (_userRoute.length > 1)

@@ -51,6 +51,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
   BusRoute? _activeRoute;
   List<BusLocation> _waypoints = [];
   List<LatLng> _userRoute = [];
+  List<LatLng> _roadRoute = [];
+  int _routeRequestId = 0;
 
   static const LatLng _belizeCenter = LatLng(17.1899, -88.4976);
 
@@ -149,10 +151,12 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       points = await service.findAll([route.origin, route.destination]);
     }
     if (!mounted) return;
+    final requestId = ++_routeRequestId;
     setState(() {
       _activeRoute = route;
       _waypoints = points;
       _userRoute = [];
+      _roadRoute = [];
     });
     if (points.isEmpty) {
       try {
@@ -160,11 +164,22 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       } catch (_) {}
       return;
     }
-    _focusMap(points.map((e) => e.point).toList());
+    final targets = points.map((e) => e.point).toList();
+    _focusMap(targets);
+    // Follow roads between the waypoints (OSRM), like a navigation route.
+    RoutingService.getRouteVia(targets).then((path) {
+      if (!mounted || requestId != _routeRequestId) return;
+      if (path.length > 1) {
+        setState(() => _roadRoute = path);
+        _focusMap(path);
+      }
+    });
     if (_position != null) {
       final target = points.first.point;
       final path = await RoutingService.getRoute(_userLatLng, target);
-      if (mounted && path.isNotEmpty) setState(() => _userRoute = path);
+      if (mounted && requestId == _routeRequestId && path.isNotEmpty) {
+        setState(() => _userRoute = path);
+      }
     }
   }
 
@@ -178,6 +193,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
         _activeRoute = null;
         _waypoints = [];
         _userRoute = [];
+        _roadRoute = [];
       });
       try {
         _mapCtrl.move(_userLatLng, 8);
@@ -493,10 +509,16 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                 userAgentPackageName: 'com.buckme.savings',
               ),
-              if (waypointPoints.length > 1)
+              if (waypointPoints.length > 1 && _roadRoute.length > 1)
                 PolylineLayer(
                   polylines: [
-                    Polyline(points: waypointPoints, color: AppTheme.primary.withValues(alpha: 0.85), strokeWidth: 4),
+                    Polyline(points: _roadRoute, color: AppTheme.primary, strokeWidth: 5, borderColor: Colors.black54, borderStrokeWidth: 1.5),
+                  ],
+                )
+              else if (waypointPoints.length > 1 && _roadRoute.isEmpty)
+                PolylineLayer(
+                  polylines: [
+                    Polyline(points: waypointPoints, color: AppTheme.primary.withValues(alpha: 0.55), strokeWidth: 3),
                   ],
                 ),
               if (_userRoute.length > 1)
