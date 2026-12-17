@@ -32,6 +32,13 @@ class ProximityAlertService {
     if (current != null) check(current);
   }
 
+  void stop() {
+    _subscription?.cancel();
+    _subscription = null;
+    _started = false;
+    _inside.clear();
+  }
+
   void check(Position position) {
     if (!AppData.instance.notificationsEnabled ||
         !AppData.instance.nearbyAlerts) {
