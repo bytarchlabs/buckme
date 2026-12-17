@@ -102,7 +102,7 @@ class CheckingScreen extends StatelessWidget {
       ),
     );
     if (v != null) {
-      await data.setCheckingBalance(v);
+      await data.setCheckingBalance(v, title: 'Checking balance set');
     }
   }
 

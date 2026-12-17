@@ -45,6 +45,12 @@ class AppData extends ChangeNotifier {
 
   List<Tx> get transactions => _transactions;
 
+  String _today() {
+    final now = DateTime.now();
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${months[now.month - 1]} ${now.day}';
+  }
+
   bool _initialized = false;
 
   Future<void> init() async {
@@ -100,15 +106,38 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> setCheckingBalance(double v) async {
+  /// Sets the checking balance and records the difference as a transaction so
+  /// every money-in / money-out movement is visible on the Transactions page.
+  Future<void> setCheckingBalance(double v, {String? title}) async {
+    final delta = v - _checkingBalance;
     _checkingBalance = v;
     await _prefs!.setDouble('checking_balance', v);
+    if (delta.abs() >= 0.005) {
+      await addTransaction(Tx(
+        title: title ?? 'Checking balance updated',
+        amount: delta.abs(),
+        date: _today(),
+        positive: delta > 0,
+        category: 'checking',
+      ));
+    }
     notifyListeners();
   }
 
-  Future<void> setSavingsBalance(double v) async {
+  /// Same as [setCheckingBalance], but for Family Savings.
+  Future<void> setSavingsBalance(double v, {String? title}) async {
+    final delta = v - _savingsBalance;
     _savingsBalance = v;
     await _prefs!.setDouble('savings_balance', v);
+    if (delta.abs() >= 0.005) {
+      await addTransaction(Tx(
+        title: title ?? 'Savings balance updated',
+        amount: delta.abs(),
+        date: _today(),
+        positive: delta > 0,
+        category: 'savings',
+      ));
+    }
     notifyListeners();
   }
 

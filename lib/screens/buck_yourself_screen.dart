@@ -3,19 +3,12 @@ import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/data/app_data.dart';
-import 'package:buckme_savings/models/transaction.dart';
 
 String _fmt(double v) {
   if (v >= 1000) {
     return v.toStringAsFixed(0).replaceAllMapped(RegExp(r'(\d{1,3})(?=(\d{3})+(?!\d))'), (m) => '${m[1]},');
   }
   return v.toStringAsFixed(2);
-}
-
-String _today() {
-  final now = DateTime.now();
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-  return '${months[now.month - 1]} ${now.day}';
 }
 
 class BuckYourselfScreen extends StatefulWidget {
@@ -133,14 +126,8 @@ class _BuckYourselfScreenState extends State<BuckYourselfScreen> {
                   AppToast.error(context, 'Insufficient checking balance');
                   return;
                 }
-                await data.setCheckingBalance(checking - _amount);
-                await data.setSavingsBalance(savings + _amount);
-                await data.addTransaction(Tx(
-                  title: 'Buck Yourself',
-                  amount: _amount,
-                  date: _today(),
-                  positive: false,
-                ));
+                await data.setCheckingBalance(checking - _amount, title: 'Buck Yourself (checking)');
+                await data.setSavingsBalance(savings + _amount, title: 'Buck Yourself (savings)');
                 AppToast.success(context, 'Bucking Complete — Money successfully moved!');
                 Navigator.pop(context);
               },

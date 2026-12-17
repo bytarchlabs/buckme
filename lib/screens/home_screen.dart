@@ -63,6 +63,9 @@ class HomeScreen extends StatelessWidget {
             const SizedBox(height: 20),
             _CheckingCard(
               balance: data.checkingBalance,
+              spending: data.transactions
+                  .where((t) => !t.positive)
+                  .fold(0.0, (sum, t) => sum + t.amount.abs()),
               cardholder: data.bank.toUpperCase().isEmpty ? 'USER' : data.bank.toUpperCase(),
               onTap: () => Navigator.pushNamed(context, '/checking'),
             ),
@@ -88,10 +91,16 @@ class HomeScreen extends StatelessWidget {
 
 class _CheckingCard extends StatelessWidget {
   final double balance;
+  final double spending;
   final String cardholder;
   final VoidCallback onTap;
 
-  const _CheckingCard({required this.balance, required this.cardholder, required this.onTap});
+  const _CheckingCard({
+    required this.balance,
+    required this.spending,
+    required this.cardholder,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -158,6 +167,10 @@ class _CheckingCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 const Text('Checking Account', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                Text(
+                  'Spending: \$${_fmt(spending)}',
+                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                ),
               ],
             ),
           ],

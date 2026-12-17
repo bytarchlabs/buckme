@@ -162,7 +162,7 @@ class SavingsScreen extends StatelessWidget {
       ),
     );
     if (v != null) {
-      await data.setSavingsBalance(v);
+      await data.setSavingsBalance(v, title: 'Savings balance set');
     }
   }
 

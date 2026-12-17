@@ -52,7 +52,12 @@ class TransactionsScreen extends StatelessWidget {
                         ),
                       ),
                       title: Text(t.title, style: const TextStyle(fontWeight: FontWeight.w600, color: AppTheme.textDark)),
-                      subtitle: Text(t.date, style: const TextStyle(color: AppTheme.textMuted)),
+                      subtitle: Text(
+                        t.category == 'checking' || t.category == 'savings'
+                            ? '${t.date} • ${t.category == 'checking' ? 'Checking' : 'Family Savings'}'
+                            : t.date,
+                        style: const TextStyle(color: AppTheme.textMuted),
+                      ),
                       trailing: Text(
                         '${t.positive ? '+' : ''}\$${t.amount.abs().toStringAsFixed(2)}',
                         style: TextStyle(

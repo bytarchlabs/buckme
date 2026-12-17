@@ -4,7 +4,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
-import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/services/receipt_ocr.dart';
 import 'package:buckme_savings/services/cloud_ocr.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -109,24 +108,13 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
     final data = context.read<AppData>();
     final checking = data.checkingBalance;
     final newBalance = _isExpense ? checking - _amount! : checking + _amount!;
-    await data.setCheckingBalance(newBalance);
-    final cat = 'other';
-    await data.addTransaction(Tx(
+    await data.setCheckingBalance(
+      newBalance,
       title: _isExpense ? 'Receipt expense' : 'Receipt income',
-      amount: _amount!,
-      date: _today(),
-      positive: !_isExpense,
-      category: cat,
-    ));
+    );
     if (!mounted) return;
     AppToast.success(context, 'Checking balance updated');
     Navigator.pop(context);
-  }
-
-  String _today() {
-    final now = DateTime.now();
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    return '${months[now.month - 1]} ${now.day}';
   }
 
   @override
