@@ -355,11 +355,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
     return Container(
       padding: const EdgeInsets.fromLTRB(4, 6, 8, 10),
       decoration: const BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xE6000000), Color(0x00000000)],
-        ),
+        color: AppTheme.bg,
+        border: Border(bottom: BorderSide(color: Color(0x14FFFFFF))),
       ),
       child: Row(
         children: [
