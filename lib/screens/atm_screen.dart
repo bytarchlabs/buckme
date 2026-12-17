@@ -1,4 +1,5 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -9,6 +10,8 @@ import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/atm.dart';
 import 'package:buckme_savings/services/routing_service.dart';
+import 'package:buckme_savings/services/live_location_service.dart';
+import 'package:buckme_savings/widgets/map_markers.dart';
 
 class AtmScreen extends StatefulWidget {
   const AtmScreen({super.key});
@@ -21,110 +24,78 @@ class _AtmScreenState extends State<AtmScreen> {
   String _bank = '';
   Position? _position;
   String? _error;
-  bool _loading = true;
+  bool _online = true;
   final MapController _mapCtrl = MapController();
+  final DraggableScrollableController _sheetCtrl = DraggableScrollableController();
+  final LiveLocationService _location = LiveLocationService.instance;
   StreamSubscription<Position>? _posSub;
   StreamSubscription<List<ConnectivityResult>>? _connSub;
   Atm? _selected;
   List<LatLng> _route = [];
-  bool _online = true;
+  int _routeRequestId = 0;
 
   @override
   void initState() {
     super.initState();
+    _bank = context.read<AppData>().bank;
+    _position = _location.current;
     _init();
   }
 
   Future<void> _init() async {
-    final data = context.read<AppData>();
-    if (mounted) setState(() => _bank = data.bank);
     final conn = await Connectivity().checkConnectivity();
     if (mounted) setState(() => _online = !conn.contains(ConnectivityResult.none));
     _connSub = Connectivity().onConnectivityChanged.listen((results) {
-      final online = !results.contains(ConnectivityResult.none);
-      if (mounted) setState(() => _online = online);
+      if (mounted) setState(() => _online = !results.contains(ConnectivityResult.none));
     });
-    await _startTracking();
-  }
-
-  Future<void> _startTracking() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
-      if (!serviceEnabled) {
-        setState(() {
-          _error = 'Location services are disabled.';
-          _loading = false;
-        });
-        return;
-      }
-      LocationPermission permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-        if (permission == LocationPermission.denied) {
-          setState(() {
-            _error = 'Location permission denied.';
-            _loading = false;
-          });
-          return;
-        }
-      }
-      if (permission == LocationPermission.deniedForever) {
-        setState(() {
-          _error = 'Location permission permanently denied.';
-          _loading = false;
-        });
-        return;
-      }
-      final pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.high);
+    _posSub = _location.stream.listen((p) {
       if (!mounted) return;
-      setState(() {
-        _position = pos;
-        _loading = false;
-      });
-      // Auto-select nearest ATM and show route
-      final nearest = _nearest();
-      if (nearest.isNotEmpty) {
-        _showRoute(nearest.first.key);
-      }
-      _posSub?.cancel();
-      _posSub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 10),
-      ).listen((p) {
-        if (mounted) {
-          setState(() => _position = p);
-          if (_selected != null && _online) _showRoute(_selected!);
-          try {
-            _mapCtrl.move(_userLatLng, _mapCtrl.camera.zoom);
-          } catch (_) {}
-        }
-      });
-    } catch (e) {
-      if (mounted) setState(() {
-        _error = 'Could not get location: $e';
-        _loading = false;
-      });
-    }
+      setState(() => _position = p);
+      if (_selected != null && _online) _showRoute(_selected!);
+    });
+    await _location.start();
+    if (!mounted) return;
+    setState(() {
+      _position = _location.current ?? _position;
+      _error = _location.error;
+    });
+    if (_position != null) _focusOnUser();
   }
 
   @override
   void dispose() {
     _posSub?.cancel();
     _connSub?.cancel();
+    _sheetCtrl.dispose();
     super.dispose();
   }
 
+  Future<void> _recenter() async {
+    final pos = await _location.refresh();
+    if (!mounted) return;
+    setState(() {
+      _position = pos ?? _position;
+      _error = _location.error;
+    });
+    _focusOnUser();
+  }
+
+  void _focusOnUser() {
+    try {
+      _mapCtrl.move(_userLatLng, _mapCtrl.camera.zoom);
+    } catch (_) {}
+  }
+
   List<MapEntry<Atm, double>> _nearest() {
-    if (_position == null) return [];
+    final origin = _position;
     final list = belizeBankAtms.map((a) {
-      final d = Geolocator.distanceBetween(_position!.latitude, _position!.longitude, a.lat, a.lng);
+      final d = origin == null
+          ? 0.0
+          : Geolocator.distanceBetween(origin.latitude, origin.longitude, a.lat, a.lng);
       return MapEntry(a, d);
     }).toList();
     list.sort((x, y) => x.value.compareTo(y.value));
-    return list.take(8).toList();
+    return list.take(12).toList();
   }
 
   LatLng get _userLatLng => _position == null
@@ -132,165 +103,239 @@ class _AtmScreenState extends State<AtmScreen> {
       : LatLng(_position!.latitude, _position!.longitude);
 
   Future<void> _showRoute(Atm atm) async {
+    final requestId = ++_routeRequestId;
     setState(() {
       _selected = atm;
       _route = [];
     });
     final route = await RoutingService.getRoute(_userLatLng, LatLng(atm.lat, atm.lng));
-    if (mounted) setState(() {
-      _route = route;
-    });
+    if (!mounted || requestId != _routeRequestId) return;
+    setState(() => _route = route);
+    if (_sheetCtrl.isAttached) {
+      _sheetCtrl.animateTo(0.24, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? Center(child: Padding(padding: const EdgeInsets.all(24), child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: AppTheme.textMuted)),
-                    const SizedBox(height: 16),
-                    ElevatedButton.icon(onPressed: () => Navigator.pop(context), icon: const Icon(Icons.arrow_back), label: const Text('Back')),
-                  ],
-                )))
-              : Column(
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Row(
-                        children: [
-                          IconButton(
-                            onPressed: () => Navigator.pop(context),
-                            icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
+      backgroundColor: AppTheme.bg,
+      body: Stack(
+        children: [
+          Positioned.fill(child: _buildMap()),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            child: SafeArea(bottom: false, child: _buildTopBar()),
+          ),
+          _buildAtmSheet(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 6, 8, 10),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xE6000000), Color(0x00000000)],
+        ),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            onPressed: () => Navigator.pop(context),
+            tooltip: 'Back',
+            icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
+          ),
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10)),
+            child: const Icon(Icons.account_balance, color: AppTheme.primary, size: 19),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_bank.isEmpty ? 'ATM Finder' : _bank,
+                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
+                Text(
+                  _position == null
+                      ? 'Waiting for GPS...'
+                      : 'Live GPS · ${_userLatLng.latitude.toStringAsFixed(4)}, ${_userLatLng.longitude.toStringAsFixed(4)}',
+                  style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: _recenter,
+            tooltip: 'Recenter',
+            icon: const Icon(Icons.my_location, color: AppTheme.textDark),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMap() {
+    return SizedBox.expand(
+      child: FlutterMap(
+        mapController: _mapCtrl,
+        options: MapOptions(
+          initialCenter: _userLatLng,
+          initialZoom: 13,
+          onTap: (_, __) => setState(() {
+            _selected = null;
+            _route = [];
+          }),
+        ),
+        children: [
+          TileLayer(
+            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+            userAgentPackageName: 'com.buckme.savings',
+          ),
+          if (_route.length > 1)
+            AnimatedPolylineLayer(points: _route, color: AppTheme.primary, strokeWidth: 5, borderColor: Colors.black54),
+          MarkerLayer(
+            markers: [
+              Marker(
+                point: _userLatLng,
+                width: 52,
+                height: 52,
+                child: const Center(child: LiveUserMarker()),
+              ),
+              ...belizeBankAtms.map((a) => Marker(
+                    point: LatLng(a.lat, a.lng),
+                    width: 38,
+                    height: 38,
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween(begin: 0.5, end: 1),
+                      duration: const Duration(milliseconds: 380),
+                      curve: Curves.easeOutBack,
+                      builder: (ctx, scale, child) => Transform.scale(scale: scale, child: child),
+                      child: GestureDetector(
+                        onTap: () => _showRoute(a),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          decoration: BoxDecoration(
+                            color: _selected == a ? AppTheme.warning : AppTheme.savings,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: Colors.white, width: 2),
+                            boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 5)],
                           ),
-                          Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: AppTheme.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Icon(Icons.account_balance, color: AppTheme.primary),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(_bank.isEmpty ? 'Your bank' : _bank, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.textDark)),
-                                Text('Live position: ${_userLatLng.latitude.toStringAsFixed(4)}, ${_userLatLng.longitude.toStringAsFixed(4)}', style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            onPressed: _startTracking,
-                            icon: const Icon(Icons.my_location, color: AppTheme.primary),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      flex: 3,
-                      child: FlutterMap(
-                        mapController: _mapCtrl,
-                        options: MapOptions(
-                          initialCenter: _userLatLng,
-                          initialZoom: 13,
-                          onTap: (_, __) => setState(() => _selected = null),
+                          child: const Icon(Icons.atm, color: Colors.white, size: 18),
                         ),
-                        children: [
-                          TileLayer(
-                            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                            userAgentPackageName: 'com.buckme.savings',
-                          ),
-                          if (_route.isNotEmpty)
-                            PolylineLayer(
-                              polylines: [
-                                Polyline(
-                                  points: _route,
-                                  color: AppTheme.primary,
-                                  strokeWidth: 4,
-                                ),
-                              ],
-                            ),
-                          MarkerLayer(
-                            markers: [
-                              Marker(
-                                point: _userLatLng,
-                                width: 40,
-                                height: 40,
-                                child: Container(
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.primary,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(color: Colors.white, width: 3),
-                                    boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 6)],
-                                  ),
-                                  child: const Icon(Icons.person, color: Colors.white, size: 20),
-                                ),
-                              ),
-                              ...belizeBankAtms.map((a) => Marker(
-                                    point: LatLng(a.lat, a.lng),
-                                    width: 36,
-                                    height: 36,
-                                    child: GestureDetector(
-                                      onTap: () => setState(() => _selected = a),
-                                      child: Container(
-                                        decoration: BoxDecoration(
-                                          color: _selected == a ? AppTheme.warning : AppTheme.savings,
-                                          shape: BoxShape.circle,
-                                          border: Border.all(color: Colors.white, width: 2),
-                                        ),
-                                        child: const Icon(Icons.atm, color: Colors.white, size: 18),
-                                      ),
-                                    ),
-                                  )),
-                            ],
-                          ),
-                        ],
                       ),
                     ),
-                    Expanded(
-                      flex: 2,
-                      child: _selected != null
-                          ? _DetailCard(atm: _selected!, distance: Geolocator.distanceBetween(_userLatLng.latitude, _userLatLng.longitude, _selected!.lat, _selected!.lng), onDirections: () => _showRoute(_selected!), onClose: () => setState(() { _selected = null; _route = []; }))
-                          : ListView.builder(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              itemCount: _nearest().length,
-                              itemBuilder: (ctx, i) {
-                                final entry = _nearest()[i];
-                                final atm = entry.key;
-                                final distKm = entry.value / 1000;
-                                return Card(
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  child: ListTile(
-                                    leading: Container(
-                                      width: 36,
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        color: AppTheme.savings.withValues(alpha: 0.12),
-                                        borderRadius: BorderRadius.circular(10),
-                                      ),
-                                      child: const Icon(Icons.atm, color: AppTheme.savings, size: 18),
-                                    ),
-                                    title: Text(atm.name, style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textDark, fontSize: 13)),
-                                    subtitle: Text('${atm.address}\n${distKm.toStringAsFixed(2)} km away', style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-                                    isThreeLine: true,
-                                    trailing: IconButton(
-                                      icon: const Icon(Icons.route, color: AppTheme.primary, size: 20),
-                                      onPressed: () => _showRoute(atm),
-                                    ),
-                                    onTap: () => setState(() => _selected = atm),
-                                  ),
-                                );
-                              },
-                            ),
+                  )),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAtmSheet() {
+    final nearest = _nearest();
+    return DraggableScrollableSheet(
+      controller: _sheetCtrl,
+      initialChildSize: 0.42,
+      minChildSize: 0.16,
+      maxChildSize: 0.85,
+      snap: true,
+      snapSizes: const [0.16, 0.42, 0.85],
+      builder: (sheetCtx, scrollController) {
+        return Container(
+          decoration: const BoxDecoration(
+            color: AppTheme.bg,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+            boxShadow: [BoxShadow(color: Colors.black87, blurRadius: 18, offset: Offset(0, -4))],
+          ),
+          child: ListView(
+            controller: scrollController,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(color: AppTheme.locked, borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (_selected != null)
+                _DetailCard(
+                  atm: _selected!,
+                  distance: _position == null
+                      ? 0
+                      : Geolocator.distanceBetween(
+                          _position!.latitude, _position!.longitude, _selected!.lat, _selected!.lng),
+                  onDirections: () => _showRoute(_selected!),
+                  onClose: () => setState(() {
+                    _selected = null;
+                    _route = [];
+                  }),
+                )
+              else ...[
+                Row(
+                  children: [
+                    const Icon(Icons.account_balance, color: AppTheme.primary, size: 18),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text('Nearby ATMs', style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 16)),
                     ),
+                    Text('${nearest.length} found', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
                   ],
                 ),
+                if (!_online)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text('Offline — route directions may be unavailable',
+                        style: TextStyle(color: AppTheme.warning, fontSize: 11)),
+                  ),
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(_error!, style: const TextStyle(color: AppTheme.warning, fontSize: 11)),
+                  ),
+                const SizedBox(height: 12),
+                ...nearest.map((entry) {
+                  final atm = entry.key;
+                  final distKm = entry.value / 1000;
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    color: AppTheme.card,
+                    child: ListTile(
+                      leading: Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(color: AppTheme.savings.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
+                        child: const Icon(Icons.atm, color: AppTheme.savings, size: 18),
+                      ),
+                      title: Text(atm.name, style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textDark, fontSize: 13)),
+                      subtitle: Text('${atm.address}\n${distKm.toStringAsFixed(2)} km away',
+                          style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                      isThreeLine: true,
+                      trailing: IconButton(
+                        icon: const Icon(Icons.route, color: AppTheme.primary, size: 20),
+                        onPressed: () => _showRoute(atm),
+                      ),
+                      onTap: () => _showRoute(atm),
+                    ),
+                  );
+                }),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -305,12 +350,8 @@ class _DetailCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.all(12),
       padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppTheme.card,
-        borderRadius: BorderRadius.circular(16),
-      ),
+      decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -319,10 +360,7 @@ class _DetailCard extends StatelessWidget {
               Container(
                 width: 44,
                 height: 44,
-                decoration: BoxDecoration(
-                  color: AppTheme.savings.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(12),
-                ),
+                decoration: BoxDecoration(color: AppTheme.savings.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
                 child: const Icon(Icons.atm, color: AppTheme.savings),
               ),
               const SizedBox(width: 12),
@@ -335,10 +373,7 @@ class _DetailCard extends StatelessWidget {
                   ],
                 ),
               ),
-              IconButton(
-                icon: const Icon(Icons.close, color: AppTheme.textMuted),
-                onPressed: onClose,
-              ),
+              IconButton(icon: const Icon(Icons.close, color: AppTheme.textMuted), onPressed: onClose),
             ],
           ),
           const SizedBox(height: 8),
@@ -350,6 +385,7 @@ class _DetailCard extends StatelessWidget {
               onPressed: onDirections,
               icon: const Icon(Icons.navigation_outlined),
               label: const Text('Get Directions'),
+              style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
             ),
           ),
         ],

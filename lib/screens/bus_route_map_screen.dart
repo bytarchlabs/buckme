@@ -9,6 +9,8 @@ import 'package:buckme_savings/services/bus_location_service.dart';
 import 'package:buckme_savings/services/routing_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/services/live_location_service.dart';
+import 'package:buckme_savings/widgets/map_markers.dart';
 
 /// Full-screen map for one bus route, with live GPS, numbered waypoints and
 /// a driving route from the user's position to the boarding stop.
@@ -25,6 +27,7 @@ class BusRouteMapScreen extends StatefulWidget {
 class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
   final MapController _mapCtrl = MapController();
   final BusLocationService _locations = BusLocationService.instance;
+  final LiveLocationService _location = LiveLocationService.instance;
   StreamSubscription<Position>? _posSub;
   Position? _position;
   List<BusLocation> _waypoints = [];
@@ -44,7 +47,7 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
   @override
   void initState() {
     super.initState();
-    _position = widget.position;
+    _position = widget.position ?? _location.current;
     _init();
   }
 
@@ -69,8 +72,7 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
     });
     _focusMap();
     _fetchRoadRoute();
-    await _initLocation();
-    if (_position != null) _fetchUserRoute();
+    _startLocation();
   }
 
   Future<void> _fetchRoadRoute() async {
@@ -85,38 +87,31 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
     }
   }
 
-  Future<void> _initLocation() async {
-    try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        if (mounted) setState(() => _error = 'Location services are disabled');
-        return;
-      }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        if (mounted) setState(() => _error = 'Location permission not granted');
-        return;
-      }
-      final pos = await Geolocator.getCurrentPosition(desiredAccuracy: LocationAccuracy.medium);
+  Future<void> _startLocation() async {
+    _posSub?.cancel();
+    _posSub = _location.stream.listen((p) {
       if (!mounted) return;
-      setState(() {
-        _position = pos;
-        _error = null;
-      });
-      _posSub?.cancel();
-      _posSub = Geolocator.getPositionStream(
-        locationSettings: const LocationSettings(accuracy: LocationAccuracy.medium, distanceFilter: 30),
-      ).listen((p) {
-        if (!mounted) return;
-        setState(() => _position = p);
-        if (_waypoints.isNotEmpty) _fetchUserRoute();
-      });
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Live location unavailable');
-    }
+      setState(() => _position = p);
+      if (_waypoints.isNotEmpty) _fetchUserRoute();
+    });
+    await _location.start();
+    if (!mounted) return;
+    setState(() {
+      _position = _location.current ?? _position;
+      _error = _location.error;
+    });
+  }
+
+  Future<void> _recenter() async {
+    final pos = await _location.refresh();
+    if (!mounted) return;
+    setState(() {
+      _position = pos ?? _position;
+      _error = _location.error;
+    });
+    try {
+      _mapCtrl.move(_userLatLng, 13);
+    } catch (_) {}
   }
 
   Future<void> _fetchUserRoute() async {
@@ -214,11 +209,7 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
                   ),
                   IconButton(
                     tooltip: 'Recenter',
-                    onPressed: () {
-                      try {
-                        _mapCtrl.move(_userLatLng, 12);
-                      } catch (_) {}
-                    },
+                    onPressed: _recenter,
                     icon: const Icon(Icons.my_location, color: AppTheme.primary, size: 20),
                   ),
                 ],
@@ -248,60 +239,45 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
                           userAgentPackageName: 'com.buckme.savings',
                         ),
                         if (waypointPoints.length > 1 && _roadRoute.length > 1)
-                          PolylineLayer(
-                            polylines: [
-                              Polyline(points: _roadRoute, color: AppTheme.primary, strokeWidth: 5, borderColor: Colors.black54, borderStrokeWidth: 1.5),
-                            ],
+                          AnimatedPolylineLayer(
+                            points: _roadRoute,
+                            color: AppTheme.primary,
+                            strokeWidth: 5,
+                            borderColor: Colors.black54,
                           )
                         else if (waypointPoints.length > 1 && _roadRoute.isEmpty)
-                          PolylineLayer(
-                            polylines: [
-                              Polyline(points: waypointPoints, color: AppTheme.primary.withValues(alpha: 0.55), strokeWidth: 3),
-                            ],
+                          AnimatedPolylineLayer(
+                            points: waypointPoints,
+                            color: AppTheme.primary.withValues(alpha: 0.55),
+                            strokeWidth: 3,
                           ),
                         if (_userRoute.length > 1)
-                          PolylineLayer(
-                            polylines: [
-                              Polyline(points: _userRoute, color: AppTheme.savings, strokeWidth: 4),
-                            ],
+                          AnimatedPolylineLayer(
+                            points: _userRoute,
+                            color: AppTheme.savings,
+                            strokeWidth: 4,
                           ),
                         MarkerLayer(
                           markers: [
                             Marker(
                               point: _userLatLng,
-                              width: 38,
-                              height: 38,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: AppTheme.primary,
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: Colors.white, width: 3),
-                                  boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 6)],
-                                ),
-                                child: const Icon(Icons.person, color: Colors.white, size: 18),
-                              ),
+                              width: 52,
+                              height: 52,
+                              child: const Center(child: LiveUserMarker()),
                             ),
                             ...List.generate(_waypoints.length, (i) {
                               final w = _waypoints[i];
                               final last = i == _waypoints.length - 1;
-                              final active = _selected == i;
                               return Marker(
                                 point: w.point,
-                                width: 38,
-                                height: 38,
-                                child: GestureDetector(
+                                width: 40,
+                                height: 40,
+                                child: WaypointMarker(
+                                  number: i + 1,
+                                  color: last ? AppTheme.savings : AppTheme.primary,
+                                  selected: _selected == i,
+                                  size: 38,
                                   onTap: () => setState(() => _selected = i),
-                                  child: Container(
-                                    decoration: BoxDecoration(
-                                      color: active ? AppTheme.warning : (last ? AppTheme.savings : AppTheme.primary),
-                                      shape: BoxShape.circle,
-                                      border: Border.all(color: Colors.white, width: 2),
-                                      boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 4)],
-                                    ),
-                                    child: Center(
-                                      child: Text('${i + 1}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 14)),
-                                    ),
-                                  ),
                                 ),
                               );
                             }),
@@ -323,7 +299,7 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
                             const Icon(Icons.navigation, color: AppTheme.savings, size: 13),
                             const SizedBox(width: 6),
                             Text(
-                              _position == null ? 'Location unavailable' : 'Live GPS · ${_waypoints.length} waypoints',
+                              _position == null ? 'Location unavailable' : 'Live GPS',
                               style: const TextStyle(color: AppTheme.textDark, fontSize: 11, fontWeight: FontWeight.w600),
                             ),
                           ],
