@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/services/notification_service.dart';
 
 String _fmt(double v) {
   if (v >= 1000) {
@@ -128,6 +129,13 @@ class _BuckYourselfScreenState extends State<BuckYourselfScreen> {
                 }
                 await data.setCheckingBalance(checking - _amount, title: 'Buck Yourself (checking)');
                 await data.setSavingsBalance(savings + _amount, title: 'Buck Yourself (savings)');
+                if (data.notificationsEnabled) {
+                  await NotificationService.instance.show(
+                    title: 'Money bucked!',
+                    body: '\$${_fmt(_amount)} moved to Family Savings.',
+                    id: 3,
+                  );
+                }
                 AppToast.success(context, 'Bucking Complete — Money successfully moved!');
                 Navigator.pop(context);
               },

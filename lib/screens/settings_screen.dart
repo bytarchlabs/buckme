@@ -4,6 +4,7 @@ import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
+import 'package:buckme_savings/services/notification_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -13,7 +14,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _notifications = true;
   bool _biometric = false;
 
   List<BytArchModel> _models = [];
@@ -74,8 +74,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _SwitchTile(
               icon: Icons.notifications,
               title: 'Notifications',
-              value: _notifications,
-              onChanged: (v) => setState(() => _notifications = v),
+              value: data.notificationsEnabled,
+              onChanged: (v) async {
+                await data.setNotificationsEnabled(v);
+                if (v) {
+                  await NotificationService.instance.requestPermission();
+                }
+              },
+            ),
+            _Tile(
+              icon: Icons.notifications_active,
+              title: 'Send test notification',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () async {
+                final granted = await NotificationService.instance.areEnabled();
+                if (granted == false) {
+                  await NotificationService.instance.requestPermission();
+                  if (!context.mounted) return;
+                  AppToast.warning(context, 'Enable notifications for BuckMe first');
+                  return;
+                }
+                await NotificationService.instance.test();
+                if (context.mounted) AppToast.success(context, 'Test notification sent');
+              },
             ),
             _SwitchTile(
               icon: Icons.fingerprint,

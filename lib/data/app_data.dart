@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:buckme_savings/data/prefs_listener.dart';
 import 'package:buckme_savings/models/transaction.dart';
+import 'package:buckme_savings/services/notification_service.dart';
 
 /// Central reactive store for all app data.
 ///
@@ -27,6 +30,7 @@ class AppData extends ChangeNotifier {
   String _apiKey = '';
   String _apiModel = '';
   bool _cloudOcr = false;
+  bool _notificationsEnabled = true;
 
   List<Tx> _transactions = [];
 
@@ -42,6 +46,7 @@ class AppData extends ChangeNotifier {
   String get apiKey => _apiKey;
   String get apiModel => _apiModel;
   bool get cloudOcr => _cloudOcr;
+  bool get notificationsEnabled => _notificationsEnabled;
 
   List<Tx> get transactions => _transactions;
 
@@ -76,6 +81,7 @@ class AppData extends ChangeNotifier {
     _apiKey = _prefs!.getString('cloud_api_key') ?? '';
     _apiModel = _prefs!.getString('cloud_api_model') ?? '';
     _cloudOcr = _prefs!.getBool('cloud_ocr_enabled') ?? false;
+    _notificationsEnabled = _prefs!.getBool('notifications_enabled') ?? true;
 
     _transactions = Tx.decode(_prefs!.getString('transactions') ?? '');
 
@@ -127,6 +133,7 @@ class AppData extends ChangeNotifier {
   /// Same as [setCheckingBalance], but for Family Savings.
   Future<void> setSavingsBalance(double v, {String? title}) async {
     final delta = v - _savingsBalance;
+    final reachedGoal = _savingsGoal > 0 && _savingsBalance < _savingsGoal && v >= _savingsGoal;
     _savingsBalance = v;
     await _prefs!.setDouble('savings_balance', v);
     if (delta.abs() >= 0.005) {
@@ -136,6 +143,13 @@ class AppData extends ChangeNotifier {
         date: _today(),
         positive: delta > 0,
         category: 'savings',
+      ));
+    }
+    if (reachedGoal && _notificationsEnabled) {
+      unawaited(NotificationService.instance.show(
+        title: 'Savings goal reached!',
+        body: 'You hit your \$${_savingsGoal.toStringAsFixed(0)} goal. Keep it going!',
+        id: 2,
       ));
     }
     notifyListeners();
@@ -156,6 +170,12 @@ class AppData extends ChangeNotifier {
   Future<void> setApiModel(String v) async {
     _apiModel = v;
     await _prefs!.setString('cloud_api_model', v);
+    notifyListeners();
+  }
+
+  Future<void> setNotificationsEnabled(bool v) async {
+    _notificationsEnabled = v;
+    await _prefs!.setBool('notifications_enabled', v);
     notifyListeners();
   }
 
@@ -187,6 +207,7 @@ class AppData extends ChangeNotifier {
     _apiKey = '';
     _apiModel = '';
     _cloudOcr = false;
+    _notificationsEnabled = true;
     _transactions = [];
     await _prefs!.clear();
     notifyListeners();

@@ -1,0 +1,81 @@
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+
+/// Local (on-device) notifications for BuckMe. No push server required.
+class NotificationService {
+  NotificationService._();
+  static final NotificationService instance = NotificationService._();
+
+  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  bool _initialized = false;
+
+  static const String channelId = 'buckme_alerts';
+  static const String channelName = 'BuckMe';
+  static const String channelDescription = 'Savings milestones and account activity';
+
+  Future<void> init() async {
+    if (_initialized) return;
+    try {
+      const android = AndroidInitializationSettings('@drawable/ic_stat_buckme');
+      await _plugin.initialize(const InitializationSettings(android: android));
+      await requestPermission();
+      _initialized = true;
+    } catch (_) {
+      // Notifications are optional — the app must still work without them.
+    }
+  }
+
+  Future<bool?> requestPermission() async {
+    try {
+      return await _plugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool?> areEnabled() async {
+    try {
+      return await _plugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.areNotificationsEnabled();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> openSystemSettings() async {
+    try {
+      await _plugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.openAppNotificationSettings();
+    } catch (_) {}
+  }
+
+  Future<void> show({
+    required String title,
+    required String body,
+    int id = 0,
+  }) async {
+    if (!_initialized) await init();
+    const androidDetails = AndroidNotificationDetails(
+      channelId,
+      channelName,
+      channelDescription: channelDescription,
+      importance: Importance.high,
+      priority: Priority.high,
+      icon: '@drawable/ic_stat_buckme',
+      playSound: true,
+      enableVibration: true,
+    );
+    try {
+      await _plugin.show(id, title, body, const NotificationDetails(android: androidDetails));
+    } catch (_) {}
+  }
+
+  Future<void> test() => show(
+        title: 'BuckMe notifications work!',
+        body: 'You will be alerted when you reach a savings milestone.',
+        id: 100,
+      );
+}
