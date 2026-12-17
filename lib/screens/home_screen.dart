@@ -24,23 +24,12 @@ class HomeScreen extends StatelessWidget {
           children: [
             Row(
               children: [
-                Container(
+                SizedBox(
                   width: 44,
                   height: 44,
-                  decoration: BoxDecoration(
-                    color: AppTheme.primary,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Center(
-                    child: Text(
-                      'b',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 26,
-                        fontWeight: FontWeight.w900,
-                        fontStyle: FontStyle.italic,
-                      ),
-                    ),
+                  child: Image.asset(
+                    'assets/icon.jpg',
+                    fit: BoxFit.contain,
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -125,14 +114,12 @@ class _CheckingCard extends StatelessWidget {
             Positioned(
               left: -20,
               bottom: -30,
-              child: Text(
-                'b',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.08),
-                  fontSize: 180,
-                  fontWeight: FontWeight.w900,
-                  fontStyle: FontStyle.italic,
-                ),
+              child: Image.asset(
+                'assets/icon.jpg',
+                width: 150,
+                height: 160,
+                fit: BoxFit.contain,
+                color: Colors.white.withValues(alpha: 0.10),
               ),
             ),
             Column(
