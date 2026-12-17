@@ -122,7 +122,9 @@ class _AtmScreenState extends State<AtmScreen> {
       backgroundColor: AppTheme.bg,
       body: Stack(
         children: [
-          Positioned.fill(child: _buildMap()),
+          Positioned.fill(
+            child: SafeArea(top: true, bottom: false, child: _buildMap()),
+          ),
           Positioned(
             left: 0,
             right: 0,

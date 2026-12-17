@@ -1,4 +1,4 @@
-package com.example.buckme_savings
+package com.bytarch.buckme_savings
 
 import io.flutter.embedding.android.FlutterActivity
 
