@@ -139,7 +139,7 @@ class AnimatedPolylineLayer extends StatelessWidget {
             points: points,
             color: color.withValues(alpha: t),
             strokeWidth: strokeWidth,
-            borderColor: borderColor?.withValues(alpha: t),
+            borderColor: borderColor?.withValues(alpha: t) ?? Colors.transparent,
             borderStrokeWidth: borderColor == null ? 0 : 1.5,
           ),
         ],
