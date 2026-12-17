@@ -16,7 +16,7 @@ class NotificationService {
     if (_initialized) return;
     try {
       const android = AndroidInitializationSettings('@drawable/ic_stat_buckme');
-      await _plugin.initialize(const InitializationSettings(android: android));
+      await _plugin.initialize(settings: const InitializationSettings(android: android));
       await requestPermission();
       _initialized = true;
     } catch (_) {
@@ -69,7 +69,12 @@ class NotificationService {
       enableVibration: true,
     );
     try {
-      await _plugin.show(id, title, body, const NotificationDetails(android: androidDetails));
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: const NotificationDetails(android: androidDetails),
+      );
     } catch (_) {}
   }
 
