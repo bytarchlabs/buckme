@@ -172,10 +172,10 @@ class _CheckingCard extends StatelessWidget {
                     const Text('Checking Account', style: TextStyle(color: Colors.white70, fontSize: 13)),
                     Flexible(
                       child: Text(
-                        'Spending: \$${_fmt(spending)}',
+                        'Spending: -\$${_fmt(spending)}',
                         textAlign: TextAlign.end,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                        style: const TextStyle(color: Color(0xFFFF6B6B), fontSize: 13, fontWeight: FontWeight.w600),
                       ),
                     ),
                   ],
