@@ -185,14 +185,12 @@ class AppData extends ChangeNotifier {
         ));
       }
     }
-    _lastGoalProgress = after;
     notifyListeners();
   }
 
   Future<void> setSavingsGoal(double v) async {
     _savingsGoal = v;
     await _prefs!.setDouble('savings_goal', v);
-    _lastGoalProgress = _progress();
     notifyListeners();
   }
 
