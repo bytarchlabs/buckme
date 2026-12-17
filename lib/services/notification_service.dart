@@ -12,7 +12,7 @@ class NotificationService {
 
   static const String channelId = 'buckme_alerts';
   static const String channelName = 'BuckMe';
-  static const String channelDescription = 'Savings milestones and account activity';
+  static const String channelDescription = 'Savings milestones, bus reminders, and nearby alerts';
 
   Future<void> init() async {
     if (_initialized) return;

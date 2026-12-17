@@ -58,6 +58,28 @@ class AppData extends ChangeNotifier {
     return '${months[now.month - 1]} ${now.day}';
   }
 
+  double _progress() {
+    if (_savingsGoal <= 0) return 0;
+    return (_savingsBalance / _savingsGoal).clamp(0.0, 1.0);
+  }
+
+  String _milestoneMessage(double milestone, {double? balanceBefore}) {
+    switch (milestone.toStringAsFixed(2)) {
+      case '0.25':
+        return 'You are 25% of the way to your savings goal. Keep going!';
+      case '0.50':
+        return 'Halfway to your savings goal — nice work!';
+      case '0.75':
+        return '75% there! Your goal is getting close.';
+      case '0.90':
+        final before = balanceBefore ?? _savingsBalance;
+        final left = _savingsGoal - before;
+        return 'Almost there! Only \$${left.toStringAsFixed(2)} left to go.';
+      default:
+        return 'You reached your \$${_savingsGoal.toStringAsFixed(0)} savings goal!';
+    }
+  }
+
   bool _initialized = false;
 
   Future<void> init() async {
@@ -136,7 +158,7 @@ class AppData extends ChangeNotifier {
   /// Same as [setCheckingBalance], but for Family Savings.
   Future<void> setSavingsBalance(double v, {String? title}) async {
     final delta = v - _savingsBalance;
-    final reachedGoal = _savingsGoal > 0 && _savingsBalance < _savingsGoal && v >= _savingsGoal;
+    final before = _progress();
     _savingsBalance = v;
     await _prefs!.setDouble('savings_balance', v);
     if (delta.abs() >= 0.005) {
@@ -148,19 +170,29 @@ class AppData extends ChangeNotifier {
         category: 'savings',
       ));
     }
-    if (reachedGoal && _notificationsEnabled) {
-      unawaited(NotificationService.instance.show(
-        title: 'Savings goal reached!',
-        body: 'You hit your \$${_savingsGoal.toStringAsFixed(0)} goal. Keep it going!',
-        id: 2,
-      ));
+    final after = _progress();
+    if (_notificationsEnabled && _savingsGoal > 0 && after > before) {
+      const milestones = [0.25, 0.5, 0.75, 0.9, 1.0];
+      double? crossed;
+      for (final milestone in milestones) {
+        if (before < milestone && after >= milestone) crossed = milestone;
+      }
+      if (crossed != null) {
+        unawaited(NotificationService.instance.show(
+          title: crossed >= 1.0 ? 'Savings goal reached!' : 'Savings milestone',
+          body: _milestoneMessage(crossed, balanceBefore: before),
+          id: 2,
+        ));
+      }
     }
+    _lastGoalProgress = after;
     notifyListeners();
   }
 
   Future<void> setSavingsGoal(double v) async {
     _savingsGoal = v;
     await _prefs!.setDouble('savings_goal', v);
+    _lastGoalProgress = _progress();
     notifyListeners();
   }
 
