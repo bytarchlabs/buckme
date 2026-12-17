@@ -9,9 +9,11 @@ import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/atm.dart';
-import 'package:buckme_savings/services/routing_service.dart';
+import 'package:buckme_savings/services/route_cache_service.dart';
+import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
+import 'package:buckme_savings/widgets/offline_chip.dart';
 
 class AtmScreen extends StatefulWidget {
   const AtmScreen({super.key});
@@ -60,6 +62,7 @@ class _AtmScreenState extends State<AtmScreen> {
       _error = _location.error;
     });
     if (_position != null) _focusOnUser();
+    CachedTileProvider.prefetch(_userLatLng);
   }
 
   @override
@@ -108,9 +111,11 @@ class _AtmScreenState extends State<AtmScreen> {
       _selected = atm;
       _route = [];
     });
-    final route = await RoutingService.getRoute(_userLatLng, LatLng(atm.lat, atm.lng));
+    final target = LatLng(atm.lat, atm.lng);
+    final route = await RouteCacheService.instance.route(_userLatLng, target);
     if (!mounted || requestId != _routeRequestId) return;
-    setState(() => _route = route);
+    // No road route (offline): draw a straight line so the direction is clear.
+    setState(() => _route = route.length > 1 ? route : [_userLatLng, target]);
     if (_sheetCtrl.isAttached) {
       _sheetCtrl.animateTo(0.24, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
     }
@@ -130,6 +135,11 @@ class _AtmScreenState extends State<AtmScreen> {
             right: 0,
             top: 0,
             child: SafeArea(bottom: false, child: _buildTopBar()),
+          ),
+          const Positioned(
+            right: 12,
+            top: 90,
+            child: SafeArea(child: OfflineChip()),
           ),
           _buildAtmSheet(),
         ],
@@ -198,7 +208,8 @@ class _AtmScreenState extends State<AtmScreen> {
         children: [
           TileLayer(
             urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-            userAgentPackageName: 'com.buckme.savings',
+            userAgentPackageName: CachedTileProvider.userAgent,
+            tileProvider: CachedTileProvider(),
           ),
           if (_route.length > 1)
             AnimatedPolylineLayer(points: _route, color: AppTheme.primary, strokeWidth: 5, borderColor: Colors.black54),
@@ -212,8 +223,8 @@ class _AtmScreenState extends State<AtmScreen> {
               ),
               ...belizeBankAtms.map((a) => Marker(
                     point: LatLng(a.lat, a.lng),
-                    width: 38,
-                    height: 38,
+                    width: 44,
+                    height: 44,
                     child: TweenAnimationBuilder<double>(
                       tween: Tween(begin: 0.5, end: 1),
                       duration: const Duration(milliseconds: 380),
@@ -221,15 +232,13 @@ class _AtmScreenState extends State<AtmScreen> {
                       builder: (ctx, scale, child) => Transform.scale(scale: scale, child: child),
                       child: GestureDetector(
                         onTap: () => _showRoute(a),
-                        child: AnimatedContainer(
+                        child: AnimatedScale(
                           duration: const Duration(milliseconds: 200),
-                          decoration: BoxDecoration(
-                            color: _selected == a ? AppTheme.warning : AppTheme.savings,
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2),
-                            boxShadow: const [BoxShadow(color: Colors.black45, blurRadius: 5)],
+                          scale: _selected == a ? 1.25 : 1,
+                          child: Image.asset(
+                            'assets/gta_atm_default.png',
+                            fit: BoxFit.contain,
                           ),
-                          child: const Icon(Icons.atm, color: Colors.white, size: 18),
                         ),
                       ),
                     ),

@@ -11,10 +11,13 @@ import 'package:buckme_savings/models/bus_route.dart';
 import 'package:buckme_savings/services/bus_schedule_service.dart';
 import 'package:buckme_savings/services/bus_location_service.dart';
 import 'package:buckme_savings/services/routing_service.dart';
+import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/screens/bus_route_map_screen.dart';
 import 'package:buckme_savings/services/bus_reminder_service.dart';
+import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
+import 'package:buckme_savings/widgets/offline_chip.dart';
 
 class BusScheduleScreen extends StatefulWidget {
   const BusScheduleScreen({super.key});
@@ -91,6 +94,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
         _position = pos ?? _position;
         _locationError = _location.error;
       });
+      CachedTileProvider.prefetch(_userLatLng);
     });
   }
 
@@ -167,7 +171,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
     final targets = points.map((e) => e.point).toList();
     _focusMap(targets);
     // Follow roads between the waypoints (OSRM), like a navigation route.
-    RoutingService.getRouteVia(targets).then((path) {
+    // Falls back to the bundled terminal-to-terminal routes when offline.
+    RouteCacheService.instance.routeVia(targets).then((path) {
       if (!mounted || requestId != _routeRequestId) return;
       if (path.length > 1) {
         setState(() => _roadRoute = path);
@@ -484,17 +489,13 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
     final terminalMarkers = _waypoints.isEmpty
         ? _terminals.map((t) => Marker(
             point: t.point,
-            width: 34,
-            height: 34,
+            width: 40,
+            height: 40,
             child: GestureDetector(
               onTap: () => _setWaypoints([t.name]),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: AppTheme.card,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: AppTheme.primary, width: 2),
-                ),
-                child: const Icon(Icons.directions_bus, color: AppTheme.primary, size: 17),
+              child: Image.asset(
+                'assets/bus_terminal_default.png',
+                fit: BoxFit.contain,
               ),
             ),
           ))
@@ -513,7 +514,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
             children: [
               TileLayer(
                 urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: 'com.buckme.savings',
+                userAgentPackageName: CachedTileProvider.userAgent,
+                tileProvider: CachedTileProvider(),
               ),
               if (waypointPoints.length > 1 && _roadRoute.length > 1)
                 AnimatedPolylineLayer(
@@ -566,6 +568,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
             top: 78,
             child: Column(
               children: [
+                const OfflineChip(margin: EdgeInsets.only(bottom: 6)),
                 _mapButton(Icons.my_location, 'Recenter', _recenter),
                 const SizedBox(height: 6),
                 _mapButton(Icons.fullscreen, 'Full map', () {

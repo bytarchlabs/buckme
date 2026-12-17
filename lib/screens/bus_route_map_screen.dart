@@ -7,10 +7,13 @@ import 'package:latlong2/latlong.dart';
 import 'package:buckme_savings/models/bus_route.dart';
 import 'package:buckme_savings/services/bus_location_service.dart';
 import 'package:buckme_savings/services/routing_service.dart';
+import 'package:buckme_savings/services/route_cache_service.dart';
+import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
+import 'package:buckme_savings/widgets/offline_chip.dart';
 
 /// Full-screen map for one bus route, with live GPS, numbered waypoints and
 /// a driving route from the user's position to the boarding stop.
@@ -79,7 +82,7 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
     final targets = _waypoints.map((e) => e.point).toList();
     if (targets.length < 2) return;
     final requestId = ++_routeRequestId;
-    final path = await RoutingService.getRouteVia(targets);
+    final path = await RouteCacheService.instance.routeVia(targets);
     if (!mounted || requestId != _routeRequestId) return;
     if (path.length > 1) {
       setState(() => _roadRoute = path);
@@ -236,7 +239,8 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
                       children: [
                         TileLayer(
                           urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                          userAgentPackageName: 'com.buckme.savings',
+                          userAgentPackageName: CachedTileProvider.userAgent,
+                          tileProvider: CachedTileProvider(),
                         ),
                         if (waypointPoints.length > 1 && _roadRoute.length > 1)
                           AnimatedPolylineLayer(
@@ -287,6 +291,11 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
                     ),
                     if (_loading)
                       const Center(child: CircularProgressIndicator(color: AppTheme.primary)),
+                    const Positioned(
+                      right: 10,
+                      top: 10,
+                      child: OfflineChip(),
+                    ),
                     Positioned(
                       left: 10,
                       top: 10,

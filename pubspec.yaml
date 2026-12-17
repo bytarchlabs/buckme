@@ -23,6 +23,7 @@ dependencies:
   google_mlkit_text_recognition: ^0.15.0
   flutter_local_notifications: ^22.3.3
   timezone: ^0.11.2
+  path_provider: ^2.1.4
 
 dev_dependencies:
   flutter_test:
@@ -35,12 +36,15 @@ flutter:
   uses-material-design: true
   assets:
     - assets/icons/
+    - assets/gta_atm_default.png
+    - assets/bus_terminal_default.png
     - assets/icon.jpg
     - assets/icon_foreground.png
     - assets/icon_launcher.png
     - assets/icon_splash.png
     - assets/data/bus_schedules.json
     - assets/data/bus_locations.json
+    - assets/data/route_cache.json
 
 flutter_launcher_icons:
   android: true

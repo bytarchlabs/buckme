@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
+  <defs>
+    <linearGradient id="pinGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" style="stop-color:#4a4a4a;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#2a2a2a;stop-opacity:1" />
+    </linearGradient>
+    <linearGradient id="cardGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#1a6b8a;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#0d4a5e;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  
+  <path d="M50 5 C25 5 5 25 5 50 C5 75 50 95 50 95 C50 95 95 75 95 50 C95 25 75 5 50 5 Z" fill="url(#pinGrad)" stroke="#1a1a1a" stroke-width="2"/>
+  
+  <circle cx="50" cy="42" r="28" fill="#1a1a1a" opacity="0.3"/>
+  
+  <rect x="28" y="28" width="44" height="28" rx="3" fill="url(#cardGrad)" stroke="#0a3a4a" stroke-width="1.5"/>
+  
+  <rect x="33" y="33" width="8" height="6" rx="1" fill="#c4a35a"/>
+  
+  <line x1="45" y1="36" x2="67" y2="36" stroke="#ffffff" stroke-width="1.5" opacity="0.6"/>
+  <line x1="45" y1="40" x2="60" y2="40" stroke="#ffffff" stroke-width="1.5" opacity="0.4"/>
+  
+  <path d="M30 55 Q30 50 35 48 L65 48 Q70 50 70 55 L70 65 Q70 72 62 73 L38 73 Q30 72 30 65 Z" fill="#d4a574" stroke="#b8895a" stroke-width="1"/>
+  
+  <path d="M30 50 Q28 46 30 42" fill="none" stroke="#c49464" stroke-width="3" stroke-linecap="round"/>
+  <path d="M34 50 Q32 45 34 40" fill="none" stroke="#c49464" stroke-width="3" stroke-linecap="round"/>
+  <path d="M38 50 Q36 45 38 40" fill="none" stroke="#c49464" stroke-width="3" stroke-linecap="round"/>
+  
+  <path d="M65 48 Q68 44 72 42 Q74 41 72 39 Q70 37 67 39" fill="#d4a574" stroke="#b8895a" stroke-width="1"/>
+  
+  <text x="50" y="60" font-family="Arial, sans-serif" font-size="7" font-weight="bold" fill="#ffffff" text-anchor="middle" opacity="0.9">ATM</text>
+  
+  <circle cx="50" cy="90" r="4" fill="#1a1a1a"/>
+</svg>
