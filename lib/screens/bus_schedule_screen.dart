@@ -200,6 +200,16 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
     }
   }
 
+  void _showRouteWaypoints(BusRoute route, {bool collapseSheet = true}) {
+    final names = route.stops.isNotEmpty
+        ? route.stops.map((s) => s.location).toList()
+        : [route.origin, route.destination];
+    _setWaypoints(names, route: route);
+    if (collapseSheet && _sheetCtrl.isAttached) {
+      _sheetCtrl.animateTo(0.16, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
+    }
+  }
+
   void _showRouteMap(BusRoute route) {
     Navigator.push(
       context,
@@ -454,14 +464,11 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
                       padding: const EdgeInsets.only(bottom: 10),
                       child: _RouteCard(
                         route: r,
-                        onTap: () => _showDetails(r),
-                        onMap: () {
-                          _showRouteMap(r);
-                          _setWaypoints(
-                            r.stops.isNotEmpty ? r.stops.map((s) => s.location).toList() : [r.origin, r.destination],
-                            route: r,
-                          );
+                        onTap: () {
+                          _showRouteWaypoints(r, collapseSheet: false);
+                          _showDetails(r);
                         },
+                        onMap: () => _showRouteWaypoints(r),
                       ),
                     )),
               ],
@@ -886,13 +893,9 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _RouteDetailsSheet(route: route, onMap: () {
-        Navigator.pop(context);
-        _showRouteMap(route);
-        _setWaypoints(
-          route.stops.isNotEmpty ? route.stops.map((s) => s.location).toList() : [route.origin, route.destination],
-          route: route,
-        );
+      builder: (sheetCtx) => _RouteDetailsSheet(route: route, onMap: () {
+        Navigator.pop(sheetCtx);
+        _showRouteWaypoints(route);
       }),
     );
   }
