@@ -108,7 +108,7 @@ class _CheckingCard extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(20),
       child: Container(
-        height: 200,
+        height: 214,
         padding: const EdgeInsets.all(22),
         decoration: BoxDecoration(
           gradient: const LinearGradient(
@@ -166,10 +166,19 @@ class _CheckingCard extends StatelessWidget {
                   style: const TextStyle(color: Colors.white, fontSize: 34, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 4),
-                const Text('Checking Account', style: TextStyle(color: Colors.white70, fontSize: 13)),
-                Text(
-                  'Spending: \$${_fmt(spending)}',
-                  style: const TextStyle(color: Colors.white70, fontSize: 12),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Checking Account', style: TextStyle(color: Colors.white70, fontSize: 13)),
+                    Flexible(
+                      child: Text(
+                        'Spending: \$${_fmt(spending)}',
+                        textAlign: TextAlign.end,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
