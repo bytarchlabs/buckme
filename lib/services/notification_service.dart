@@ -1,4 +1,6 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 
 /// Local (on-device) notifications for BuckMe. No push server required.
 class NotificationService {
@@ -15,6 +17,10 @@ class NotificationService {
   Future<void> init() async {
     if (_initialized) return;
     try {
+      tz_data.initializeTimeZones();
+      try {
+        tz.setLocalLocation(tz.getLocation('America/Belize'));
+      } catch (_) {}
       const android = AndroidInitializationSettings('@drawable/ic_stat_buckme');
       await _plugin.initialize(settings: const InitializationSettings(android: android));
       await requestPermission();
@@ -83,4 +89,46 @@ class NotificationService {
         body: 'You will be alerted when you reach a savings milestone.',
         id: 100,
       );
+
+  /// Schedules a one-off notification for [when] (local Belize time).
+  Future<bool> schedule({
+    required int id,
+    required DateTime when,
+    required String title,
+    required String body,
+  }) async {
+    if (!_initialized) await init();
+    final tzWhen = tz.TZDateTime.from(when, tz.local);
+    if (tzWhen.isBefore(tz.TZDateTime.now(tz.local))) return false;
+    try {
+      await _plugin.zonedSchedule(
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: tzWhen,
+        notificationDetails: const NotificationDetails(android: androidDetails),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static const AndroidNotificationDetails androidDetails = AndroidNotificationDetails(
+    channelId,
+    channelName,
+    channelDescription: channelDescription,
+    importance: Importance.high,
+    priority: Priority.high,
+    icon: '@drawable/ic_stat_buckme',
+    playSound: true,
+    enableVibration: true,
+  );
+
+  Future<void> cancel(int id) async {
+    try {
+      await _plugin.cancel(id: id);
+    } catch (_) {}
+  }
 }

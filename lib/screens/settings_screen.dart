@@ -82,6 +82,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 }
               },
             ),
+            _SwitchTile(
+              icon: Icons.near_me,
+              title: 'Nearby bus & ATM alerts',
+              value: data.nearbyAlerts,
+              onChanged: (v) => data.setNearbyAlerts(v),
+            ),
             _Tile(
               icon: Icons.notifications_active,
               title: 'Send test notification',

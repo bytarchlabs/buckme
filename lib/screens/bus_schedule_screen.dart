@@ -12,6 +12,7 @@ import 'package:buckme_savings/services/bus_schedule_service.dart';
 import 'package:buckme_savings/services/bus_location_service.dart';
 import 'package:buckme_savings/services/routing_service.dart';
 import 'package:buckme_savings/screens/bus_route_map_screen.dart';
+import 'package:buckme_savings/services/bus_reminder_service.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 
@@ -892,10 +893,25 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (sheetCtx) => _RouteDetailsSheet(route: route, onMap: () {
-        Navigator.pop(sheetCtx);
-        _showRouteWaypoints(route);
-      }),
+      builder: (sheetCtx) => _RouteDetailsSheet(
+        route: route,
+        onMap: () {
+          Navigator.pop(sheetCtx);
+          _showRouteWaypoints(route);
+        },
+        onRemind: () async {
+          final when = await BusReminderService.instance.schedule(route);
+          if (!context.mounted) return;
+          if (when == null) {
+            AppToast.error(context, 'Could not schedule this bus departure');
+          } else {
+            AppToast.success(
+              context,
+              'Reminder set for ${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}',
+            );
+          }
+        },
+      ),
     );
   }
 }
@@ -1004,7 +1020,8 @@ class _RouteCard extends StatelessWidget {
 class _RouteDetailsSheet extends StatelessWidget {
   final BusRoute route;
   final VoidCallback onMap;
-  const _RouteDetailsSheet({required this.route, required this.onMap});
+  final VoidCallback onRemind;
+  const _RouteDetailsSheet({required this.route, required this.onMap, required this.onRemind});
 
   Future<void> _call(BuildContext context, String phone) async {
     final cleaned = phone.replaceAll(RegExp(r'[^0-9+]'), '');
@@ -1042,19 +1059,40 @@ class _RouteDetailsSheet extends StatelessWidget {
                 const SizedBox(height: 14),
                 _summary(dep, arr, from, to),
                 const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: onMap,
-                    icon: const Icon(Icons.map_outlined, size: 18),
-                    label: const Text('View waypoints on map'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppTheme.primary,
-                      side: const BorderSide(color: AppTheme.primary),
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: onMap,
+                        icon: const Icon(Icons.map_outlined, size: 18),
+                        label: const Text('View waypoints on map'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.primary,
+                          side: const BorderSide(color: AppTheme.primary),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 52,
+                      height: 46,
+                      child: OutlinedButton(
+                        onPressed: onRemind,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.savings,
+                          side: const BorderSide(color: AppTheme.savings),
+                          padding: EdgeInsets.zero,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        child: const Tooltip(
+                          message: 'Remind me 15 min before',
+                          child: Icon(Icons.alarm_add, size: 20),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 16),
                 if (route.stops.isNotEmpty) _stops(),

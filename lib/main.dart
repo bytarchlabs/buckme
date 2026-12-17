@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/services/notification_service.dart';
+import 'package:buckme_savings/services/live_location_service.dart';
+import 'package:buckme_savings/services/proximity_alert_service.dart';
 import 'package:buckme_savings/screens/splash_screen.dart';
 import 'package:buckme_savings/screens/onboarding_screen.dart';
 import 'package:buckme_savings/screens/home_screen.dart';
@@ -29,6 +33,8 @@ Future<void> main() async {
   ));
   await AppData().init();
   await NotificationService.instance.init();
+  unawaited(LiveLocationService.instance.start());
+  unawaited(ProximityAlertService.instance.start());
   runApp(const BuckMeApp());
 }
 

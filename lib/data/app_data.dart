@@ -31,6 +31,7 @@ class AppData extends ChangeNotifier {
   String _apiModel = '';
   bool _cloudOcr = false;
   bool _notificationsEnabled = true;
+  bool _nearbyAlerts = true;
 
   List<Tx> _transactions = [];
 
@@ -47,6 +48,7 @@ class AppData extends ChangeNotifier {
   String get apiModel => _apiModel;
   bool get cloudOcr => _cloudOcr;
   bool get notificationsEnabled => _notificationsEnabled;
+  bool get nearbyAlerts => _nearbyAlerts;
 
   List<Tx> get transactions => _transactions;
 
@@ -82,6 +84,7 @@ class AppData extends ChangeNotifier {
     _apiModel = _prefs!.getString('cloud_api_model') ?? '';
     _cloudOcr = _prefs!.getBool('cloud_ocr_enabled') ?? false;
     _notificationsEnabled = _prefs!.getBool('notifications_enabled') ?? true;
+    _nearbyAlerts = _prefs!.getBool('nearby_alerts') ?? true;
 
     _transactions = Tx.decode(_prefs!.getString('transactions') ?? '');
 
@@ -173,6 +176,12 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setNearbyAlerts(bool v) async {
+    _nearbyAlerts = v;
+    await _prefs!.setBool('nearby_alerts', v);
+    notifyListeners();
+  }
+
   Future<void> setNotificationsEnabled(bool v) async {
     _notificationsEnabled = v;
     await _prefs!.setBool('notifications_enabled', v);
@@ -208,6 +217,7 @@ class AppData extends ChangeNotifier {
     _apiModel = '';
     _cloudOcr = false;
     _notificationsEnabled = true;
+    _nearbyAlerts = true;
     _transactions = [];
     await _prefs!.clear();
     notifyListeners();
