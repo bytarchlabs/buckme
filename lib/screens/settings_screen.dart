@@ -166,9 +166,92 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _clearData(BuildContext context, AppData data) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: AppTheme.warning),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text('Clear all saved data?',
+                  style: TextStyle(color: AppTheme.textDark, fontSize: 18)),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'This cannot be undone. The following will be erased:',
+              style: TextStyle(color: AppTheme.textDark, fontSize: 14),
+            ),
+            const SizedBox(height: 12),
+            ...[
+              'Your bank and account setup',
+              'Checking and savings balances (back to \$0)',
+              'Your savings goal',
+              'All transactions and spending history',
+              'API key, selected model and cloud OCR setting',
+              'Notification and nearby alert preferences',
+              'Scheduled bus reminders and alerts',
+            ].map(
+              (item) => Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6, right: 8),
+                      child: Icon(Icons.circle, size: 5, color: AppTheme.warning),
+                    ),
+                    Expanded(
+                      child: Text(item,
+                          style: const TextStyle(
+                              color: AppTheme.textMuted, fontSize: 13)),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppTheme.warning.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppTheme.warning.withValues(alpha: 0.35)),
+              ),
+              child: const Text(
+                'After clearing, BuckMe returns to the first-run setup screen.',
+                style: TextStyle(color: AppTheme.warning, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel',
+                style: TextStyle(color: AppTheme.textMuted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear everything',
+                style: TextStyle(color: AppTheme.warning, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    await NotificationService.instance.cancelAll();
     await data.clearAll();
     if (!mounted) return;
     AppToast.info(context, 'Data cleared');
+    Navigator.of(context).pushNamedAndRemoveUntil('/onboarding', (_) => false);
   }
 
   Future<void> _editApiKey(BuildContext context, AppData data) async {

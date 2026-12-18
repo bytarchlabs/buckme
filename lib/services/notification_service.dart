@@ -131,4 +131,11 @@ class NotificationService {
       await _plugin.cancel(id: id);
     } catch (_) {}
   }
+
+  /// Removes every pending/scheduled notification and alert.
+  Future<void> cancelAll() async {
+    try {
+      await _plugin.cancelAll();
+    } catch (_) {}
+  }
 }
