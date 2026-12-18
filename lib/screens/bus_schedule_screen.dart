@@ -65,7 +65,6 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
 
   // Suggestions based on where the user is and what time it is.
   List<BusRecommendation> _suggestions = [];
-  bool _suggestionsReady = false;
   List<BusRoute> _snapshotRoutes = [];
   Timer? _suggestionTimer;
   DateTime? _suggestionsAt;
@@ -159,10 +158,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       if (recs.isNotEmpty) break;
     }
     if (!mounted) return;
-    setState(() {
-      _suggestions = recs;
-      _suggestionsReady = true;
-    });
+    setState(() => _suggestions = recs);
   }
 
   Future<void> _recenter() async {
