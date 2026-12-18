@@ -221,6 +221,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => _clearData(context, data),
               trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
             ),
+            _Tile(
+              icon: Icons.backup,
+              title: 'Export & backup',
+              subtitle: 'Save and restore all your BuckMe data',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/backup'),
+            ),
             const SizedBox(height: 8),
             const SizedBox(height: 8),
             _Section(title: 'About'),
