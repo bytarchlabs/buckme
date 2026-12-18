@@ -1211,14 +1211,20 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
           _showRouteWaypoints(route);
         },
         onRemind: () async {
-          final when = await BusReminderService.instance.schedule(route);
+          final result = await BusReminderService.instance.schedule(
+            route,
+            position: _userLatLng,
+            locations: _allLocations,
+          );
           if (!context.mounted) return;
-          if (when == null) {
-            AppToast.error(context, 'Could not schedule this bus departure');
+          if (result == null) {
+            AppToast.error(context, 'No upcoming stop near your location for this bus');
           } else {
+            final hour = result.when.hour.toString().padLeft(2, '0');
+            final minute = result.when.minute.toString().padLeft(2, '0');
             AppToast.success(
               context,
-              'Reminder set for ${when.hour.toString().padLeft(2, '0')}:${when.minute.toString().padLeft(2, '0')}',
+              'Reminder set · ${result.stopName} at $hour:$minute',
             );
           }
         },
