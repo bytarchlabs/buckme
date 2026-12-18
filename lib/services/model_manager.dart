@@ -19,6 +19,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'dart:io' show File;
+import 'dart:ui' show ImageByteFormat, instantiateImageCodec;
 
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -335,9 +336,10 @@ class ModelManager {
     );
   }
 
-  /// OCR/field-extracts a receipt image path with Mirage. Returns raw text;
-  /// callers should map to structured (unconfirmed) fields. Vision input must
-  /// be provided as RGB bytes by the caller via [extractReceiptFromRgb].
+  /// OCR/field-extracts a receipt image with Mirage. Decodes the image file to
+  /// RGB bytes (plus dimensions) and runs vision, returning raw text; callers
+  /// map that to structured (unconfirmed) fields. Throws ModelUnavailableException
+  /// when the model isn't downloaded/download fails or the image can't be decoded.
   Future<String?> extractReceipt(String imagePath) async {
     final model = CactusModel.mirage;
     final ok = await ensureModel(model);
@@ -345,11 +347,13 @@ class ModelManager {
       throw ModelUnavailableException(
           model.displayName, await errorOf(model) ?? 'download failed');
     }
-    // Mirage expects an RGB buffer + options; the image->RGB conversion is
-    // done by the caller (image decoding). We stub the text path here and
-    // provide extractReceiptFromRgb for the real vision call.
-    throw ModelUnavailableException(
-        model.displayName, 'image decode required; use extractReceiptFromRgb');
+    final decoded = await _decodeImageToRgb(imagePath);
+    if (decoded == null) {
+      throw ModelUnavailableException(
+          model.displayName, 'could not decode image: $imagePath');
+    }
+    return _inferDescribe(model, decoded.bytes, decoded.width, decoded.height,
+        'ocr');
   }
 
   /// Runs Mirage over pre-decoded RGB pixels for a receipt.
@@ -454,6 +458,45 @@ class ModelManager {
         CactusLib.reset();
       }
     });
+  }
+}
+
+/// Result of decoding an image to tightly-packed RGB24 bytes plus dimensions.
+class _DecodedImage {
+  _DecodedImage(this.bytes, this.width, this.height);
+  final Uint8List bytes;
+  final int width;
+  final int height;
+}
+
+/// Decodes an image file (PNG/JPEG/WebP) to tightly-packed RGB24 bytes via
+/// dart:ui's codec. Returns null if the bytes aren't a decodable image.
+///
+/// Runs on the current isolate; the codec is lightweight relative to model
+/// inference and receipt images are small. Uses rawRgba then strips alpha.
+Future<_DecodedImage?> _decodeImageToRgb(String path) async {
+  try {
+    final bytes = await File(path).readAsBytes();
+    final codec = await instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    final image = frame.image;
+    final rgba = await image.toByteData(
+      format: ImageByteFormat.rawRgba,
+    );
+    if (rgba == null) return null;
+    final src = rgba.buffer.asUint8List();
+    final w = image.width;
+    final h = image.height;
+    final rgb = Uint8List(w * h * 3);
+    var o = 0;
+    for (var i = 0; i < src.length; i += 4) {
+      rgb[o++] = src[i];
+      rgb[o++] = src[i + 1];
+      rgb[o++] = src[i + 2];
+    }
+    return _DecodedImage(rgb, w, h);
+  } catch (_) {
+    return null;
   }
 }
 
