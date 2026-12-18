@@ -180,7 +180,7 @@ class _AtmScreenState extends State<AtmScreen> {
     if (updated == null) return;
     final notes = [...context.read<AppData>().mapNotes]
       ..removeWhere((n) => n.id == note.id)
-      ..add(updated);
+      ..add(updated!);
     await context.read<AppData>().setMapNotes(notes);
   }
 
@@ -364,7 +364,7 @@ class _AtmScreenState extends State<AtmScreen> {
           onTap: (tapPos, _) {
             if (_placingNote) {
               setState(() => _placingNote = false);
-              _savePendingNote(LatLng(tapPos.latitude, tapPos.longitude));
+              _savePendingNote(LatLng(tapPos.point.latitude, tapPos.point.longitude));
               return;
             }
             setState(() {

@@ -99,8 +99,8 @@ class _CommuteScreenState extends State<CommuteScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Commute Cost', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
-                      Text('What the daily grind really costs', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                      const Text('Commute Cost', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
+                      const Text('What the daily grind really costs', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
                     ],
                   ),
                 ),
@@ -217,7 +217,8 @@ class _CommuteScreenState extends State<CommuteScreen> {
             const SizedBox(height: 18),
 
             // ---- trips list ----
-            const Text('Saved trips', style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 15)),
+            const Text('Saved trips',
+                style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 15)),
             const SizedBox(height: 8),
             if (trips.isEmpty)
               Container(

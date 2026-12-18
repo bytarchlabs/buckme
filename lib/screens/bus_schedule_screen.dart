@@ -721,7 +721,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
               onTap: (tapPos, _) {
                 if (_placingNote) {
                   setState(() => _placingNote = false);
-                  _savePendingNote(LatLng(tapPos.latitude, tapPos.longitude));
+                  _savePendingNote(LatLng(tapPos.point.latitude, tapPos.point.longitude));
                   return;
                 }
               },
@@ -1057,6 +1057,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
     await context.read<AppData>().setMapNotes(notes);
     if (!mounted) return;
     AppToast.success(context, 'Note added');
+    return;
   }
 
   Future<void> _showFindBusSheet(BuildContext context) {
