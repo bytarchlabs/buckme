@@ -78,11 +78,15 @@ class HomeScreen extends StatelessWidget {
               _KiddoCard(onTap: () => Navigator.pushNamed(context, '/kiddo')),
             ],
             const SizedBox(height: 16),
+            _CommuteCard(onTap: () => Navigator.pushNamed(context, '/commute')),
+            const SizedBox(height: 16),
             _AtmCard(onTap: () => Navigator.pushNamed(context, '/atm')),
             const SizedBox(height: 16),
             _BusScheduleCard(onTap: () => Navigator.pushNamed(context, '/bus-schedule')),
             const SizedBox(height: 16),
             _SpendingCard(onTap: () => Navigator.pushNamed(context, '/spending')),
+            const SizedBox(height: 16),
+            _OfflinePacksCard(onTap: () => Navigator.pushNamed(context, '/offline-packs')),
           ],
         ),
       ),
@@ -300,6 +304,80 @@ class _SavingsCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _CommuteCard extends StatelessWidget {
+  final VoidCallback onTap;
+  const _CommuteCard({required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          children: [
+            Container(
+              width: 44, height: 44,
+              decoration: BoxDecoration(color: AppTheme.warning.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.directions_car, color: AppTheme.warning),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Commute Cost', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
+                  SizedBox(height: 2),
+                  Text('Log trips · monthly cost & time', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OfflinePacksCard extends StatelessWidget {
+  final VoidCallback onTap;
+  const _OfflinePacksCard({required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          children: [
+            Container(
+              width: 44, height: 44,
+              decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.cloud_download, color: AppTheme.primary),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Offline Map Packs', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
+                  SizedBox(height: 2),
+                  Text('Download tiles for offline exploring', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+          ],
+        ),
       ),
     );
   }

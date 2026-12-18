@@ -83,6 +83,23 @@ class _SpendingScreenState extends State<SpendingScreen> {
             ),
           ),
           const SizedBox(height: 12),
+          InkWell(
+            onTap: () => Navigator.pushNamed(context, '/commute'),
+            borderRadius: BorderRadius.circular(14),
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(14)),
+              child: const Row(
+                children: [
+                  Icon(Icons.directions_car_outlined, color: AppTheme.warning),
+                  SizedBox(width: 12),
+                  Expanded(child: Text('Commute cost tracker', style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14))),
+                  Icon(Icons.chevron_right, color: AppTheme.textMuted),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),

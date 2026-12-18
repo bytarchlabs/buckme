@@ -195,6 +195,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => Navigator.pushNamed(context, '/receipts'),
             ),
             _Tile(
+              icon: Icons.cloud_download,
+              title: 'Offline map packs',
+              subtitle: 'Download tiles to explore without internet',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/offline-packs'),
+            ),
+            _Tile(
               icon: Icons.delete_outline,
               title: 'Clear saved data',
               onTap: () => _clearData(context, data),

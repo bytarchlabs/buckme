@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:buckme_savings/data/prefs_listener.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/models/extras.dart';
+import 'package:buckme_savings/models/commute.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 
 /// Central reactive store for all app data.
@@ -53,6 +54,9 @@ class AppData extends ChangeNotifier {
   String _goalPhotoPath = '';
   bool _kiddoMode = false;
   String _appPin = '';
+  List<CommuteTrip> _commute = [];
+  double _commuteTotalCost = 0;
+  double _commuteTotalMinutes = 0;
 
   // ---- getters ----
   String get bank => _bank;
@@ -83,6 +87,9 @@ class AppData extends ChangeNotifier {
   List<Pledge> get pledges => _pledges;
   List<Challenge> get challenges => _challenges;
   List<MapNote> get mapNotes => _mapNotes;
+  List<CommuteTrip> get commuteTrips => _commute;
+  double get commuteTotalCost => _commuteTotalCost;
+  double get commuteTotalMinutes => _commuteTotalMinutes;
   String get goalPhotoPath => _goalPhotoPath;
   bool get kiddoMode => _kiddoMode;
   String get appPin => _appPin;
@@ -183,6 +190,9 @@ class AppData extends ChangeNotifier {
     _challenges = Challenge.decode(_prefs!.getString('challenges') ?? '');
     _mapNotes = MapNote.decode(_prefs!.getString('map_notes') ?? '');
     _goalPhotoPath = _prefs!.getString('goal_photo_path') ?? '';
+    _commute = CommuteTrip.decode(_prefs!.getString('commute') ?? '');
+    _commuteTotalCost = _prefs!.getDouble('commute_total_cost') ?? 0;
+    _commuteTotalMinutes = _prefs!.getDouble('commute_total_minutes') ?? 0;
     _kiddoMode = _prefs!.getBool('kiddo_mode') ?? false;
     _appPin = _prefs!.getString('app_pin') ?? '';
 
@@ -384,6 +394,59 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
+    _commute = trips;
+    _commuteTotalCost = totalCost ?? _commuteTotalCost;
+    _commuteTotalMinutes = totalMinutes ?? _commuteTotalMinutes;
+    await _prefs!.setString('commute', CommuteTrip.encode(trips));
+    await _prefs!.setDouble('commute_total_cost', _commuteTotalCost);
+    await _prefs!.setDouble('commute_total_minutes', _commuteTotalMinutes);
+    notifyListeners();
+  }
+
+  /// Logs one trip: adds the trip entry (or increments the existing one), and
+  /// adds the cost to checking/savings as a normal expense so the numbers stay
+  /// consistent with the rest of the app.
+  Future<void> logCommuteTrip({
+    required String from,
+    required String to,
+    required double minutes,
+    required double cost,
+  }) async {
+    final trips = List<CommuteTrip>.from(_commute);
+    final existing = trips.firstWhere(
+      (t) => t.from == from && t.to == to,
+      orElse: () => null,
+    );
+    final updated = <CommuteTrip>[];
+    if (existing == null) {
+      trips.add(CommuteTrip(
+        id: DateTime.now().microsecondsSinceEpoch.toString(),
+        from: from,
+        to: to,
+        minutes: minutes,
+        cost: cost,
+      ));
+      updated.addAll(trips);
+    } else {
+      final idx = trips.indexOf(existing);
+      trips[idx] = existing.copyWith(
+        minutes: (existing.minutes * existing.count + minutes) / (existing.count + 1),
+        cost: (existing.cost * existing.count + cost) / (existing.count + 1),
+        count: existing.count + 1,
+      );
+      updated.addAll(trips);
+    }
+    final totalCost = trips.fold<double>(0.0, (s, t) => s + t.cost * t.count);
+    final totalMinutes = trips.fold<double>(0.0, (s, t) => s + t.minutes * t.count);
+
+    if (cost > 0) {
+      await setCheckingBalance(_checkingBalance - cost, title: 'Commute: $from → $to');
+    }
+
+    await setCommute(updated, totalCost: totalCost, totalMinutes: totalMinutes);
+  }
+
   Future<void> setGoalPhotoPath(String v) async {
     _goalPhotoPath = v;
     await _prefs!.setString('goal_photo_path', v);
@@ -488,6 +551,9 @@ class AppData extends ChangeNotifier {
     _challenges = [];
     _mapNotes = [];
     _goalPhotoPath = '';
+    _commute = [];
+    _commuteTotalCost = 0;
+    _commuteTotalMinutes = 0;
     _kiddoMode = false;
     _appPin = '';
     await _prefs!.clear();
