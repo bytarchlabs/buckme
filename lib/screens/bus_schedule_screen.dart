@@ -763,7 +763,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
                   ),
                 ),
               if (context.watch<AppData>().mapNotes.isNotEmpty)
-                const Positioned(
+                Positioned(
                   top: 12,
                   right: 12,
                   child: SafeArea(
@@ -987,6 +987,12 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
     );
     titleCtrl.dispose();
     noteCtrl.dispose();
+    if (updated != null) {
+      final notes = [...context.read<AppData>().mapNotes]
+        ..removeWhere((n) => n.id == note.id)
+        ..add(updated!);
+      await context.read<AppData>().setMapNotes(notes);
+    }
   }
 
   Future<void> _savePendingNote(LatLng point) async {

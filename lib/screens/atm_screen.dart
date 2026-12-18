@@ -177,11 +177,12 @@ class _AtmScreenState extends State<AtmScreen> {
     );
     titleCtrl.dispose();
     noteCtrl.dispose();
-    if (updated == null) return;
-    final notes = [...context.read<AppData>().mapNotes]
-      ..removeWhere((n) => n.id == note.id)
-      ..add(updated!);
-    await context.read<AppData>().setMapNotes(notes);
+    if (updated != null) {
+      final notes = [...context.read<AppData>().mapNotes]
+        ..removeWhere((n) => n.id == note.id)
+        ..add(updated!);
+      await context.read<AppData>().setMapNotes(notes);
+    }
   }
 
   Future<void> _savePendingNote(LatLng point) async {
@@ -192,7 +193,7 @@ class _AtmScreenState extends State<AtmScreen> {
       noteCtrl.dispose();
       return;
     }
-    final result = await showDialog<MapNote?>(
+    final MapNote? result = await showDialog<MapNote?>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.card,
@@ -253,6 +254,7 @@ class _AtmScreenState extends State<AtmScreen> {
     if (!mounted) return;
     setState(() => _placingNote = false);
     AppToast.success(context, 'Note added');
+    return;
   }
 
   Future<void> _showRoute(Atm atm) async {
@@ -410,7 +412,7 @@ class _AtmScreenState extends State<AtmScreen> {
               ),
             ),
           if (notes.isNotEmpty)
-            const Positioned(
+            Positioned(
               top: 12,
               right: 12,
               child: SafeArea(
