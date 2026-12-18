@@ -221,7 +221,7 @@ class _AiToolsScreenState extends State<AiToolsScreen> {
             subtitle: 'Pull merchant, total & line items with AI',
             action: TextButton.icon(
               onPressed: _busy ? null : _parseReceipt,
-              icon: const Icon(Icons.scan_line, size: 16),
+              icon: const Icon(Icons.document_scanner_outlined, size: 16),
               label: const Text('Parse a receipt'),
             ),
             child: _receipt == null
