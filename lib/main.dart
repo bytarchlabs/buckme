@@ -28,6 +28,8 @@ import 'package:buckme_savings/screens/receipt_archive_screen.dart';
 import 'package:buckme_savings/screens/goals_plus_screen.dart';
 import 'package:buckme_savings/screens/budget_screen.dart';
 import 'package:buckme_savings/screens/kiddo_screen.dart';
+import 'package:buckme_savings/screens/ask_buck_screen.dart';
+import 'package:buckme_savings/screens/ai_tools_screen.dart';
 import 'package:buckme_savings/widgets/app_gate.dart';
 import 'package:buckme_savings/services/update_service.dart';
 
@@ -129,6 +131,12 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/kiddo':
             page = const KiddoScreen();
+            break;
+          case '/ask-buck':
+            page = const AskBuckScreen();
+            break;
+          case '/ai-tools':
+            page = const AiToolsScreen();
             break;
           default:
             page = const HomeScreen();

@@ -71,6 +71,8 @@ class HomeScreen extends StatelessWidget {
             _InsightsCard(onTap: () => Navigator.pushNamed(context, '/insights')),
             const SizedBox(height: 16),
             _GoalsCard(onTap: () => Navigator.pushNamed(context, '/goals-plus')),
+            const SizedBox(height: 16),
+            _AiCard(onTap: () => Navigator.pushNamed(context, '/ask-buck')),
             if (data.kiddoMode) ...[
               const SizedBox(height: 16),
               _KiddoCard(onTap: () => Navigator.pushNamed(context, '/kiddo')),
@@ -298,6 +300,43 @@ class _SavingsCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _AiCard extends StatelessWidget {
+  final VoidCallback onTap;
+  const _AiCard({required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          children: [
+            Container(
+              width: 44, height: 44,
+              decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.smart_toy_outlined, color: AppTheme.accent),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Ask BuckMe', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
+                  SizedBox(height: 2),
+                  Text('Your AI savings coach', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+          ],
+        ),
       ),
     );
   }

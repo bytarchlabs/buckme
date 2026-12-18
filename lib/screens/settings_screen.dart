@@ -145,6 +145,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => _editSavingsGoal(context, data),
             ),
             const SizedBox(height: 8),
+            _Section(title: 'AI features'),
+            _Tile(
+              icon: Icons.chat_bubble_outline,
+              title: 'Ask BuckMe',
+              subtitle: 'Chat about your savings data',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/ask-buck'),
+            ),
+            _Tile(
+              icon: Icons.auto_awesome,
+              title: 'AI Tools',
+              subtitle: 'Coach, budget snap, smart receipts',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/ai-tools'),
+            ),
+            const SizedBox(height: 8),
             _Section(title: 'Cloud AI (bytarch)'),
             _SwitchTile(
               icon: Icons.currency_exchange,
@@ -578,9 +594,10 @@ class _Section extends StatelessWidget {
 class _Tile extends StatelessWidget {
   final IconData icon;
   final String title;
+  final String? subtitle;
   final Widget? trailing;
   final VoidCallback? onTap;
-  const _Tile({required this.icon, required this.title, this.trailing, this.onTap});
+  const _Tile({required this.icon, required this.title, this.subtitle, this.trailing, this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -589,6 +606,7 @@ class _Tile extends StatelessWidget {
       child: ListTile(
         leading: Icon(icon, color: AppTheme.primary),
         title: Text(title, style: const TextStyle(color: AppTheme.textDark)),
+        subtitle: subtitle == null ? null : Text(subtitle!, style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
         trailing: trailing,
         onTap: onTap,
       ),

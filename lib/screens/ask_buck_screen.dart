@@ -1,0 +1,225 @@
+import 'package:flutter/material.dart';
+import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/services/ai_service.dart';
+import 'package:buckme_savings/widgets/app_toast.dart';
+
+class _Message {
+  final String text;
+  final bool fromUser;
+  final bool error;
+  const _Message(this.text, this.fromUser, {this.error = false});
+}
+
+/// Chat with the configured BytArch model about your local savings data.
+class AskBuckScreen extends StatefulWidget {
+  const AskBuckScreen({super.key});
+
+  @override
+  State<AskBuckScreen> createState() => _AskBuckScreenState();
+}
+
+class _AskBuckScreenState extends State<AskBuckScreen> {
+  final _controller = TextEditingController();
+  final _scroll = ScrollController();
+  final List<_Message> _messages = [
+    const _Message('Hey! I\'m BuckMe. Ask me about your spending, savings or goals.', false),
+  ];
+  final List<Map<String, String>> _history = [];
+  bool _thinking = false;
+
+  static const _suggestions = [
+    'How much did I spend this month?',
+    'Can I afford a \$500 trip?',
+    'Where can I cut back?',
+    'How long until my goal?',
+  ];
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send([String? text]) async {
+    final question = (text ?? _controller.text).trim();
+    if (question.isEmpty || _thinking) return;
+    _controller.clear();
+    setState(() {
+      _messages.add(_Message(question, true));
+      _thinking = true;
+    });
+    _scrollToEnd();
+
+    try {
+      final answer = await AiService.ask(question, history: List.from(_history));
+      if (!mounted) return;
+      setState(() {
+        _messages.add(_Message(answer, false));
+        _history.add({'role': 'user', 'content': question});
+        _history.add({'role': 'assistant', 'content': answer});
+        _thinking = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _messages.add(_Message(
+          e.toString().replaceFirst('Exception: ', ''),
+          false,
+          error: true,
+        ));
+        _thinking = false;
+      });
+    }
+    _scrollToEnd();
+  }
+
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppTheme.bg,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Row(
+              children: [
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
+                ),
+                Container(
+                  width: 38, height: 38,
+                  decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
+                  child: const Icon(Icons.smart_toy_outlined, color: AppTheme.primary, size: 20),
+                ),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Ask BuckMe', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
+                      Text('AI savings coach', style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  onPressed: () => Navigator.pushNamed(context, '/settings').then(
+                    (_) => AppToast.info(context, 'Configure Cloud AI to chat'),
+                  ),
+                  icon: const Icon(Icons.settings_outlined, color: AppTheme.textMuted, size: 20),
+                ),
+              ],
+            ),
+            const Divider(height: 1, color: Color(0x14FFFFFF)),
+            Expanded(
+              child: ListView.builder(
+                controller: _scroll,
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                itemCount: _messages.length + (_thinking ? 1 : 0),
+                itemBuilder: (_, i) {
+                  if (i == _messages.length) {
+                    return const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: Row(
+                        children: [
+                          SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary)),
+                          SizedBox(width: 10),
+                          Text('BuckMe is thinking…', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                        ],
+                      ),
+                    );
+                  }
+                  final m = _messages[i];
+                  return Align(
+                    alignment: m.fromUser ? Alignment.centerRight : Alignment.centerLeft,
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                      constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
+                      decoration: BoxDecoration(
+                        color: m.fromUser
+                            ? AppTheme.primary
+                            : m.error
+                                ? const Color(0x33FF5252)
+                                : AppTheme.card,
+                        borderRadius: BorderRadius.only(
+                          topLeft: Radius.circular(m.fromUser ? 16 : 4),
+                          topRight: Radius.circular(m.fromUser ? 4 : 16),
+                          bottomLeft: const Radius.circular(16),
+                          bottomRight: const Radius.circular(16),
+                        ),
+                      ),
+                      child: Text(
+                        m.text,
+                        style: const TextStyle(color: AppTheme.textDark, fontSize: 14, height: 1.4),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            if (_messages.length <= 1)
+              SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: _suggestions.map((s) {
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ActionChip(
+                        backgroundColor: AppTheme.card,
+                        label: Text(s, style: const TextStyle(color: AppTheme.primary, fontSize: 11)),
+                        onPressed: () => _send(s),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      style: const TextStyle(color: AppTheme.textDark),
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      decoration: InputDecoration(
+                        hintText: 'Ask about your money…',
+                        hintStyle: const TextStyle(color: AppTheme.textMuted),
+                        filled: true,
+                        fillColor: AppTheme.card,
+                        border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(22)), borderSide: BorderSide.none),
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  IconButton(
+                    onPressed: _thinking ? null : () => _send(),
+                    icon: const Icon(Icons.send, color: AppTheme.primary),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

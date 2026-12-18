@@ -23,6 +23,37 @@ class BytArchClient {
   ///
   /// Supports the OpenAI-style `{ "data": [{ "id": "..." }] }` shape as well
   /// as a bare list of model ids/names.
+  /// Sends an OpenAI-style chat completion request and returns the reply text.
+  static Future<String> chat({
+    required String apiKey,
+    required String model,
+    required List<Map<String, String>> messages,
+  }) async {
+    final body = jsonEncode({'model': model, 'messages': messages});
+    final response = await http
+        .post(
+          Uri.parse(chatEndpoint),
+          headers: headers(apiKey, json: true),
+          body: body,
+        )
+        .timeout(timeout);
+    if (response.statusCode != 200) {
+      String message = 'Request failed (${response.statusCode})';
+      try {
+        final data = jsonDecode(response.body);
+        final error = data is Map ? data['error'] : null;
+        if (error is Map && error['message'] != null) {
+          message = error['message'].toString();
+        }
+      } catch (_) {}
+      throw Exception(message);
+    }
+    final data = jsonDecode(response.body) as Map<String, dynamic>;
+    final choices = data['choices'] as List<dynamic>?;
+    if (choices == null || choices.isEmpty) throw Exception('No reply from model');
+    return (choices.first['message']['content'] as String? ?? '').trim();
+  }
+
   static Future<List<BytArchModel>> fetchModels(String apiKey) async {
     if (apiKey.trim().isEmpty) {
       throw Exception('Add your BytArch API key first');
