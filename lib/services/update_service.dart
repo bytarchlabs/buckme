@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
@@ -51,8 +52,13 @@ class UpdateService {
   final MethodChannel _method = const MethodChannel(_channel);
   PackageInfo? _info;
 
-  Future<PackageInfo> get info =>
-      _info ??= PackageInfo.fromPlatform().then((value) => _info = value);
+  Future<PackageInfo> get info async {
+    final cached = _info;
+    if (cached != null) return cached;
+    final value = await PackageInfo.fromPlatform();
+    _info = value;
+    return value;
+  }
 
   /// Queries the latest GitHub release and returns it only when it is newer
   /// than the installed version and has an APK attached.
