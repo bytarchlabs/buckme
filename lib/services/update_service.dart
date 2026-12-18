@@ -14,7 +14,6 @@ import 'package:buckme_savings/widgets/app_toast.dart';
 /// The latest publicly released APK, as reported by GitHub Releases.
 class AppUpdate {
   final String version;
-  final int buildNumber;
   final String tag;
   final String apkUrl;
   final String? notes;
@@ -23,7 +22,6 @@ class AppUpdate {
 
   const AppUpdate({
     required this.version,
-    required this.buildNumber,
     required this.tag,
     required this.apkUrl,
     this.notes,
@@ -76,7 +74,6 @@ class UpdateService {
       final data = jsonDecode(res.body) as Map<String, dynamic>;
       final tag = data['tag_name']?.toString() ?? '';
       final version = tag.replaceFirst(RegExp(r'^v'), '');
-      final build = _buildFromTag(tag);
 
       final assets = (data['assets'] as List<dynamic>? ?? [])
           .whereType<Map<String, dynamic>>()
@@ -86,18 +83,10 @@ class UpdateService {
       if (assets.isEmpty || version.isEmpty) return null;
 
       final apk = assets.first;
-      if (!_isNewer(
-        version,
-        build,
-        current.version,
-        int.tryParse(current.buildNumber) ?? 0,
-      )) {
-        return null;
-      }
+      if (!_isNewer(version, current.version)) return null;
 
       return AppUpdate(
         version: version,
-        buildNumber: build,
         tag: tag,
         apkUrl: apk['browser_download_url']?.toString() ?? '',
         notes: data['body']?.toString(),
@@ -109,22 +98,9 @@ class UpdateService {
     }
   }
 
-  /// Pulls a release tag like "v1.2.3" into a build number for comparison.
-  int _buildFromTag(String tag) {
-    final parts = tag.replaceFirst(RegExp(r'^v'), '').split('.');
-    var build = 0;
-    for (final part in parts.take(4)) {
-      build = build * 1000 + (int.tryParse(part) ?? 0);
-    }
-    return build;
-  }
-
-  bool _isNewer(
-    String latestVersion,
-    int latestBuild,
-    String currentVersion,
-    int currentBuild,
-  ) {
+  /// Compares dotted versions ("1.0.2" > "1.0.1"). Release tags and Flutter
+  /// build numbers use different scales, so only the version is compared.
+  bool _isNewer(String latestVersion, String currentVersion) {
     final a = _numbers(latestVersion);
     final b = _numbers(currentVersion);
     final length = a.length > b.length ? a.length : b.length;
@@ -133,7 +109,7 @@ class UpdateService {
       final bv = i < b.length ? b[i] : 0;
       if (av != bv) return av > bv;
     }
-    return latestBuild > currentBuild;
+    return false;
   }
 
   List<int> _numbers(String version) => version
