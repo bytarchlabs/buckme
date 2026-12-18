@@ -490,6 +490,11 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
             ),
           ),
           IconButton(
+            onPressed: () => Navigator.pushNamed(context, '/reminders'),
+            tooltip: 'My reminders',
+            icon: const Icon(Icons.alarm, color: AppTheme.textDark),
+          ),
+          IconButton(
             onPressed: _loading ? null : _load,
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh, color: AppTheme.textDark),

@@ -5,6 +5,7 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
 import 'package:buckme_savings/services/notification_service.dart';
+import 'package:buckme_savings/services/bus_reminder_service.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -103,6 +104,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 await NotificationService.instance.test();
                 if (context.mounted) AppToast.success(context, 'Test notification sent');
               },
+            ),
+            _Tile(
+              icon: Icons.alarm,
+              title: 'Bus reminders',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/reminders'),
             ),
             _SwitchTile(
               icon: Icons.fingerprint,
@@ -248,6 +255,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (confirmed != true) return;
 
     await NotificationService.instance.cancelAll();
+    await BusReminderService.instance.cancelAll();
     await data.clearAll();
     if (!mounted) return;
     AppToast.info(context, 'Data cleared');

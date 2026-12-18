@@ -5,6 +5,7 @@ import 'package:buckme_savings/models/bus_route.dart';
 import 'package:buckme_savings/services/bus_location_service.dart';
 import 'package:buckme_savings/services/bus_recommender.dart';
 import 'package:buckme_savings/services/notification_service.dart';
+import 'package:buckme_savings/services/reminder_store.dart';
 
 /// A reminder that was actually scheduled, with the stop it was based on.
 class ScheduledBusReminder {
@@ -138,10 +139,58 @@ class BusReminderService {
     );
     if (!ok) return null;
 
+    // Remember it so it can be listed, inspected and cancelled later.
+    await ReminderStore.instance.save(ReminderItem(
+      id: id,
+      company: route.company,
+      route: route.route,
+      stopName: boarding.name,
+      departureTime: boarding.time,
+      destination: route.displayDestination ?? route.destination,
+      distanceMeters: boarding.meters,
+      notifyAt: remindAt,
+      departureAt: departure,
+    ));
+
     return ScheduledBusReminder(
       when: remindAt,
       stopName: boarding.name,
       distanceMeters: boarding.meters,
     );
+  }
+
+  /// Upcoming reminders, soonest first. Already-fired ones are dropped and
+  /// their pending notifications cancelled so nothing lingers.
+  Future<List<ReminderItem>> upcoming() async {
+    final all = await ReminderStore.instance.all();
+    final now = DateTime.now();
+    final upcoming = <ReminderItem>[];
+    for (final item in all) {
+      if (item.notifyAt.isAfter(now)) {
+        upcoming.add(item);
+      } else {
+        await NotificationService.instance.cancel(item.id);
+      }
+    }
+    upcoming.sort((a, b) => a.notifyAt.compareTo(b.notifyAt));
+    if (upcoming.length != all.length) {
+      await ReminderStore.instance.replaceAll(upcoming);
+    }
+    return upcoming;
+  }
+
+  /// Cancels one reminder both in the OS scheduler and in local storage.
+  Future<void> cancel(int id) async {
+    await NotificationService.instance.cancel(id);
+    await ReminderStore.instance.remove(id);
+  }
+
+  /// Cancels every bus reminder (used by the manager screen and data clear).
+  Future<void> cancelAll() async {
+    final all = await ReminderStore.instance.all();
+    for (final item in all) {
+      await NotificationService.instance.cancel(item.id);
+    }
+    await ReminderStore.instance.clear();
   }
 }
