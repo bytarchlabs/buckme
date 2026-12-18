@@ -159,6 +159,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => _editSavingsGoal(context, data),
             ),
             const SizedBox(height: 8),
+            _Section(title: 'On-device AI (Cactus)'),
+            _Tile(
+              icon: Icons.memory,
+              title: 'On-device models',
+              subtitle: 'Download or delete Needle 3, Mirage, Whistle',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/models'),
+            ),
+            const SizedBox(height: 8),
             _Section(title: 'AI features'),
             _Tile(
               icon: Icons.chat_bubble_outline,

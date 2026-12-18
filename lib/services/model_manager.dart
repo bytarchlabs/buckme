@@ -114,6 +114,15 @@ class ModelManager {
 
   final Map<CactusModel, _ModelEntry> _entries = {};
   bool _initialized = false;
+  Future<void> _inferLock = Future.value();
+
+  /// Serializes inference: the Cactus engine holds one global model, so
+  /// concurrent loads would thrash each other. Queued via _inferLock.
+  Future<T> _serialized<T>(Future<T> Function() body) {
+    final run = _inferLock.then((_) => body());
+    _inferLock = run.then((_) {}, onError: (_) {});
+    return run;
+  }
 
   Future<void> _init() async {
     if (_initialized) return;
@@ -343,6 +352,26 @@ class ModelManager {
 
   // ---- High-level feature APIs ----
 
+  /// Generic on-device text completion for the given model (e.g. Needle 3).
+  /// Returns null if the engine call failed.
+  Future<String?> completeText({
+    CactusModel model = CactusModel.needle3,
+    required String systemPrompt,
+    required String input,
+    int maxNewTokens = 256,
+  }) async {
+    final ok = await ensureModel(model);
+    if (!ok) {
+      return null;
+    }
+    return _infer(
+      model,
+      systemPrompt: systemPrompt,
+      input: input,
+      maxNewTokens: maxNewTokens,
+    );
+  }
+
   /// Extracts a validated savings intent (JSON) from free text using Needle 3.
   /// Returns JSON: {action, amount?, bucket?, note?} with one of
   /// add_to_bucket / create_bucket / log_expense / summary.
@@ -417,20 +446,20 @@ class ModelManager {
           model.displayName, await errorOf(model) ?? 'download failed');
     }
     final bytes = await (await _weightFile(model)).readAsBytes();
-    return await Isolate.run(() {
-      if (!CactusLib.loadModel(bytes)) return null;
-      CactusLib.init();
-      try {
-        return CactusLib.transcribe(
-          pcm: pcm,
-          language: language,
-          keywords: keywords,
-          wordTimestamps: wordTimestamps,
-        );
-      } finally {
-        CactusLib.reset();
-      }
-    });
+    return _serialized(() => Isolate.run(() {
+          if (!CactusLib.loadModel(bytes)) return null;
+          CactusLib.init();
+          try {
+            return CactusLib.transcribe(
+              pcm: pcm,
+              language: language,
+              keywords: keywords,
+              wordTimestamps: wordTimestamps,
+            );
+          } finally {
+            CactusLib.unload();
+          }
+        }));
   }
 
   /// Offline transcription of a WAV file path (assumed 16 kHz mono) with
@@ -455,16 +484,16 @@ class ModelManager {
     int maxNewTokens = 256,
   }) async {
     final bytes = await (await _weightFile(model)).readAsBytes();
-    return await Isolate.run(() {
-      if (!CactusLib.loadModel(bytes)) return null;
-      final ok = CactusLib.init(systemPrompt: systemPrompt);
-      if (!ok) return null;
-      try {
-        return CactusLib.complete(input: input, maxNewTokens: maxNewTokens);
-      } finally {
-        CactusLib.reset();
-      }
-    });
+    return _serialized(() => Isolate.run(() {
+          if (!CactusLib.loadModel(bytes)) return null;
+          final ok = CactusLib.init(systemPrompt: systemPrompt);
+          if (!ok) return null;
+          try {
+            return CactusLib.complete(input: input, maxNewTokens: maxNewTokens);
+          } finally {
+            CactusLib.unload();
+          }
+        }));
   }
 
   Future<String?> _inferDescribe(
@@ -475,20 +504,20 @@ class ModelManager {
     String options,
   ) async {
     final bytes = await (await _weightFile(model)).readAsBytes();
-    return await Isolate.run(() {
-      if (!CactusLib.loadModel(bytes)) return null;
-      if (!CactusLib.init()) return null;
-      try {
-        return CactusLib.describe(
-          rgb,
-          width,
-          height,
-          options: options,
-        );
-      } finally {
-        CactusLib.reset();
-      }
-    });
+    return _serialized(() => Isolate.run(() {
+          if (!CactusLib.loadModel(bytes)) return null;
+          if (!CactusLib.init()) return null;
+          try {
+            return CactusLib.describe(
+              rgb,
+              width,
+              height,
+              options: options,
+            );
+          } finally {
+            CactusLib.unload();
+          }
+        }));
   }
 }
 

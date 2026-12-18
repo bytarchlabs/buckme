@@ -8,6 +8,8 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/services/receipt_ocr.dart';
 import 'package:buckme_savings/services/cloud_ocr.dart';
 import 'package:buckme_savings/services/receipt_store.dart';
+import 'package:buckme_savings/services/model_manager.dart';
+import 'package:buckme_savings/services/ai_service.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
@@ -37,15 +39,56 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
       _scanning = true;
     });
     try {
-      final text = await recognizeReceiptText(file.path);
-      // Try cloud LLM enhancement when online + enabled + configured
+      // Prefer the on-device Mirage vision model when it's installed: it reads
+      // the receipt image directly. Otherwise use MLKit OCR (+ optional cloud).
+      String text;
+      double? parsed;
+      const sys = 'You are a receipt parser. Return ONLY a JSON object: '
+          '{"merchant": string|null, "total": number|null, "date": string|null, '
+          '"category": string|null, "items": [{"name": string, "price": number}]}. '
+          'Categories: food, groceries, transport, bills, shopping, entertainment, health, other.';
+
+      if (await AiService.onDeviceReady(CactusModel.mirage)) {
+        try {
+          final raw = await ModelManager.instance.extractReceipt(file.path);
+          text = raw ?? '';
+          if (text.trim().isNotEmpty) {
+            final fields = await ModelManager.instance.completeText(
+              systemPrompt: sys,
+              input: text,
+              maxNewTokens: 512,
+            );
+            final parsedJson = fields == null
+                ? null
+                : AiService.parseJsonObject(fields);
+            final t = parsedJson?['total'];
+            if (t is num) {
+              parsed = t.toDouble();
+            } else if (t is String) {
+              parsed = double.tryParse(t.replaceAll(RegExp(r'[^0-9.]'), ''));
+            }
+            if (parsedJson?['category'] is String) {
+              final c = (parsedJson!['category'] as String).toLowerCase();
+              if (const ['food', 'groceries', 'transport', 'bills', 'shopping', 'health', 'other'].contains(c)) {
+                _category = c;
+              }
+            }
+          }
+        } catch (_) {
+          // Mirage failed at runtime; fall back to MLKit below.
+          text = '';
+        }
+      } else {
+        text = await recognizeReceiptText(file.path);
+      }
+
+      // Cloud LLM enhancement when online + enabled + configured.
       final conn = await Connectivity().checkConnectivity();
       final online = !conn.contains(ConnectivityResult.none);
       final data = context.read<AppData>();
       final cloudEnabled = data.cloudOcr;
       final apiKey = data.apiKey;
       final model = data.apiModel;
-      double? parsed;
       String finalText = text;
       if (online && cloudEnabled && apiKey.isNotEmpty && model.isNotEmpty) {
         try {
@@ -53,11 +96,11 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
           if (res.amount != null) parsed = res.amount;
           finalText = text + (res.raw.isNotEmpty ? '\n\n--- LLM ---\n${res.raw}' : '');
         } catch (e) {
-          parsed = _parseAmount(text);
+          if (parsed == null) parsed = _parseAmount(text);
           if (mounted) AppToast.info(context, 'Cloud parse failed, using local OCR');
         }
       } else {
-        parsed = _parseAmount(text);
+        parsed ??= _parseAmount(text);
       }
       if (parsed == null) parsed = _parseAmount(text);
       if (!mounted) return;

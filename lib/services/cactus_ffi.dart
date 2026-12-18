@@ -30,6 +30,10 @@ final class CactusLib {
   CactusLib._();
 
   static DynamicLibrary? _lib;
+  // Kept alive for the lifetime of a loaded model: cactus_load may retain a
+  // pointer to the weights buffer, so freeing it right after load risks a
+  // use-after-free. Released in unload().
+  static Pointer<Uint8>? _weightsBuf;
 
   /// Lazily opens `libnative-cactus.so` from the app's native library dir.
   /// Returns null (rather than throwing) when the ABI/arch is unsupported or
@@ -127,20 +131,40 @@ final class CactusLib {
   /// (e.g. after unloading a model) without reaching private members.
   static void reset() => _reset();
 
+  /// Resets engine state and releases the weights buffer held since load.
+  static void unload() {
+    _reset();
+    final b = _weightsBuf;
+    _weightsBuf = null;
+    if (b != null) {
+      try {
+        calloc.free(b);
+      } catch (_) {}
+    }
+  }
+
   /// Loads model weights from raw `.cact` bytes (read from disk by the caller).
-  /// Returns true on success. Buffer is copied into native memory; ownership
-  /// stays with Dart (no native allocation to free).
+  /// Returns true on success. The weights buffer is retained until unload().
   static bool loadModel(Uint8List cactBytes) {
     final lib = lib;
     if (lib == null) return false;
     final fn = _loadFn(lib);
+    final prev = _weightsBuf;
+    if (prev != null) {
+      _weightsBuf = null;
+      try {
+        calloc.free(prev);
+      } catch (_) {}
+    }
     final ptr = calloc<Uint8>(cactBytes.length);
-    try {
-      ptr.setAll(0, cactBytes);
-      return fn(ptr, cactBytes.length) == cactusOk;
-    } finally {
+    ptr.asTypedList(cactBytes.length).setAll(0, cactBytes);
+    final ok = fn(ptr, cactBytes.length) == cactusOk;
+    if (ok) {
+      _weightsBuf = ptr;
+    } else {
       calloc.free(ptr);
     }
+    return ok;
   }
 
   /// Configures engine system prompt + JSON tool schema + optional tool index.
@@ -289,7 +313,7 @@ Future<String?> runTextInference({
     try {
       return CactusLib.complete(input: input, maxNewTokens: maxNewTokens);
     } finally {
-      CactusLib._reset();
+      CactusLib.unload();
     }
   });
 }
