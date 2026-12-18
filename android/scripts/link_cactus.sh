@@ -64,20 +64,37 @@ if [[ -z "$CLANGXX" ]]; then
 fi
 : "${CLANGXX:?Could not locate aarch64 clang++ in NDK}"
 
-# Link the static archive into a shared object. The cactus_* symbols keep
-# default visibility (CACTUS_API=visibility default), so dart:ffi resolves
-# them via dlopen. clang++ defaults to the NDK sysroot, which provides
-# libc++_shared; we link it explicitly so C++ runtime symbols are present.
-"$CLANGXX" \
-  -shared -fPIC \
-  -o "$SO_NAME" \
-  -L"$NATIVE_DIR" -lcactus \
-  -L"$TOOLCHAIN/../sysroot/usr/lib/aarch64-linux-android/31" \
-  -lc++_shared \
-  || { echo "ERROR: linking failed"; exit 1; }
+# Link the static archive into a shared object. Prefer CMake (coherent build
+# definition); fall back to a direct clang++ invocation when cmake is absent.
+if command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; then
+  BUILD_DIR="$NATIVE_DIR/build"
+  mkdir -p "$BUILD_DIR"
+  # NDK-provided CMake toolchain file sets the sysroot, ABI and min API.
+  CMAKE_TOOLCHAIN_FILE="$NDK_HOME/build/cmake/android.toolchain.cmake" \
+  cmake -S "$REPO_ROOT/android/app/src/main/cpp" -B "$BUILD_DIR" \
+    -DCMAKE_TOOLCHAIN_FILE="$NDK_HOME/build/cmake/android.toolchain.cmake" \
+    -DANDROID_ABI=arm64-v8a \
+    -DANDROID_PLATFORM=android-31 \
+    -DCACTUS_ROOT="$NATIVE_DIR" \
+    -DCMAKE_BUILD_TYPE=Release \
+    >/dev/null
+  cmake --build "$BUILD_DIR" --config Release >/dev/null
+  SO_BUILT="$(find "$BUILD_DIR" -name 'libnative-cactus.so' | head -1)"
+  if [[ -z "$SO_BUILT" ]]; then echo "ERROR: CMake did not produce libnative-cactus.so"; exit 1; fi
+  cp "$SO_BUILT" "$JNILIBS/$SO_NAME"
+else
+  # Fallback: direct clang++ link of the static archive.
+  "$CLANGXX" \
+    -shared -fPIC \
+    -o "$SO_NAME" \
+    "$REPO_ROOT/android/app/src/main/cpp/cactus_shim.cpp" \
+    -L"$NATIVE_DIR" -lcactus \
+    -L"$TOOLCHAIN/../sysroot/usr/lib/aarch64-linux-android/31" \
+    -lc++_shared \
+    || { echo "ERROR: linking failed"; exit 1; }
+  cp "$SO_NAME" "$JNILIBS/$SO_NAME"
+fi
 
-mkdir -p "$JNILIBS"
-cp "$SO_NAME" "$JNILIBS/$SO_NAME"
 echo "Staged $JNILIBS/$SO_NAME ($(stat -c%s "$JNILIBS/$SO_NAME") bytes)"
 
 # Verify the produced .so exports the symbols the FFI binding expects.

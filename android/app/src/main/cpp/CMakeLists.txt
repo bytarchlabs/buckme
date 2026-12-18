@@ -1,38 +1,56 @@
 # CMake build for the Cactus native shim on Android arm64-v8a.
 #
-# The official 4.0.0 android-arm64 release ships libcactus.a (static) — there
-# is NO shared .so. We build a thin shared library that statically links
-# libcactus.a so Flutter's dart:ffi can DynamicLibrary.open it.
+# The official Cactus 4.0.0 android-arm64 release ships libcactus.a (static)
+# and cactus.h — there is NO shared library. This CMake project links the
+# static archive into a shared object, libnative-cactus.so, that Flutter's
+# dart:ffi loads via DynamicLibrary.open('libnative-cactus.so').
 #
-# Layout:
-#   libcactus.a            <- downloaded into this dir (see ../../scripts/link_cactus.sh)
-#   cactus.h               <- downloaded header
-#   libnative-cactus.so    <- produced by this CMake config
+# Source of truth for the exact flags is android/scripts/link_cactus.sh, which
+# invokes this CMake file when cmake is available. If cmake is not present the
+# script falls back to a direct clang++ invocation.
 #
-# The Gradle build wires this via android/app/src/main/cpp + externalNativeBuild
-# (see build.gradle.kts) OR the script can produce the .so and drop it into
-# jniLibs/arm64-v8a for simplicity.
+# Layout expected:
+#   cactus-native/libcactus.a   <- downloaded by the script
+#   cactus-native/cactus.h      <- downloaded by the script
+#   build/libnative-cactus.so   <- produced here, copied to jniLibs/arm64-v8a by
+#                                 the script (or by CMake's install rule)
 
 cmake_minimum_required(VERSION 3.22)
-project(native_cactus C)
+project(native_cactus CXX)
 
-# Path to the static archive and header (downloaded by the build script).
-set(CACTUS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../cactus-native" CACHE PATH "")
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_library(native-cactus SHARED IMPORTED)
+# Directory containing libcactus.a and cactus.h (set by the build script).
+set(CACTUS_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../cactus-native" CACHE PATH
+    "Directory with libcactus.a and cactus.h")
+
+if(NOT EXISTS "${CACTUS_ROOT}/libcactus.a")
+  message(FATAL_ERROR
+    "libcactus.a not found at ${CACTUS_ROOT}. Run android/scripts/link_cactus.sh first.")
+endif()
+
+add_library(native-cactus SHARED
+  # No additional source: we expose the static archive's cactus_* symbols.
+  # An empty translation unit avoids "no sources" while still linking the lib.
+  cactus_shim.cpp
+)
+
+target_include_directories(native-cactus PRIVATE "${CACTUS_ROOT}")
+target_link_libraries(native-cactus PRIVATE
+  "${CACTUS_ROOT}/libcactus.a"
+  ${CMAKE_DL_LIBS}
+)
+
+# Ensure the cactus_* symbols are exported from the shared object.
 set_target_properties(native-cactus PROPERTIES
-    IMPORTED_LOCATION "${CACTUS_ROOT}/libnative-cactus.so"
-    IMPORTED_NO_SONAME TRUE)
+  CXX_VISIBILITY_PRESET default
+  VISIBILITY_INLINES_HIDDEN OFF
+  POSITION_INDEPENDENT_CODE ON
+)
 
-# The actual library is compiled by the script using the Android NDK clang
-# linking libcactus.a + libc++_shared, then copied to jniLibs/arm64-v8a/.
-# This CMake file documents the link flags for reproducibility:
-#
-#   $NDK/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android31-clang++ \
-#       -shared -fPIC -o libnative-cactus.so \
-#       cactus-shim.cpp -L"${CACTUS_ROOT}" -lcactus -lc++_shared \
-#       -static-libstdc++ -static-libgcc
-#
-# cactus-shim.cpp is optional; the FFI binds cactus_* symbols directly, so the
-# shim only needs to expose the static archive's symbols (already default
-# visibility per CACTUS_API). No extra source required.
+# Install into jniLibs/arm64-v8a so Flutter packages it into the APK.
+set(ANDROID_ABI "arm64-v8a" CACHE STRING "Target ABI")
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY
+  "${CMAKE_CURRENT_BINARY_DIR}/jniLibs/${ANDROID_ABI}")
+install(TARGETS native-cactus LIBRARY DESTINATION .)
