@@ -42,6 +42,7 @@ jobs:
           NDK_VERSION: "27.0.12077973"
           CACTUS_REVISION: "1a028f5a3972b67dd8d8752f882113d475e7ec4c"
         run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager "ndk;$NDK_VERSION" >/dev/null
           export NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
           bash android/scripts/link_cactus.sh
