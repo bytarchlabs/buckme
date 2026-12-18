@@ -7,7 +7,7 @@ import 'package:buckme_savings/theme/app_theme.dart';
 /// player blip on the GTA map.
 class LiveUserMarker extends StatefulWidget {
   final double size;
-  const LiveUserMarker({super.key, this.size = 40});
+  const LiveUserMarker({super.key, this.size = 22});
 
   @override
   State<LiveUserMarker> createState() => _LiveUserMarkerState();
@@ -52,7 +52,7 @@ class _LiveUserMarkerState extends State<LiveUserMarker>
               decoration: BoxDecoration(
                 color: _blip,
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.white, width: 3),
+                border: Border.all(color: Colors.white, width: 2.5),
                 boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 7)],
               ),
             ),
