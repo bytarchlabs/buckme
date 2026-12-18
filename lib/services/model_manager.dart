@@ -464,7 +464,7 @@ class ModelManager {
 
   /// Offline transcription of a WAV file path (assumed 16 kHz mono) with
   /// Whistle. Reads the file, parses the PCM chunk, and transcribes.
-  Future<String?> transcribeAudio(String wavPath) async {
+  Future<String?> transcribeAudio(String wavPath, {String language = 'en'}) async {
     // Minimal WAV -> Float32 PCM parser for 16-bit mono 16 kHz inputs.
     final bytes = await File(wavPath).readAsBytes();
     final pcm = _wavToFloat32(bytes);
@@ -472,7 +472,7 @@ class ModelManager {
       throw ModelUnavailableException(
           'Whistle', 'unsupported WAV format (need 16-bit mono 16 kHz)');
     }
-    return transcribePcm(pcm);
+    return transcribePcm(pcm, language: language);
   }
 
   // ---- Internal: run one model in an isolated isolate, then unload ----

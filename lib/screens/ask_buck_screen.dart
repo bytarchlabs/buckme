@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/ai_service.dart';
+import 'package:buckme_savings/services/voice_service.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
 class _Message {
@@ -26,6 +27,38 @@ class _AskBuckScreenState extends State<AskBuckScreen> {
   ];
   final List<Map<String, String>> _history = [];
   bool _thinking = false;
+  bool _recording = false;
+
+  Future<void> _toggleMic() async {
+    if (_thinking) return;
+    if (!_recording) {
+      final ok = await VoiceService.instance.start();
+      if (!mounted) return;
+      if (ok) {
+        setState(() => _recording = true);
+      } else {
+        AppToast.warning(context, 'Microphone permission is needed for voice input');
+      }
+      return;
+    }
+    setState(() => _recording = false);
+    setState(() => _thinking = true);
+    try {
+      final text = await VoiceService.instance.stopAndTranscribe();
+      if (!mounted) return;
+      setState(() => _thinking = false);
+      if (text == null || text.isEmpty) {
+        AppToast.info(context, 'Did not catch that. Try again or type it.');
+        return;
+      }
+      _controller.text = text;
+      await _send(text);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _thinking = false);
+      AppToast.warning(context, e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
 
   static const _suggestions = [
     'How much did I spend this month?',
@@ -210,6 +243,14 @@ class _AskBuckScreenState extends State<AskBuckScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  IconButton(
+                    tooltip: _recording ? 'Stop and transcribe' : 'Voice input',
+                    onPressed: _thinking ? null : _toggleMic,
+                    icon: Icon(
+                      _recording ? Icons.stop_circle : Icons.mic_none,
+                      color: _recording ? AppTheme.warning : AppTheme.primary,
+                    ),
+                  ),
                   IconButton(
                     onPressed: _thinking ? null : () => _send(),
                     icon: const Icon(Icons.send, color: AppTheme.primary),
