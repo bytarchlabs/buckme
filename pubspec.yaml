@@ -18,6 +18,7 @@ dependencies:
   latlong2: ^0.9.1
   url_launcher: ^6.3.0
   http: ^1.2.0
+  crypto: ^3.0.3
   connectivity_plus: ^6.0.5
   image_picker: ^1.1.2
   google_mlkit_text_recognition: ^0.15.0

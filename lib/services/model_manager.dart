@@ -18,9 +18,10 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'dart:io' show File;
+import 'dart:io' show File, Directory;
 import 'dart:ui' show ImageByteFormat, instantiateImageCodec;
 
+import 'package:crypto/crypto.dart' as crypto;
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
@@ -46,22 +47,39 @@ enum CactusModel {
 
   /// Expected `.cact` size in bytes (used for size verification and progress).
   int get expectedBytes => switch (this) {
-        CactusModel.needle3 => 35335380, // 35,335,380
-        CactusModel.mirage => 21611043, // 21,611,043
-        CactusModel.whistle => 16919407, // 16,919,407
+        CactusModel.needle3 => 35335380,
+        CactusModel.mirage => 32308515,
+        CactusModel.whistle => 16919407,
       };
 
-  /// Direct HTTPS URL on the (non-gated) Cactus-Compute HF repos.
+  /// Revision pinned by the Cactus Python library (cactus/agent/fetch.py,
+  /// engine 4.0.0). These match the exact weights the library fetches.
+  String get revision => switch (this) {
+        CactusModel.needle3 => 'd6c7d6a2e9655505e0f8e23339356dd1705900eb',
+        CactusModel.mirage => '8cc62ef4521c3508f8c2e35284c9742b43ee606b',
+        CactusModel.whistle => '741118687e1f008f06d1351a402a731274789790',
+      };
+
+  /// SHA-256 pinned by the Cactus Python library (fetch.py MODEL_SHA256).
+  String get sha256 => switch (this) {
+        CactusModel.needle3 =>
+          'c9d915eca282ed42d1a09b143b592adb4cc6744ffe2d294adf5cfc5548170c38',
+        CactusModel.mirage =>
+          'd423d400d31edc63eb932ab58adc03ae536cd244b0c43ed9fd3745f91297185f',
+        CactusModel.whistle =>
+          'b6e02f048568ac5d01a2042556c658061e699acbc0aa2a1439f52f3d461dffeb',
+      };
+
+  /// Direct HTTPS URL on the (non-gated) Cactus-Compute HF repos at the
+  /// exact pinned revision.
   String get downloadUrl {
-    const rev = '1a028f5a3972b67dd8d8752f882113d475e7ec4c';
-    switch (this) {
-      case CactusModel.needle3:
-        return 'https://huggingface.co/Cactus-Compute/needle3/resolve/main/needle3.cact';
-      case CactusModel.mirage:
-        return 'https://huggingface.co/Cactus-Compute/mirage/resolve/main/mirage.cact';
-      case CactusModel.whistle:
-        return 'https://huggingface.co/Cactus-Compute/whistle/resolve/main/whistle.cact';
-    }
+    final repo = switch (this) {
+      CactusModel.needle3 => 'needle3',
+      CactusModel.mirage => 'mirage',
+      CactusModel.whistle => 'whistle',
+    };
+    return 'https://huggingface.co/Cactus-Compute/$repo/resolve/'
+        '$revision/$fileName?download=true';
   }
 }
 
@@ -205,27 +223,35 @@ class ModelManager {
     final part = File('${dir.path}/${model.fileName}.part');
     final finalPath = File('${dir.path}/${model.fileName}');
 
+    final client = http.Client();
     try {
-      final req = await http.Client()
-          .get(Uri.parse(model.downloadUrl))
-          .followRedirects();
-      if (req.statusCode != 200) {
-        throw Exception('Download failed: HTTP ${req.statusCode}');
+      if (await part.exists()) await part.delete();
+      final req = http.Request('GET', Uri.parse(model.downloadUrl));
+      final resp = await client.send(req);
+      if (resp.statusCode != 200) {
+        throw Exception('Download failed: HTTP ${resp.statusCode}');
       }
-      final total = int.tryParse(req.headers['content-length'] ?? '') ?? 0;
+      final total = resp.contentLength ?? 0;
 
       final sink = part.openWrite();
+      final digestSink = _DigestSink();
+      final hasher = crypto.sha256.startChunkedConversion(digestSink);
       var received = 0;
-      await for (final chunk in req.stream) {
-        await sink.add(chunk);
-        received += chunk.length;
-        if (total > 0) {
-          entry.progress = (received / total).clamp(0.0, 1.0);
-          onProgress?.call(entry.progress);
-          await _saveState();
+      try {
+        await for (final chunk in resp.stream) {
+          sink.add(chunk);
+          hasher.add(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            entry.progress = (received / total).clamp(0.0, 1.0);
+            onProgress?.call(entry.progress);
+          }
         }
+      } finally {
+        await sink.close();
+        hasher.close();
       }
-      await sink.close();
+      final gotSha = digestSink.value?.toString() ?? '';
 
       if (total > 0 && received != total) {
         throw Exception('Incomplete download ($received/$total bytes)');
@@ -233,6 +259,9 @@ class ModelManager {
       if (received != model.expectedBytes) {
         throw Exception(
             'Unexpected size: got $received, expected ${model.expectedBytes}');
+      }
+      if (gotSha != model.sha256) {
+        throw Exception('Checksum mismatch for ${model.fileName}');
       }
 
       if (await finalPath.exists()) await finalPath.delete();
@@ -252,6 +281,8 @@ class ModelManager {
         if (await part.exists()) await part.delete();
       } catch (_) {}
       return false;
+    } finally {
+      client.close();
     }
   }
 
@@ -545,3 +576,16 @@ Float32List? _wavToFloat32(Uint8List bytes) {
 int _readU16(Uint8List b, int o) => b[o] | (b[o + 1] << 8);
 int _readU32(Uint8List b, int o) =>
     b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24);
+
+/// Collects hash chunks and exposes the final digest once closed.
+class _DigestSink implements Sink<crypto.Digest> {
+  crypto.Digest? value;
+
+  @override
+  void add(crypto.Digest data) {
+    value = data;
+  }
+
+  @override
+  void close() {}
+}

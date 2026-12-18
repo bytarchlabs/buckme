@@ -106,7 +106,8 @@ final class CactusLib {
     if (lib == null) return 'cactus native library not loaded';
     try {
       final p = _lastErrorFn(lib)();
-      return p == null ? 'unknown error' : p.toDartString();
+      final s = p.toDartString();
+      return s.isEmpty ? 'unknown error' : s;
     } catch (_) {
       return 'unknown error';
     }
@@ -266,9 +267,9 @@ final class CactusLib {
   /// Reads a NUL-terminated string from a native buffer up to `capacity`.
   static String? _readCString(Pointer<Uint8> buf, int capacity) {
     var len = 0;
-    while (len < capacity && buf[length] != 0) len++;
+    while (len < capacity && buf[len] != 0) len++;
     if (len == 0) return null;
-    return String.fromCharCodes(buf.sublist(0, len));
+    return String.fromCharCodes(buf.asTypedList(len));
   }
 }
 
