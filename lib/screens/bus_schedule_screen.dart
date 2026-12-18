@@ -27,7 +27,8 @@ class BusScheduleScreen extends StatefulWidget {
   State<BusScheduleScreen> createState() => _BusScheduleScreenState();
 }
 
-class _BusScheduleScreenState extends State<BusScheduleScreen> {
+class _BusScheduleScreenState extends State<BusScheduleScreen>
+    with WidgetsBindingObserver {
   final BusScheduleService _service = BusScheduleService();
 
   bool _loading = true;
@@ -70,6 +71,11 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
   DateTime? _suggestionsAt;
   LatLng? _suggestionsFrom;
 
+  // A ticking clock keeps the "Leave in…" labels live between full re-ranks.
+  Timer? _clockTimer;
+  DateTime _now = DateTime.now();
+  int _lastClockMinute = -1;
+
   // Bottom sheet tabs: 0 = Suggested, 1 = Popular / search results.
   int _sheetTab = 0;
 
@@ -82,17 +88,41 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _now = DateTime.now();
+    _lastClockMinute = _now.minute;
     _position = _location.current;
     _load();
     _startLocation();
+
+    // Tick every second but only rebuild when the displayed minute changes,
+    // so the "Leave in…" chips stay accurate without a 1 Hz full rebuild.
+    _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final now = DateTime.now();
+      if (now.minute == _lastClockMinute || !mounted) return;
+      _lastClockMinute = now.minute;
+      setState(() => _now = now);
+    });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _clockTimer?.cancel();
     _posSub?.cancel();
     _suggestionTimer?.cancel();
     _sheetCtrl.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      // The device clock may have jumped while backgrounded.
+      _now = DateTime.now();
+      _lastClockMinute = _now.minute;
+      _refreshSuggestions(force: true);
+    }
   }
 
   void _startLocation() {
@@ -111,9 +141,11 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       CachedTileProvider.prefetch(_userLatLng);
       _refreshSuggestions(force: true);
     });
-    // Re-rank as time passes, so a bus that leaves stops being suggested.
+    // Re-rank every 30 s, so a bus that leaves drops off promptly.
     _suggestionTimer?.cancel();
-    _suggestionTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+    _suggestionTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      _now = DateTime.now();
+      _lastClockMinute = _now.minute;
       _refreshSuggestions(force: true);
     });
   }
@@ -126,16 +158,21 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
   Future<void> _refreshSuggestions({bool force = false}) async {
     if (_position == null || _allLocations.isEmpty) return;
 
-    // GPS fires often; only re-rank after a minute or a real move.
+    final now = DateTime.now();
+    _now = now;
+    _lastClockMinute = now.minute;
+
+    // GPS fires often; re-rank after ~12 s or a ~30 m move so walking toward
+    // a stop updates the walk time without re-ranking on every fix.
     final at = _suggestionsAt;
     final from = _suggestionsFrom;
     if (!force && at != null && from != null) {
-      final seconds = DateTime.now().difference(at).inSeconds;
+      final seconds = now.difference(at).inSeconds;
       final moved = Geolocator.distanceBetween(
           from.latitude, from.longitude, _userLatLng.latitude, _userLatLng.longitude);
-      if (seconds < 45 && moved < 150) return;
+      if (seconds < 12 && moved < 30) return;
     }
-    _suggestionsAt = DateTime.now();
+    _suggestionsAt = now;
     _suggestionsFrom = _userLatLng;
 
     if (_snapshotRoutes.isEmpty) {
@@ -152,6 +189,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
         from: _userLatLng,
         routes: routes,
         locations: _allLocations,
+        now: now,
         windowMinutes: window,
         maxDistanceKm: radius,
       );
@@ -973,12 +1011,31 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
               child: Text('Suggested for you',
                   style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14)),
             ),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(
+                color: AppTheme.savings.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.brightness_1, color: AppTheme.savings, size: 6),
+                  SizedBox(width: 4),
+                  Text('Live', style: TextStyle(color: AppTheme.savings, fontSize: 10, fontWeight: FontWeight.w700)),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
             Text('${_suggestions.length}', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
           ],
         ),
         const SizedBox(height: 6),
         ..._suggestions.map((rec) {
           final dep = rec.boardingTime;
+          // Recomputed against the ticking clock, so it counts down live.
+          final leaveNow = rec.leavingNowAt(_now);
+          final label = rec.leaveLabelAt(_now);
           return Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: InkWell(
@@ -1030,15 +1087,15 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                       decoration: BoxDecoration(
-                        color: rec.leaveInMinutes <= 0
+                        color: leaveNow
                             ? AppTheme.warning.withValues(alpha: 0.16)
                             : AppTheme.savings.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(8),
                       ),
                       child: Text(
-                        rec.leaveLabel,
+                        label,
                         style: TextStyle(
-                          color: rec.leaveInMinutes <= 0 ? AppTheme.warning : AppTheme.savings,
+                          color: leaveNow ? AppTheme.warning : AppTheme.savings,
                           fontSize: 10,
                           fontWeight: FontWeight.w700,
                         ),

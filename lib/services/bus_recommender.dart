@@ -17,8 +17,12 @@ class BusRecommendation {
   /// Minutes to walk to the stop (at a normal pace).
   final int walkMinutes;
 
-  /// Minutes until the bus leaves the stop (negative means it is leaving now).
+  /// Minutes until the bus leaves the stop at ranking time.
   final int minutesUntilDeparture;
+
+  /// The actual instant the next departure happens. Keeping this (rather than
+  /// just a minute count) lets the UI count down live without re-ranking.
+  final DateTime departureAt;
 
   const BusRecommendation({
     required this.route,
@@ -27,22 +31,31 @@ class BusRecommendation {
     required this.distanceMeters,
     required this.walkMinutes,
     required this.minutesUntilDeparture,
+    required this.departureAt,
   });
 
-  /// Minutes the user can still wait at home before walking.
-  int get leaveInMinutes => minutesUntilDeparture - walkMinutes;
+  /// Minutes the user can still wait at home before walking, right now.
+  int leaveInMinutesAt(DateTime now) => minutesUntilAt(now) - walkMinutes;
+
+  /// Seconds until departure, floored to minutes for display.
+  int minutesUntilAt(DateTime now) => departureAt.difference(now).inMinutes;
 
   /// Lower is better: walk first, then wait.
   double get score => (walkMinutes + (minutesUntilDeparture < 0 ? 0 : minutesUntilDeparture)).toDouble();
 
-  String get leaveLabel {
-    if (minutesUntilDeparture <= 0) return 'Leaving now';
-    if (leaveInMinutes <= 0) return 'Leave now';
-    if (leaveInMinutes < 60) return 'Leave in $leaveInMinutes min';
-    final h = leaveInMinutes ~/ 60;
-    final m = leaveInMinutes % 60;
+  String leaveLabelAt(DateTime now) {
+    final wait = minutesUntilAt(now);
+    if (wait <= 0) return 'Leaving now';
+    final leave = wait - walkMinutes;
+    if (leave <= 0) return 'Leave now';
+    if (leave < 60) return 'Leave in $leave min';
+    final h = leave ~/ 60;
+    final m = leave % 60;
     return m == 0 ? 'Leave in ${h}h' : 'Leave in ${h}h ${m}m';
   }
+
+  /// Whether it's time to leave for this bus, right now.
+  bool leavingNowAt(DateTime now) => leaveInMinutesAt(now) <= 0;
 }
 
 /// Ranks buses by how soon the user could actually board them, given where
@@ -111,6 +124,19 @@ class BusRecommender {
             from.latitude, from.longitude, loc.lat, loc.lon);
         if (meters > maxDistanceKm * 1000) continue;
 
+        // Resolve the departure into a concrete instant so the UI can count
+        // down live. A wait that wrapped past midnight is tomorrow's bus.
+        var departureAt = DateTime(
+          current.year,
+          current.month,
+          current.day,
+          depMinutes ~/ 60,
+          depMinutes % 60,
+        );
+        if (departureAt.difference(current).inMinutes < -_graceMinutes) {
+          departureAt = departureAt.add(const Duration(days: 1));
+        }
+
         final rec = BusRecommendation(
           route: route,
           boarding: loc,
@@ -118,6 +144,7 @@ class BusRecommender {
           distanceMeters: meters,
           walkMinutes: (meters / _walkMetersPerMinute).ceil().clamp(1, 999),
           minutesUntilDeparture: wait,
+          departureAt: departureAt,
         );
 
         // Keep the best boarding option per route.
