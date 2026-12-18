@@ -1,0 +1,157 @@
+import 'package:geolocator/geolocator.dart';
+import 'package:latlong2/latlong.dart';
+
+import 'package:buckme_savings/models/bus_route.dart';
+import 'package:buckme_savings/services/bus_location_service.dart';
+
+/// One bus the user could realistically catch right now: the boarding stop is
+/// walkable and the departure is still ahead.
+class BusRecommendation {
+  final BusRoute route;
+  final BusLocation boarding;
+  final String boardingTime;
+
+  /// Straight-line distance from the user to the boarding stop.
+  final double distanceMeters;
+
+  /// Minutes to walk to the stop (at a normal pace).
+  final int walkMinutes;
+
+  /// Minutes until the bus leaves the stop (negative means it is leaving now).
+  final int minutesUntilDeparture;
+
+  const BusRecommendation({
+    required this.route,
+    required this.boarding,
+    required this.boardingTime,
+    required this.distanceMeters,
+    required this.walkMinutes,
+    required this.minutesUntilDeparture,
+  });
+
+  /// Minutes the user can still wait at home before walking.
+  int get leaveInMinutes => minutesUntilDeparture - walkMinutes;
+
+  /// Lower is better: walk first, then wait.
+  double get score => walkMinutes + (minutesUntilDeparture < 0 ? 0 : minutesUntilDeparture);
+
+  String get leaveLabel {
+    if (minutesUntilDeparture <= 0) return 'Leaving now';
+    if (leaveInMinutes <= 0) return 'Leave now';
+    return 'Leave in $leaveInMinutes min';
+  }
+}
+
+/// Ranks buses by how soon the user could actually board them, given where
+/// they are standing and what time it is.
+class BusRecommender {
+  BusRecommender._();
+  static final BusRecommender instance = BusRecommender._();
+
+  /// Rough walking pace, metres per minute.
+  static const double _walkMetersPerMinute = 80;
+
+  /// How far ahead to look for departures.
+  static const int _windowMinutes = 180;
+
+  /// Grace period for a bus that is just pulling out.
+  static const int _graceMinutes = 5;
+
+  List<BusRecommendation> recommend({
+    required LatLng from,
+    required List<BusRoute> routes,
+    required List<BusLocation> locations,
+    DateTime? now,
+    int limit = 5,
+    double maxDistanceKm = 8,
+  }) {
+    final current = now ?? DateTime.now();
+    final nowMinutes = current.hour * 60 + current.minute;
+
+    final lookup = <String, BusLocation>{};
+    for (final loc in locations) {
+      for (final name in [loc.name, ...loc.aliases]) {
+        lookup.putIfAbsent(BusLocationService.normalize(name), () => loc);
+      }
+    }
+
+    final best = <String, BusRecommendation>{};
+
+    for (final route in routes) {
+      if (!runsOn(route.daysOfOperation, current)) continue;
+
+      final stops = route.stops.isNotEmpty
+          ? route.stops
+          : [
+              BusStop(location: route.origin, depart: route.departureTime),
+              BusStop(location: route.destination, arrive: route.arrivalTime),
+            ];
+
+      for (var i = 0; i < stops.length; i++) {
+        final stop = stops[i];
+        final loc = lookup[BusLocationService.normalize(stop.location)];
+        if (loc == null) continue;
+
+        final raw = stop.depart ??
+            stop.arrive ??
+            (i == 0 ? route.departureTime : null);
+        final depMinutes = BusRoute.minutesOfDay(raw);
+        if (depMinutes == null) continue;
+
+        // A departure that already passed is either gone or just pulling out.
+        var wait = depMinutes - nowMinutes;
+        if (wait < -_graceMinutes) wait += 24 * 60; // overnight service
+        if (wait > _windowMinutes) continue;
+
+        final meters = Geolocator.distanceBetween(
+            from.latitude, from.longitude, loc.lat, loc.lon);
+        if (meters > maxDistanceKm * 1000) continue;
+
+        final rec = BusRecommendation(
+          route: route,
+          boarding: loc,
+          boardingTime: raw!,
+          distanceMeters: meters,
+          walkMinutes: (meters / _walkMetersPerMinute).ceil().clamp(1, 999),
+          minutesUntilDeparture: wait,
+        );
+
+        // Keep the best boarding option per route.
+        final key = '${route.company}|${route.route}|${route.bid}';
+        final existing = best[key];
+        if (existing == null || rec.score < existing.score) best[key] = rec;
+      }
+    }
+
+    final list = best.values.toList()..sort((a, b) => a.score.compareTo(b.score));
+    return list.take(limit).toList();
+  }
+
+  /// Whether a route runs on [day], using a tolerant reading of the free-text
+  /// days field. Unknown formats are treated as running, so nothing valid is
+  /// hidden.
+  bool runsOn(String days, DateTime day) {
+    final text = days.toLowerCase().trim();
+    if (text.isEmpty) return true;
+    if (text.contains('daily') ||
+        text.contains('everyday') ||
+        text.contains('every day') ||
+        text.contains('monday to sunday') ||
+        text.contains('mon-sun') ||
+        text.contains('mon to sun')) {
+      return true;
+    }
+
+    const names = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+    final today = names[day.weekday - 1];
+    final abbr = today.substring(0, 3);
+
+    final mentionsWeekday = names.any(text.contains);
+    if (mentionsWeekday) {
+      return text.contains(today) || text.contains(abbr);
+    }
+    if (text.contains('weekday')) return day.weekday <= 5;
+    if (text.contains('weekend')) return day.weekday >= 6;
+    return true;
+  }
+}

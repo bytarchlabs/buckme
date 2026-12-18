@@ -14,6 +14,7 @@ import 'package:buckme_savings/services/routing_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/screens/bus_route_map_screen.dart';
 import 'package:buckme_savings/services/bus_reminder_service.dart';
+import 'package:buckme_savings/services/bus_recommender.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
@@ -55,11 +56,17 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
   Position? _position;
   String? _locationError;
   List<BusLocation> _terminals = [];
+  List<BusLocation> _allLocations = [];
   BusRoute? _activeRoute;
   List<BusLocation> _waypoints = [];
   List<LatLng> _userRoute = [];
   List<LatLng> _roadRoute = [];
   int _routeRequestId = 0;
+
+  // Suggestions based on where the user is and what time it is.
+  List<BusRecommendation> _suggestions = [];
+  List<BusRoute> _snapshotRoutes = [];
+  Timer? _suggestionTimer;
 
   static const LatLng _belizeCenter = LatLng(17.1899, -88.4976);
 
@@ -78,6 +85,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
   @override
   void dispose() {
     _posSub?.cancel();
+    _suggestionTimer?.cancel();
     _sheetCtrl.dispose();
     super.dispose();
   }
@@ -87,6 +95,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
     _posSub = _location.stream.listen((p) {
       if (!mounted) return;
       setState(() => _position = p);
+      _refreshSuggestions();
     });
     _location.start().then((pos) {
       if (!mounted) return;
@@ -95,7 +104,30 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
         _locationError = _location.error;
       });
       CachedTileProvider.prefetch(_userLatLng);
+      _refreshSuggestions();
     });
+    // Re-rank as time passes, so a bus that leaves stops being suggested.
+    _suggestionTimer?.cancel();
+    _suggestionTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      _refreshSuggestions();
+    });
+  }
+
+  /// Ranks upcoming buses near the user by walk time plus wait time.
+  Future<void> _refreshSuggestions() async {
+    if (_position == null || _allLocations.isEmpty) return;
+    if (_snapshotRoutes.isEmpty) {
+      _snapshotRoutes = await _service.getSnapshotRoutes();
+      if (!mounted) return;
+    }
+    final routes = <BusRoute>[..._popular, ..._results, ..._snapshotRoutes];
+    final recs = BusRecommender.instance.recommend(
+      from: _userLatLng,
+      routes: routes,
+      locations: _allLocations,
+    );
+    if (!mounted) return;
+    setState(() => _suggestions = recs);
   }
 
   Future<void> _recenter() async {
@@ -242,8 +274,10 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       _popular = init.data;
       _offline = loc.offline || comp.offline || init.offline;
       _terminals = allLocations.where((l) => l.kind == 'terminal').toList();
+      _allLocations = allLocations;
       _loading = false;
     });
+    _refreshSuggestions();
   }
 
   Future<void> _pickTime() async {
@@ -441,6 +475,10 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
                 ],
               ),
               const SizedBox(height: 8),
+              if (_suggestions.isNotEmpty) ...[
+                _buildSuggestions(),
+                const SizedBox(height: 12),
+              ],
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
@@ -826,6 +864,99 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _buildSuggestions() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.near_me, color: AppTheme.savings, size: 16),
+            const SizedBox(width: 6),
+            const Expanded(
+              child: Text('Suggested for you',
+                  style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14)),
+            ),
+            Text('${_suggestions.length}', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ..._suggestions.map((rec) {
+          final dep = rec.boardingTime;
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () {
+                _showRouteWaypoints(rec.route, collapseSheet: false);
+                _showDetails(rec.route);
+              },
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.card,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: AppTheme.savings.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                        color: AppTheme.savings.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.directions_bus, color: AppTheme.savings, size: 20),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('${rec.route.company} · $dep',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 13)),
+                          const SizedBox(height: 2),
+                          Text(
+                            'Board at ${rec.boarding.name} · '
+                            '${(rec.distanceMeters / 1000).toStringAsFixed(1)} km · '
+                            '${rec.walkMinutes} min walk',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: rec.leaveInMinutes <= 0
+                            ? AppTheme.warning.withValues(alpha: 0.16)
+                            : AppTheme.savings.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        rec.leaveLabel,
+                        style: TextStyle(
+                          color: rec.leaveInMinutes <= 0 ? AppTheme.warning : AppTheme.savings,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }),
+      ],
     );
   }
 

@@ -114,6 +114,10 @@ class BusScheduleService {
     return BusListResult(slice, offline: true);
   }
 
+  /// Full route list from the bundled snapshot, used to suggest buses near the
+  /// user even when the API is unreachable.
+  Future<List<BusRoute>> getSnapshotRoutes() => _loadOffline();
+
   Future<BusSearchResult> searchRoutes({
     required String from,
     required String to,
