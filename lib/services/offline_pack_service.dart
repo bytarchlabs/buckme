@@ -230,7 +230,7 @@ class OfflinePackService {
         if (entity is File) bytes += (await entity.stat()).size;
       } catch (_) {}
     }
-    return bytes;
+    return bytes.toDouble();
   }
 
   /// Current GPS position, used as the default pack center. Returns null when

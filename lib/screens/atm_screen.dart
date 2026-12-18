@@ -111,7 +111,8 @@ class _AtmScreenState extends State<AtmScreen> {
   Future<void> _showNote(MapNote note) async {
     final titleCtrl = TextEditingController(text: note.title);
     final noteCtrl = TextEditingController(text: note.note);
-    final MapNote? updated = await showDialog<MapNote?>(
+    MapNote? updated;
+    await showDialog<MapNote?>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.card,
@@ -161,6 +162,7 @@ class _AtmScreenState extends State<AtmScreen> {
                 title: trimmedTitle.isEmpty ? 'Untitled note' : trimmedTitle,
                 note: noteCtrl.text.trim(),
               );
+              updated = updatedNote;
               final notes = [...context.read<AppData>().mapNotes]
                 ..removeWhere((n) => n.id == note.id)
                 ..add(updatedNote);
@@ -360,10 +362,9 @@ class _AtmScreenState extends State<AtmScreen> {
           initialCenter: _userLatLng,
           initialZoom: 13,
           onTap: (tapPos, _) {
-            final tapLatLng = LatLng(tapPos.latitude, tapPos.longitude);
             if (_placingNote) {
               setState(() => _placingNote = false);
-              _savePendingNote(tapLatLng);
+              _savePendingNote(LatLng(tapPos.latitude, tapPos.longitude));
               return;
             }
             setState(() {

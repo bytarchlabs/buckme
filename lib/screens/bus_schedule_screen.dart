@@ -921,7 +921,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
   Future<void> _showNote(MapNote note) async {
     final titleCtrl = TextEditingController(text: note.title);
     final noteCtrl = TextEditingController(text: note.note);
-    await showDialog<void>(
+    MapNote? updated;
+    await showDialog<MapNote?>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.card,
@@ -967,13 +968,14 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
           TextButton(
             onPressed: () {
               final trimmedTitle = titleCtrl.text.trim();
-              final updated = note.copyWith(
+              final updatedNote = note.copyWith(
                 title: trimmedTitle.isEmpty ? 'Untitled note' : trimmedTitle,
                 note: noteCtrl.text.trim(),
               );
+              updated = updatedNote;
               final notes = [...context.read<AppData>().mapNotes]
                 ..removeWhere((n) => n.id == note.id)
-                ..add(updated);
+                ..add(updatedNote);
               context.read<AppData>().setMapNotes(notes).then((_) {
                 if (ctx.mounted) Navigator.pop(ctx);
               });
