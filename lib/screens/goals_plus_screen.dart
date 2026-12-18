@@ -51,9 +51,9 @@ class _GoalsPlusScreenState extends State<GoalsPlusScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(child _streakCard(data)),
+              Expanded(child: _streakCard(data)),
               const SizedBox(width: 10),
-              Expanded(child _photoCard(data)),
+              Expanded(child: _photoCard(data)),
             ],
           ),
           const SizedBox(height: 14),
