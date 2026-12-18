@@ -192,7 +192,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 if (goal > balance && simPerWeek > 0) ...[
                   const SizedBox(height: 6),
                   Text(
-                    'Projected total in savings at goal date: \$${_fmt(max(simTotal, balance))}',
+                    'Monthly pace \$${_fmt(simPerMonth)} · projected total at goal: \$${_fmt(max(simTotal, balance))}',
                     style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
                   ),
                 ],
