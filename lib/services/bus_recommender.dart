@@ -33,7 +33,7 @@ class BusRecommendation {
   int get leaveInMinutes => minutesUntilDeparture - walkMinutes;
 
   /// Lower is better: walk first, then wait.
-  double get score => walkMinutes + (minutesUntilDeparture < 0 ? 0 : minutesUntilDeparture);
+  double get score => (walkMinutes + (minutesUntilDeparture < 0 ? 0 : minutesUntilDeparture)).toDouble();
 
   String get leaveLabel {
     if (minutesUntilDeparture <= 0) return 'Leaving now';
