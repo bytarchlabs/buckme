@@ -48,6 +48,7 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager "ndk;$NDK_VERSION" >/dev/null
           export NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+          echo "ANDROID_NDK_ROOT=$NDK_HOME" >> $GITHUB_ENV
           bash android/scripts/link_cactus.sh
 
       - name: Analyze

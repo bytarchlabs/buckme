@@ -46,8 +46,9 @@ fetch() {
 fetch "$BASE/libcactus.a" libcactus.a "$LIB_SHA"
 fetch "$BASE/cactus.h"   cactus.h   "$HDR_SHA"
 
-# NDK clang++ for aarch64. Pick the llvm toolchain from NDK_HOME.
-: "${NDK_HOME:?Set NDK_HOME to the Android NDK root}"
+# NDK clang++ for aarch64. Accept NDK_HOME, falling back to ANDROID_NDK_ROOT.
+: "${NDK_HOME:=${ANDROID_NDK_ROOT:-}}"
+: "${NDK_HOME:?Set NDK_HOME (or ANDROID_NDK_ROOT) to the Android NDK root}"
 TOOLCHAIN="$(find "$NDK_HOME/toolchains/llvm/prebuilt" -maxdepth 1 -type d | head -1)"
 # Prefer a concrete API-level clang++, fall back to any clang++ in the toolchain.
 CLANGXX=""
