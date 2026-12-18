@@ -25,6 +25,10 @@ import 'package:buckme_savings/screens/reminders_screen.dart';
 import 'package:buckme_savings/screens/updates_screen.dart';
 import 'package:buckme_savings/screens/insights_screen.dart';
 import 'package:buckme_savings/screens/receipt_archive_screen.dart';
+import 'package:buckme_savings/screens/goals_plus_screen.dart';
+import 'package:buckme_savings/screens/budget_screen.dart';
+import 'package:buckme_savings/screens/kiddo_screen.dart';
+import 'package:buckme_savings/widgets/app_gate.dart';
 import 'package:buckme_savings/services/update_service.dart';
 
 /// Lets the background update checker show dialogs on the running app.
@@ -56,7 +60,8 @@ class BuckMeApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider.value(
       value: AppData.instance,
-      child: MaterialApp(
+      child: AppGate(
+        child: MaterialApp(
       title: 'BuckMe',
       debugShowCheckedModeBanner: false,
       navigatorKey: appNavigatorKey,
@@ -116,6 +121,15 @@ class BuckMeApp extends StatelessWidget {
           case '/receipts':
             page = const ReceiptArchiveScreen();
             break;
+          case '/goals-plus':
+            page = const GoalsPlusScreen();
+            break;
+          case '/budgets':
+            page = const BudgetScreen();
+            break;
+          case '/kiddo':
+            page = const KiddoScreen();
+            break;
           default:
             page = const HomeScreen();
         }
@@ -134,6 +148,8 @@ class BuckMeApp extends StatelessWidget {
           reverseTransitionDuration: const Duration(milliseconds: 220),
         );
       },
-    ));
+      ),
+      ),
+    );
   }
 }

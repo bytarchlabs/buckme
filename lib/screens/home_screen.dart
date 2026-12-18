@@ -70,6 +70,12 @@ class HomeScreen extends StatelessWidget {
             const SizedBox(height: 16),
             _InsightsCard(onTap: () => Navigator.pushNamed(context, '/insights')),
             const SizedBox(height: 16),
+            _GoalsCard(onTap: () => Navigator.pushNamed(context, '/goals-plus')),
+            if (data.kiddoMode) ...[
+              const SizedBox(height: 16),
+              _KiddoCard(onTap: () => Navigator.pushNamed(context, '/kiddo')),
+            ],
+            const SizedBox(height: 16),
             _AtmCard(onTap: () => Navigator.pushNamed(context, '/atm')),
             const SizedBox(height: 16),
             _BusScheduleCard(onTap: () => Navigator.pushNamed(context, '/bus-schedule')),
@@ -292,6 +298,80 @@ class _SavingsCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _KiddoCard extends StatelessWidget {
+  final VoidCallback onTap;
+  const _KiddoCard({required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          children: [
+            Container(
+              width: 44, height: 44,
+              decoration: BoxDecoration(color: AppTheme.savings.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.child_care, color: AppTheme.savings),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Kiddo Mode', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
+                  SizedBox(height: 2),
+                  Text('Simple, big-button savings view', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GoalsCard extends StatelessWidget {
+  final VoidCallback onTap;
+  const _GoalsCard({required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          children: [
+            Container(
+              width: 44, height: 44,
+              decoration: BoxDecoration(color: AppTheme.warning.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.emoji_events, color: AppTheme.warning),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Goals & Challenges', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
+                  SizedBox(height: 2),
+                  Text('Streak, wishlist, pledges & more', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+          ],
+        ),
       ),
     );
   }

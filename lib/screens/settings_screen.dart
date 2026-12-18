@@ -118,8 +118,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: _biometric,
               onChanged: (v) => setState(() => _biometric = v),
             ),
+            _Tile(
+              icon: Icons.lock_outline,
+              title: 'App lock (PIN)',
+              trailing: Text(data.appLockEnabled ? 'On' : 'Off', style: const TextStyle(color: AppTheme.textMuted)),
+              onTap: () => _configurePin(context, data),
+            ),
             const SizedBox(height: 8),
             _Section(title: 'Goals'),
+            _Tile(
+              icon: Icons.emoji_events,
+              title: 'Goals & challenges',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/goals-plus'),
+            ),
+            _SwitchTile(
+              icon: Icons.child_care,
+              title: 'Kiddo mode',
+              value: data.kiddoMode,
+              onChanged: (v) => data.setKiddoMode(v),
+            ),
             _Tile(
               icon: Icons.flag,
               title: 'Savings goal',
@@ -128,6 +146,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 8),
             _Section(title: 'Cloud AI (bytarch)'),
+            _SwitchTile(
+              icon: Icons.currency_exchange,
+              title: 'Round-up savings',
+              value: data.roundUpEnabled,
+              onChanged: (v) => data.setRoundUpEnabled(v),
+            ),
             _SwitchTile(
               icon: Icons.cloud_outlined,
               title: 'Use cloud OCR when online',
@@ -462,6 +486,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _modelError = e.toString().replaceFirst('Exception: ', '');
       });
     });
+  }
+
+  Future<void> _configurePin(BuildContext context, AppData data) async {
+    final ctrl = TextEditingController(text: data.appPin);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('App lock PIN', style: TextStyle(color: AppTheme.textDark)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Enter a 4-digit PIN, or leave blank to turn off app lock.',
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              keyboardType: TextInputType.number,
+              obscureText: true,
+              maxLength: 4,
+              style: const TextStyle(color: AppTheme.textDark),
+              decoration: const InputDecoration(prefixIcon: Icon(Icons.lock, color: AppTheme.textMuted)),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              final pin = ctrl.text.trim();
+              if (pin.isEmpty || (pin.length == 4 && int.tryParse(pin) != null)) {
+                Navigator.pop(ctx, pin);
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (v == null) return;
+    await data.setAppPin(v);
+    if (!mounted) return;
+    AppToast.success(context, v.isEmpty ? 'App lock disabled' : 'PIN set — lock active on next launch');
   }
 
   Future<void> _editSavingsGoal(BuildContext context, AppData data) async {

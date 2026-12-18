@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:buckme_savings/data/prefs_listener.dart';
 import 'package:buckme_savings/models/transaction.dart';
+import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 
 /// Central reactive store for all app data.
@@ -35,6 +37,23 @@ class AppData extends ChangeNotifier {
 
   List<Tx> _transactions = [];
 
+  // ---- feature flags / persisted extras ----
+  bool _roundUpEnabled = false;
+  double _roundUpStep = 0.50; // nearest 50c or $1
+  double _roundUpPot = 0.0;
+  double _roundUpTotal = 0.0;
+  int _streakDays = 0;
+  String _lastSaveDay = ''; // yyyy-MM-dd
+  Map<String, double> _budgets = {};
+  List<WishItem> _wishlist = [];
+  List<RecurringItem> _recurring = [];
+  List<Pledge> _pledges = [];
+  List<Challenge> _challenges = [];
+  List<MapNote> _mapNotes = [];
+  String _goalPhotoPath = '';
+  bool _kiddoMode = false;
+  String _appPin = '';
+
   // ---- getters ----
   String get bank => _bank;
   String get userName => _userName;
@@ -51,6 +70,23 @@ class AppData extends ChangeNotifier {
   bool get nearbyAlerts => _nearbyAlerts;
 
   List<Tx> get transactions => _transactions;
+
+  bool get roundUpEnabled => _roundUpEnabled;
+  double get roundUpStep => _roundUpStep;
+  double get roundUpPot => _roundUpPot;
+  double get roundUpTotal => _roundUpTotal;
+  int get streakDays => _streakDays;
+  String get lastSaveDay => _lastSaveDay;
+  Map<String, double> get budgets => _budgets;
+  List<WishItem> get wishlist => _wishlist;
+  List<RecurringItem> get recurring => _recurring;
+  List<Pledge> get pledges => _pledges;
+  List<Challenge> get challenges => _challenges;
+  List<MapNote> get mapNotes => _mapNotes;
+  String get goalPhotoPath => _goalPhotoPath;
+  bool get kiddoMode => _kiddoMode;
+  String get appPin => _appPin;
+  bool get appLockEnabled => _appPin.isNotEmpty;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -134,8 +170,37 @@ class AppData extends ChangeNotifier {
 
     _transactions = Tx.decode(_prefs!.getString('transactions') ?? '');
 
+    _roundUpEnabled = _prefs!.getBool('round_up_enabled') ?? false;
+    _roundUpStep = _prefs!.getDouble('round_up_step') ?? 0.50;
+    _roundUpPot = _prefs!.getDouble('round_up_pot') ?? 0.0;
+    _roundUpTotal = _prefs!.getDouble('round_up_total') ?? 0.0;
+    _streakDays = _prefs!.getInt('streak_days') ?? 0;
+    _lastSaveDay = _prefs!.getString('last_save_day') ?? '';
+    _budgets = _decodeBudgets(_prefs!.getString('category_budgets') ?? '');
+    _wishlist = WishItem.decode(_prefs!.getString('wishlist') ?? '');
+    _recurring = RecurringItem.decode(_prefs!.getString('recurring') ?? '');
+    _pledges = Pledge.decode(_prefs!.getString('pledges') ?? '');
+    _challenges = Challenge.decode(_prefs!.getString('challenges') ?? '');
+    _mapNotes = MapNote.decode(_prefs!.getString('map_notes') ?? '');
+    _goalPhotoPath = _prefs!.getString('goal_photo_path') ?? '';
+    _kiddoMode = _prefs!.getBool('kiddo_mode') ?? false;
+    _appPin = _prefs!.getString('app_pin') ?? '';
+
     notifyListeners();
   }
+
+  Map<String, double> _decodeBudgets(String raw) {
+    if (raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      return decoded.map((k, v) => MapEntry(k, (v as num).toDouble()));
+    } catch (_) {
+      return {};
+    }
+  }
+
+  String _encodeBudgets(Map<String, double> value) =>
+      jsonEncode(value.map((k, v) => MapEntry(k, v)));
 
   // ---- setters that persist + notify ----
   Future<void> setBank(String v) async {
@@ -174,7 +239,7 @@ class AppData extends ChangeNotifier {
         date: _today(),
         positive: delta > 0,
         category: 'checking',
-      ));
+      ), applyRoundUp: false);
     }
     notifyListeners();
   }
@@ -192,8 +257,23 @@ class AppData extends ChangeNotifier {
         date: _today(),
         positive: delta > 0,
         category: 'savings',
-      ));
+      ), applyRoundUp: false);
     }
+
+    // Streak: a deposit on a new day extends the streak; a skipped day resets.
+    if (delta > 0) {
+      final today = DateTime.now();
+      final todayKey = '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
+      if (_lastSaveDay != todayKey) {
+        final yesterdayKey = DateTime(today.year, today.month, today.day - 1);
+        final yKey = '${yesterdayKey.year}-${yesterdayKey.month.toString().padLeft(2, '0')}-${yesterdayKey.day.toString().padLeft(2, '0')}';
+        _streakDays = _lastSaveDay == yKey ? _streakDays + 1 : 1;
+        _lastSaveDay = todayKey;
+        await _prefs!.setInt('streak_days', _streakDays);
+        await _prefs!.setString('last_save_day', todayKey);
+      }
+    }
+
     final after = _progress();
     if (_notificationsEnabled && _savingsGoal > 0 && after > before) {
       const milestones = [0.25, 0.5, 0.75, 0.9, 1.0];
@@ -248,19 +328,138 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  // ---- new feature setters ----
+
+  Future<void> setRoundUpEnabled(bool v) async {
+    _roundUpEnabled = v;
+    await _prefs!.setBool('round_up_enabled', v);
+    notifyListeners();
+  }
+
+  Future<void> setRoundUpStep(double v) async {
+    _roundUpStep = v;
+    await _prefs!.setDouble('round_up_step', v);
+    notifyListeners();
+  }
+
+  Future<void> setRoundUpPot(double v) async {
+    _roundUpPot = v;
+    await _prefs!.setDouble('round_up_pot', v);
+    notifyListeners();
+  }
+
+  Future<void> setBudgets(Map<String, double> v) async {
+    _budgets = v;
+    await _prefs!.setString('category_budgets', _encodeBudgets(v));
+    notifyListeners();
+  }
+
+  Future<void> setWishlist(List<WishItem> v) async {
+    _wishlist = v;
+    await _prefs!.setString('wishlist', WishItem.encode(v));
+    notifyListeners();
+  }
+
+  Future<void> setRecurring(List<RecurringItem> v) async {
+    _recurring = v;
+    await _prefs!.setString('recurring', RecurringItem.encode(v));
+    notifyListeners();
+  }
+
+  Future<void> setPledges(List<Pledge> v) async {
+    _pledges = v;
+    await _prefs!.setString('pledges', Pledge.encode(v));
+    notifyListeners();
+  }
+
+  Future<void> setChallenges(List<Challenge> v) async {
+    _challenges = v;
+    await _prefs!.setString('challenges', Challenge.encode(v));
+    notifyListeners();
+  }
+
+  Future<void> setMapNotes(List<MapNote> v) async {
+    _mapNotes = v;
+    await _prefs!.setString('map_notes', MapNote.encode(v));
+    notifyListeners();
+  }
+
+  Future<void> setGoalPhotoPath(String v) async {
+    _goalPhotoPath = v;
+    await _prefs!.setString('goal_photo_path', v);
+    notifyListeners();
+  }
+
+  Future<void> setKiddoMode(bool v) async {
+    _kiddoMode = v;
+    await _prefs!.setBool('kiddo_mode', v);
+    notifyListeners();
+  }
+
+  Future<void> setAppPin(String v) async {
+    _appPin = v;
+    if (v.isEmpty) {
+      await _prefs!.remove('app_pin');
+    } else {
+      await _prefs!.setString('app_pin', v);
+    }
+    notifyListeners();
+  }
+
   Future<void> setTransactions(List<Tx> items) async {
     _transactions = items;
     await _prefs!.setString('transactions', Tx.encode(items));
     notifyListeners();
   }
 
-  Future<void> addTransaction(Tx tx) async {
+  Future<void> addTransaction(
+    Tx tx, {
+    bool applyRoundUp = true,
+  }) async {
     final stamped = tx.timestamp == null
         ? tx.copyWith(timestamp: DateTime.now().millisecondsSinceEpoch)
         : tx;
     _transactions.insert(0, stamped);
+
+    // Round-ups: when an expense is logged, spare change to the nearest step
+    // moves from checking into savings and accumulates in the round-up pot.
+    if (applyRoundUp && _roundUpEnabled && !tx.positive && _roundUpStep > 0) {
+      final spare = ((tx.amount / _roundUpStep).ceil() * _roundUpStep) - tx.amount;
+      if (spare >= 0.005 && _checkingBalance >= spare) {
+        _checkingBalance -= spare;
+        _savingsBalance += spare;
+        _roundUpPot += spare;
+        _roundUpTotal += spare;
+        _transactions.insert(
+          0,
+          Tx(
+            title: 'Round-up savings',
+            amount: spare,
+            date: _today(),
+            positive: false,
+            category: 'roundup',
+            timestamp: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+        await _prefs!.setDouble('checking_balance', _checkingBalance);
+        await _prefs!.setDouble('savings_balance', _savingsBalance);
+        await _prefs!.setDouble('round_up_pot', _roundUpPot);
+        await _prefs!.setDouble('round_up_total', _roundUpTotal);
+      }
+    }
+
     await _prefs!.setString('transactions', Tx.encode(_transactions));
     notifyListeners();
+  }
+
+  /// Sweeps the accumulated round-up pot into Family Savings in one go.
+  Future<double> sweepRoundUpPot() async {
+    final pot = _roundUpPot;
+    if (pot <= 0) return 0;
+    _roundUpPot = 0;
+    await _prefs!.setDouble('round_up_pot', 0);
+    await setSavingsBalance(_savingsBalance + pot, title: 'Round-up sweep');
+    return pot;
   }
 
   Future<void> clearAll() async {
@@ -276,6 +475,21 @@ class AppData extends ChangeNotifier {
     _notificationsEnabled = true;
     _nearbyAlerts = true;
     _transactions = [];
+    _roundUpEnabled = false;
+    _roundUpStep = 0.50;
+    _roundUpPot = 0.0;
+    _roundUpTotal = 0.0;
+    _streakDays = 0;
+    _lastSaveDay = '';
+    _budgets = {};
+    _wishlist = [];
+    _recurring = [];
+    _pledges = [];
+    _challenges = [];
+    _mapNotes = [];
+    _goalPhotoPath = '';
+    _kiddoMode = false;
+    _appPin = '';
     await _prefs!.clear();
     notifyListeners();
   }
