@@ -11,7 +11,6 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/atm.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
-import 'package:buckme_savings/widgets/gta_map_style.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
@@ -207,10 +206,13 @@ class _AtmScreenState extends State<AtmScreen> {
           }),
         ),
         children: [
-          const GtaTileLayer(),
-          const GtaLabelLayer(),
+          TileLayer(
+            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+            userAgentPackageName: CachedTileProvider.userAgent,
+            tileProvider: CachedTileProvider(),
+          ),
           if (_route.length > 1)
-            AnimatedPolylineLayer(points: _route, color: GtaMapColors.route, strokeWidth: 5, borderColor: Colors.black54),
+            AnimatedPolylineLayer(points: _route, color: AppTheme.primary, strokeWidth: 5, borderColor: Colors.black54),
           MarkerLayer(
             markers: [
               Marker(
