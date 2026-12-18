@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
@@ -24,6 +25,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final TextEditingController _modelSearch = TextEditingController();
   bool _sheetInitialized = false;
   bool _sheetOpen = false;
+  String _appVersion = '1.0.1';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadVersion();
+  }
+
+  Future<void> _loadVersion() async {
+    final info = await PackageInfo.fromPlatform();
+    if (!mounted) return;
+    setState(() => _appVersion = info.version);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -219,7 +233,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _Tile(
               icon: Icons.info_outline,
               title: 'Version',
-              trailing: const Text('1.0.1', style: TextStyle(color: AppTheme.textMuted)),
+              trailing: Text(_appVersion, style: TextStyle(color: AppTheme.textMuted)),
               onTap: () => Navigator.pushNamed(context, '/updates'),
             ),
             _Tile(
