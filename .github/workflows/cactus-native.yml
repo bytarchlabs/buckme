@@ -1,0 +1,86 @@
+name: Cactus native build & ABI check
+
+# Builds libnative-cactus.so for Android arm64-v8a by statically linking the
+# official Cactus 4.0.0 libcactus.a, then verifies the cactus_* symbols the
+# Dart FFI binding references actually exist in the shared library.
+#
+# Runs on GitHub runners (which have the Android NDK), so the native compile
+# and ABI verification happen where they can, not on the dev machine.
+
+on:
+  push:
+    branches: [main, master]
+    paths:
+      - 'android/scripts/**'
+      - 'android/app/src/main/cpp/**'
+      - 'lib/services/cactus_ffi.dart'
+      - 'lib/services/model_manager.dart'
+      - '.github/workflows/cactus-native.yml'
+  pull_request:
+    paths:
+      - 'android/scripts/**'
+      - 'android/app/src/main/cpp/**'
+      - 'lib/services/cactus_ffi.dart'
+      - 'lib/services/model_manager.dart'
+      - '.github/workflows/cactus-native.yml'
+  workflow_dispatch:
+
+jobs:
+  native:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: "27.0.12077973"
+      CACTUS_VERSION: "4.0.0"
+      CACTUS_REVISION: "1a028f5a3972b67dd8d8752f882113d475e7ec4c"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.41.6"
+          channel: stable
+
+      - name: Install NDK
+        run: |
+          yes | flutter doctor --android-licenses >/dev/null 2>&1 || true
+          sdkmanager "ndk;$NDK_VERSION" "platforms;android-34" >/dev/null
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$NDK_VERSION" >> $GITHUB_ENV
+
+      - name: Download & link libcactus.a into libnative-cactus.so
+        run: bash android/scripts/link_cactus.sh
+
+      - name: Verify exported cactus_* symbols in libnative-cactus.so
+        run: |
+          SO=android/app/src/main/jniLibs/arm64-v8a/libnative-cactus.so
+          echo "== dynamic symbols (cactus_*) =="
+          nm -D --defined-only "$SO" | grep -o ' cactus_[a-z_]*' | sort -u | tee symbols.txt
+          echo "== required by FFI =="
+          for sym in cactus_load cactus_init cactus_complete cactus_transcribe \
+                     cactus_describe cactus_reset cactus_last_error; do
+            if grep -q "$sym" symbols.txt; then
+              echo "OK   $sym"
+            else
+              echo "MISSING $sym"; exit 1
+            fi
+          done
+
+      - name: Verify ELF is arm64 shared object
+        run: |
+          SO=android/app/src/main/jniLibs/arm64-v8a/libnative-cactus.so
+          file "$SO"
+          readelf -h "$SO" | grep -E 'Machine|Type'
+
+      - name: Upload native library artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libnative-cactus-arm64-v8a
+          path: android/app/src/main/jniLibs/arm64-v8a/libnative-cactus.so
+          retention-days: 30
