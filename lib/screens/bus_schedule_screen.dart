@@ -514,6 +514,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
             ),
             children: [
               const GtaTileLayer(),
+              const GtaLabelLayer(),
               if (waypointPoints.length > 1 && _roadRoute.length > 1)
                 AnimatedPolylineLayer(
                   points: _roadRoute,

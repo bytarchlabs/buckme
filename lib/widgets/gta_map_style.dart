@@ -17,22 +17,39 @@ class GtaMapColors {
   static const Color routeBorder = Color(0xFFFFFFFF);
 }
 
-/// OSM tiles recolored into the GTA 6 map palette.
+/// Base map layer recolored into the GTA 6 map palette.
 ///
-/// The recolor happens per pixel inside [CachedTileProvider] (teal water, mint
-/// land, white roads) and the result is cached on disk, so each tile is styled
-/// once and the styling keeps working offline.
+/// Uses Esri's Light Gray Canvas base, which carries no text, so the recolor
+/// (teal water, mint land) happens inside [CachedTileProvider] and gets cached
+/// on disk. Labels come from [GtaLabelLayer] and stay untouched.
 class GtaTileLayer extends StatelessWidget {
   const GtaTileLayer({super.key});
-
-  static const String tileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 
   @override
   Widget build(BuildContext context) {
     return TileLayer(
-      urlTemplate: tileUrl,
+      urlTemplate: CachedTileProvider.gtaBaseUrl,
       userAgentPackageName: CachedTileProvider.userAgent,
       tileProvider: CachedTileProvider(gtaStyle: true),
+    );
+  }
+}
+
+/// Label layer that sits on top of [GtaTileLayer].
+///
+/// Esri's reference tiles are transparent with only text and outlines, so the
+/// street and place names render exactly as published: crisp, legible and
+/// never color-shifted by the palette.
+class GtaLabelLayer extends StatelessWidget {
+  const GtaLabelLayer({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return TileLayer(
+      urlTemplate: CachedTileProvider.gtaLabelUrl,
+      userAgentPackageName: CachedTileProvider.userAgent,
+      tileProvider: CachedTileProvider(cacheSubdir: 'labels'),
+      tileDisplay: const TileDisplay.fadeIn(),
     );
   }
 }

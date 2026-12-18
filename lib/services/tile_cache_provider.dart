@@ -15,32 +15,52 @@ import 'package:path_provider/path_provider.dart';
 /// have been viewed once keep rendering when the device is offline.
 ///
 /// When [gtaStyle] is set, each tile is recolored into the GTA 6 map palette
-/// (teal water, mint land, white roads) as it loads. The recolored tile is
-/// what gets cached, so the work happens once per tile.
+/// (teal water, mint land) as it loads. The recolored tile is what gets cached,
+/// so the work happens once per tile. Only the label-free base layer is styled;
+/// labels are drawn by [GtaLabelLayer] and never touched.
 class CachedTileProvider extends TileProvider {
-  CachedTileProvider({super.headers, this.gtaStyle = false});
+  CachedTileProvider({super.headers, this.gtaStyle = false, this.cacheSubdir});
 
   final bool gtaStyle;
 
+  /// Sub-folder for this layer's tiles under the map cache, so different
+  /// layers (styled base, labels) never overwrite each other.
+  final String? cacheSubdir;
+
   static const String userAgent = 'com.bytarch.buckme_savings';
+
+  /// Esri Light Gray base (no labels) and reference (labels only) tiles.
+  /// Free, no API key, attribution required.
+  static const String gtaBaseUrl =
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+  static const String gtaLabelUrl =
+      'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}';
+
   static Directory? _cacheDir;
   static bool _prefetched = false;
 
   /// Where downloaded tiles are stored. Initialised lazily so the provider can
   /// be constructed synchronously inside a widget build.
-  static Future<Directory> cacheDir({bool styled = false}) async {
-    final existing = _cacheDir;
-    if (existing != null) {
-      if (!styled) return existing;
-      final styledDir = Directory('${existing.path}${Platform.pathSeparator}gta-v2');
-      if (!await styledDir.exists()) await styledDir.create(recursive: true);
-      return styledDir;
+  static Future<Directory> cacheDir({bool styled = false, String? subdir}) async {
+    final root = await _rootDir();
+    var dir = root;
+    if (styled) {
+      dir = Directory('${root.path}${Platform.pathSeparator}gta-v3');
+    } else if (subdir != null) {
+      dir = Directory('${root.path}${Platform.pathSeparator}$subdir');
     }
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  static Future<Directory> _rootDir() async {
+    final existing = _cacheDir;
+    if (existing != null) return existing;
     final base = await getApplicationCacheDirectory();
     final dir = Directory('${base.path}${Platform.pathSeparator}map_tiles');
     if (!await dir.exists()) await dir.create(recursive: true);
     _cacheDir = dir;
-    return cacheDir(styled: styled);
+    return dir;
   }
 
   /// Warms the disk cache around [center] once per app run, so the area around
@@ -61,8 +81,10 @@ class CachedTileProvider extends TileProvider {
           final file = File('${dir.path}${Platform.pathSeparator}'
               '$zoom-${tile.$1}-${tile.$2}.png');
           if (await file.exists()) continue;
-          final url =
-              'https://tile.openstreetmap.org/$zoom/${tile.$1}/${tile.$2}.png';
+          final url = gtaBaseUrl
+              .replaceAll('{z}', '$zoom')
+              .replaceAll('{x}', '${tile.$1}')
+              .replaceAll('{y}', '${tile.$2}');
           try {
             final res = await client
                 .get(Uri.parse(url), headers: {'User-Agent': userAgent})
@@ -129,61 +151,37 @@ class CachedTileProvider extends TileProvider {
       coords: coordinates,
       headers: headers,
       gtaStyle: gtaStyle,
+      cacheSubdir: cacheSubdir,
     );
   }
 }
 
-/// Recolors one RGBA tile into the GTA 6 map palette.
+/// Recolors one RGBA base tile into the GTA 6 map palette.
 ///
-/// The mapping mirrors the official Leonida map: teal water, pale mint land,
-/// white roads, dark slate labels, deeper mint parks. It has to be per-pixel
-/// and non-linear, since OSM water and land share a similar luminance.
+/// Only the label-free Esri base layer passes through here, so the mapping is
+/// simple: the slightly blue mid-grey water becomes saturated teal, everything
+/// lighter becomes pale mint land. Labels are a separate layer and are never
+/// altered, which keeps all text crisp.
 Uint8List gtaRecolor(Uint8List rgba) {
   final out = Uint8List.fromList(rgba);
   int mix(int a, int b, double t) => (a + (b - a) * t).round().clamp(0, 255);
   for (var i = 0; i < out.length; i += 4) {
     final r = rgba[i], g = rgba[i + 1], b = rgba[i + 2];
-    final mx = math.max(r, math.max(g, b));
-    final mn = math.min(r, math.min(g, b));
-    final lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    final sat = mx == 0 ? 0.0 : (mx - mn) / mx;
+    final lum = (r + g + b) / 3;
 
     int nr, ng, nb;
-    if (lum < 70) {
-      // labels and outlines: dark slate, fading to black
-      final t = 1 - lum / 70;
-      nr = mix(14, 0, t);
-      ng = mix(40, 0, t);
-      nb = mix(46, 0, t);
-    } else if (lum < 165 && sat < 0.28) {
-      // street / place labels: OSM draws them grey-blue with a pale halo,
-      // so keep them dark instead of letting them wash out into the land
-      final t = ((lum - 70) / 95.0).clamp(0.0, 1.0);
-      nr = mix(14, 96, t);
-      ng = mix(40, 132, t);
-      nb = mix(46, 138, t);
-    } else if (lum > 235 && sat < 0.08) {
-      // roads and bright fills
-      nr = 255; ng = 253; nb = 246;
-    } else if (b > r + 8 && b >= g) {
-      // water: deeper blue gets deeper teal
-      final shallow = ((lum - 170) / 70.0).clamp(0.0, 1.0);
-      final t = (0.55 + 0.45 * shallow);
-      nr = mix(1, 2, t);
-      ng = mix(106, 170, t);
-      nb = mix(128, 202, t);
-    } else if (g > r + 6 && g > b + 6) {
-      // parks and vegetation
-      final t = (lum / 240.0).clamp(0.0, 1.0);
-      nr = mix(168, 176, t);
-      ng = mix(214, 214, t);
-      nb = mix(182, 201, t);
+    if (b > r && lum < 228) {
+      // water: #D0CFD4-ish -> teal, darker where the source is darker
+      final t = ((lum - 195) / 40.0).clamp(0.0, 1.0);
+      nr = mix(1, 2, 0.7 + 0.3 * t);
+      ng = mix(128, 170, 0.7 + 0.3 * t);
+      nb = mix(152, 202, 0.7 + 0.3 * t);
     } else {
-      // land, shaded by luminance
-      final t = ((lum - 120) / 135.0).clamp(0.0, 1.0);
-      nr = mix(176, 213, t);
-      ng = mix(214, 234, t);
-      nb = mix(201, 225, t);
+      // land: near-white -> pale mint, keeping road lines lighter than fill
+      final t = ((lum - 228) / 30.0).clamp(0.0, 1.0);
+      nr = mix(186, 213, t);
+      ng = mix(216, 234, t);
+      nb = mix(208, 225, t);
     }
     out[i] = nr;
     out[i + 1] = ng;
@@ -199,12 +197,14 @@ class _CachedTileImage extends ImageProvider<_CachedTileImage> {
   final TileCoordinates coords;
   final Map<String, String> headers;
   final bool gtaStyle;
+  final String? cacheSubdir;
 
   const _CachedTileImage({
     required this.url,
     required this.coords,
     required this.headers,
     required this.gtaStyle,
+    this.cacheSubdir,
   });
 
   String get _fileName => '${coords.z}-${coords.x}-${coords.y}.png';
@@ -227,7 +227,7 @@ class _CachedTileImage extends ImageProvider<_CachedTileImage> {
   Future<ui.Codec> _load(ImageDecoderCallback decode) async {
     File? file;
     try {
-      final dir = await CachedTileProvider.cacheDir(styled: gtaStyle);
+      final dir = await CachedTileProvider.cacheDir(styled: gtaStyle, subdir: cacheSubdir);
       file = File('${dir.path}${Platform.pathSeparator}$_fileName');
       if (await file.exists()) {
         final bytes = await file.readAsBytes();
@@ -313,8 +313,11 @@ class _CachedTileImage extends ImageProvider<_CachedTileImage> {
 
   @override
   bool operator ==(Object other) =>
-      other is _CachedTileImage && other.url == url && other.gtaStyle == gtaStyle;
+      other is _CachedTileImage &&
+      other.url == url &&
+      other.gtaStyle == gtaStyle &&
+      other.cacheSubdir == cacheSubdir;
 
   @override
-  int get hashCode => Object.hash(url, gtaStyle);
+  int get hashCode => Object.hash(url, gtaStyle, cacheSubdir);
 }

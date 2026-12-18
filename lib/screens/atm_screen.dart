@@ -208,6 +208,7 @@ class _AtmScreenState extends State<AtmScreen> {
         ),
         children: [
           const GtaTileLayer(),
+          const GtaLabelLayer(),
           if (_route.length > 1)
             AnimatedPolylineLayer(points: _route, color: GtaMapColors.route, strokeWidth: 5, borderColor: Colors.black54),
           MarkerLayer(
