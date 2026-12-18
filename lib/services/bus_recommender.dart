@@ -38,7 +38,10 @@ class BusRecommendation {
   String get leaveLabel {
     if (minutesUntilDeparture <= 0) return 'Leaving now';
     if (leaveInMinutes <= 0) return 'Leave now';
-    return 'Leave in $leaveInMinutes min';
+    if (leaveInMinutes < 60) return 'Leave in $leaveInMinutes min';
+    final h = leaveInMinutes ~/ 60;
+    final m = leaveInMinutes % 60;
+    return m == 0 ? 'Leave in ${h}h' : 'Leave in ${h}h ${m}m';
   }
 }
 
@@ -51,7 +54,7 @@ class BusRecommender {
   /// Rough walking pace, metres per minute.
   static const double _walkMetersPerMinute = 80;
 
-  /// How far ahead to look for departures.
+  /// How far ahead to look for departures by default.
   static const int _windowMinutes = 180;
 
   /// Grace period for a bus that is just pulling out.
@@ -64,6 +67,7 @@ class BusRecommender {
     DateTime? now,
     int limit = 5,
     double maxDistanceKm = 8,
+    int windowMinutes = _windowMinutes,
   }) {
     final current = now ?? DateTime.now();
     final nowMinutes = current.hour * 60 + current.minute;
@@ -101,7 +105,7 @@ class BusRecommender {
         // A departure that already passed is either gone or just pulling out.
         var wait = depMinutes - nowMinutes;
         if (wait < -_graceMinutes) wait += 24 * 60; // overnight service
-        if (wait > _windowMinutes) continue;
+        if (wait > windowMinutes) continue;
 
         final meters = Geolocator.distanceBetween(
             from.latitude, from.longitude, loc.lat, loc.lon);
@@ -117,7 +121,7 @@ class BusRecommender {
         );
 
         // Keep the best boarding option per route.
-        final key = '${route.company}|${route.route}|${route.bid}';
+        final key = '${route.company}|${route.route}|${loc.name}';
         final existing = best[key];
         if (existing == null || rec.score < existing.score) best[key] = rec;
       }
@@ -128,7 +132,9 @@ class BusRecommender {
   }
 
   /// Whether a route runs on [day], using a tolerant reading of the free-text
-  /// days field. Unknown formats are treated as running, so nothing valid is
+  /// days field. Understands "Daily", ranges ("Monday to Saturday",
+  /// "Monday-Thursday"), lists ("Monday, Friday, Saturday"), and plurals
+  /// ("Friday's"). Unknown formats are treated as running, so nothing valid is
   /// hidden.
   bool runsOn(String days, DateTime day) {
     final text = days.toLowerCase().trim();
@@ -143,13 +149,39 @@ class BusRecommender {
     }
 
     const names = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-    final today = names[day.weekday - 1];
-    final abbr = today.substring(0, 3);
+    const abbrs = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
-    final mentionsWeekday = names.any(text.contains);
-    if (mentionsWeekday) {
-      return text.contains(today) || text.contains(abbr);
+    int? indexOf(String word) {
+      for (var i = 0; i < names.length; i++) {
+        if (word == names[i] || word == abbrs[i]) return i;
+      }
+      return null;
     }
+
+    final running = <int>{};
+
+    // Ranges first: "monday to saturday", "monday-saturday", "mon to fri".
+    final rangeRe = RegExp(r'([a-z]+)\s*(?:to|through|till|until|-)\s*([a-z]+)');
+    for (final m in rangeRe.allMatches(text)) {
+      final a = indexOf(m.group(1)!);
+      final b = indexOf(m.group(2)!);
+      if (a == null || b == null) continue;
+      var i = a;
+      while (true) {
+        running.add(i);
+        if (i == b) break;
+        i = (i + 1) % 7;
+      }
+    }
+
+    // Then any single day mentions outside the ranges.
+    final singles = text.replaceAll(rangeRe, ' ');
+    for (final word in RegExp(r'[a-z]+').allMatches(singles).map((m) => m.group(0)!)) {
+      final i = indexOf(word);
+      if (i != null) running.add(i);
+    }
+
+    if (running.isNotEmpty) return running.contains(day.weekday - 1);
     if (text.contains('weekday')) return day.weekday <= 5;
     if (text.contains('weekend')) return day.weekday >= 6;
     return true;

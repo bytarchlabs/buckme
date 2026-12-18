@@ -140,7 +140,7 @@ class BusRoute {
   /// Minutes since midnight for a time like "2:45 PM"; null if unparseable.
   static int? minutesOfDay(String? raw) {
     if (raw == null) return null;
-    final m = RegExp(r'(\d{1,2}):(\d{2})\s*([AaPp][Mm])').firstMatch(raw.trim());
+    final m = RegExp(r'(\d{1,2})\s*:\s*(\d{2})\s*([AaPp][Mm])').firstMatch(raw.trim());
     if (m == null) return null;
     var h = int.parse(m.group(1)!);
     final min = int.parse(m.group(2)!);

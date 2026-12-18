@@ -65,8 +65,11 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
 
   // Suggestions based on where the user is and what time it is.
   List<BusRecommendation> _suggestions = [];
+  bool _suggestionsReady = false;
   List<BusRoute> _snapshotRoutes = [];
   Timer? _suggestionTimer;
+  DateTime? _suggestionsAt;
+  LatLng? _suggestionsFrom;
 
   static const LatLng _belizeCenter = LatLng(17.1899, -88.4976);
 
@@ -104,30 +107,59 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
         _locationError = _location.error;
       });
       CachedTileProvider.prefetch(_userLatLng);
-      _refreshSuggestions();
+      _refreshSuggestions(force: true);
     });
     // Re-rank as time passes, so a bus that leaves stops being suggested.
     _suggestionTimer?.cancel();
     _suggestionTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      _refreshSuggestions();
+      _refreshSuggestions(force: true);
     });
   }
 
   /// Ranks upcoming buses near the user by walk time plus wait time.
-  Future<void> _refreshSuggestions() async {
+  ///
+  /// The search widens (3 h / 8 km, then 6 h, then 12 h / 20 km) until
+  /// something matches, so the list isn't empty late at night or out in a
+  /// village just because the next bus is further out.
+  Future<void> _refreshSuggestions({bool force = false}) async {
     if (_position == null || _allLocations.isEmpty) return;
+
+    // GPS fires often; only re-rank after a minute or a real move.
+    final at = _suggestionsAt;
+    final from = _suggestionsFrom;
+    if (!force && at != null && from != null) {
+      final seconds = DateTime.now().difference(at).inSeconds;
+      final moved = Geolocator.distanceBetween(
+          from.latitude, from.longitude, _userLatLng.latitude, _userLatLng.longitude);
+      if (seconds < 45 && moved < 150) return;
+    }
+    _suggestionsAt = DateTime.now();
+    _suggestionsFrom = _userLatLng;
+
     if (_snapshotRoutes.isEmpty) {
       _snapshotRoutes = await _service.getSnapshotRoutes();
       if (!mounted) return;
     }
     final routes = <BusRoute>[..._popular, ..._results, ..._snapshotRoutes];
-    final recs = BusRecommender.instance.recommend(
-      from: _userLatLng,
-      routes: routes,
-      locations: _allLocations,
-    );
+    // Widen the search until something matches: first in time, then in
+    // distance, so a rural or late-night user still gets a suggestion.
+    const attempts = [(180, 8.0), (360, 8.0), (720, 20.0)];
+    List<BusRecommendation> recs = [];
+    for (final (window, radius) in attempts) {
+      recs = BusRecommender.instance.recommend(
+        from: _userLatLng,
+        routes: routes,
+        locations: _allLocations,
+        windowMinutes: window,
+        maxDistanceKm: radius,
+      );
+      if (recs.isNotEmpty) break;
+    }
     if (!mounted) return;
-    setState(() => _suggestions = recs);
+    setState(() {
+      _suggestions = recs;
+      _suggestionsReady = true;
+    });
   }
 
   Future<void> _recenter() async {
@@ -277,7 +309,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       _allLocations = allLocations;
       _loading = false;
     });
-    _refreshSuggestions();
+    _refreshSuggestions(force: true);
   }
 
   Future<void> _pickTime() async {
@@ -355,6 +387,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
     if (_sheetCtrl.isAttached) {
       _sheetCtrl.animateTo(0.72, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic);
     }
+    _refreshSuggestions(force: true);
     if (res.routes.isNotEmpty) {
       final first = res.routes.first;
       final names = first.stops.isNotEmpty
@@ -477,6 +510,9 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
               const SizedBox(height: 8),
               if (_suggestions.isNotEmpty) ...[
                 _buildSuggestions(),
+                const SizedBox(height: 12),
+              ] else if (_suggestionsReady) ...[
+                _buildNoSuggestions(),
                 const SizedBox(height: 12),
               ],
               SizedBox(
@@ -957,6 +993,32 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
           );
         }),
       ],
+    );
+  }
+
+  Widget _buildNoSuggestions() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0x14FFFFFF)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.directions_bus_outlined, color: AppTheme.textMuted, size: 16),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              _position == null
+                  ? 'Waiting for your location to suggest buses near you.'
+                  : 'No buses nearby in the next few hours. Search a route instead.',
+              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
