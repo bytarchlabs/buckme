@@ -363,10 +363,10 @@ class _AtmScreenState extends State<AtmScreen> {
         options: MapOptions(
           initialCenter: _userLatLng,
           initialZoom: 13,
-          onTap: (tapPos, _) {
+          onTap: (_, point) {
             if (_placingNote) {
               setState(() => _placingNote = false);
-              _savePendingNote(LatLng(tapPos.point.latitude, tapPos.point.longitude));
+              _savePendingNote(point);
               return;
             }
             setState(() {

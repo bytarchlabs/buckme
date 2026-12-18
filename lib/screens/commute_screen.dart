@@ -95,12 +95,12 @@ class _CommuteScreenState extends State<CommuteScreen> {
                   icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
                 ),
                 const SizedBox(width: 4),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text('Commute Cost', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
-                      const Text('What the daily grind really costs', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                      Text('Commute Cost', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
+                      Text('What the daily grind really costs', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
                     ],
                   ),
                 ),
@@ -196,7 +196,7 @@ class _CommuteScreenState extends State<CommuteScreen> {
                           controller: _cost,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           style: const TextStyle(color: AppTheme.textDark),
-                          decoration: _dec('Cost (BZ$)'),
+                          decoration: _dec('Cost (BZ\$)'),
                         ),
                       ),
                     ],

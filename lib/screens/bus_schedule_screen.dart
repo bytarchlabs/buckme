@@ -718,10 +718,10 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
             options: MapOptions(
               initialCenter: _userLatLng,
               initialZoom: _position == null ? 7 : 12,
-              onTap: (tapPos, _) {
+              onTap: (_, point) {
                 if (_placingNote) {
                   setState(() => _placingNote = false);
-                  _savePendingNote(LatLng(tapPos.point.latitude, tapPos.point.longitude));
+                  _savePendingNote(point);
                   return;
                 }
               },
@@ -1209,6 +1209,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
         },
       ),
     );
+    return;
   }
 
   Widget _buildTimeRow({VoidCallback? onChanged}) {
