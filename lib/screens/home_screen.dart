@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/widgets/quick_add_sheet.dart';
 
 String _fmt(double v) {
   if (v >= 1000) {
@@ -57,6 +58,7 @@ class HomeScreen extends StatelessWidget {
                   .fold(0.0, (sum, t) => sum + t.amount.abs()),
               cardholder: data.bank.toUpperCase().isEmpty ? 'USER' : data.bank.toUpperCase(),
               onTap: () => Navigator.pushNamed(context, '/checking'),
+              onLongPress: () => showQuickAddSheet(context),
             ),
             const SizedBox(height: 16),
             _SavingsCard(
@@ -65,6 +67,8 @@ class HomeScreen extends StatelessWidget {
               status: 'Bucked Dry',
               onTap: () => Navigator.pushNamed(context, '/savings'),
             ),
+            const SizedBox(height: 16),
+            _InsightsCard(onTap: () => Navigator.pushNamed(context, '/insights')),
             const SizedBox(height: 16),
             _AtmCard(onTap: () => Navigator.pushNamed(context, '/atm')),
             const SizedBox(height: 16),
@@ -83,18 +87,21 @@ class _CheckingCard extends StatelessWidget {
   final double spending;
   final String cardholder;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   const _CheckingCard({
     required this.balance,
     required this.spending,
     required this.cardholder,
     required this.onTap,
+    this.onLongPress,
   });
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(20),
       child: Container(
         height: 214,
@@ -285,6 +292,43 @@ class _SavingsCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _InsightsCard extends StatelessWidget {
+  final VoidCallback onTap;
+  const _InsightsCard({required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
+        child: Row(
+          children: [
+            Container(
+              width: 44, height: 44,
+              decoration: BoxDecoration(color: AppTheme.savings.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.insights, color: AppTheme.savings),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Insights & Forecast', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
+                  SizedBox(height: 2),
+                  Text('Goal ETA, simulator & heatmap', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+          ],
+        ),
       ),
     );
   }

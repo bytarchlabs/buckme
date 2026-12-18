@@ -74,6 +74,12 @@ class CheckingScreen extends StatelessWidget {
             subtitle: 'Update balance from a receipt',
             onTap: () => Navigator.pushNamed(context, '/scan-receipt'),
           ),
+          _ActionTile(
+            icon: Icons.folder_open,
+            title: 'Receipt Box',
+            subtitle: 'Browse & search scanned receipts',
+            onTap: () => Navigator.pushNamed(context, '/receipts'),
+          ),
         ],
       ),
     );

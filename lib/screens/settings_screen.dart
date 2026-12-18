@@ -6,6 +6,7 @@ import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/bus_reminder_service.dart';
+import 'package:buckme_savings/services/receipt_store.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -148,6 +149,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 8),
             _Section(title: 'Data'),
             _Tile(
+              icon: Icons.receipt_long,
+              title: 'Receipt Box',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/receipts'),
+            ),
+            _Tile(
               icon: Icons.delete_outline,
               title: 'Clear saved data',
               onTap: () => _clearData(context, data),
@@ -264,6 +271,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     await NotificationService.instance.cancelAll();
     await BusReminderService.instance.cancelAll();
+    await ReceiptStore.instance.clear();
     await data.clearAll();
     if (!mounted) return;
     AppToast.info(context, 'Data cleared');

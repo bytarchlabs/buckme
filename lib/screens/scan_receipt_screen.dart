@@ -1,11 +1,13 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/services/receipt_ocr.dart';
 import 'package:buckme_savings/services/cloud_ocr.dart';
+import 'package:buckme_savings/services/receipt_store.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
@@ -23,6 +25,7 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
   double? _amount;
   bool _scanning = false;
   bool _isExpense = true;
+  String _category = 'other';
 
   Future<void> _pick(ImageSource source) async {
     final file = await _picker.pickImage(source: source, imageQuality: 90);
@@ -112,9 +115,44 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
       newBalance,
       title: _isExpense ? 'Receipt expense' : 'Receipt income',
     );
+
+    // Archive the receipt: copy the image to permanent storage so the
+    // thumbnail survives after image_picker's temporary cache is cleared.
+    if (_imagePath != null) {
+      try {
+        final dir = await getApplicationDocumentsDirectory();
+        final target = '${dir.path}${Platform.pathSeparator}receipt_${DateTime.now().millisecondsSinceEpoch}.jpg';
+        final saved = await File(_imagePath!).copy(target);
+        await ReceiptStore.instance.add(Receipt(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          imagePath: saved.path,
+          amount: _amount!,
+          merchant: _guessMerchant(),
+          category: _category,
+          scannedAt: DateTime.now(),
+          expense: _isExpense,
+        ));
+      } catch (_) {
+        // Archiving is best-effort; the balance update already succeeded.
+      }
+    }
+
     if (!mounted) return;
     AppToast.success(context, 'Checking balance updated');
     Navigator.pop(context);
+  }
+
+  String _guessMerchant() {
+    for (final line in _ocrText.split('\n')) {
+      final l = line.trim();
+      if (l.length >= 3 && l.length <= 40 && l == l.toUpperCase() && !l.contains(RegExp(r'\d'))) {
+        return l
+            .split(' ')
+            .map((w) => w.isEmpty ? w : '${w[0]}${w.substring(1).toLowerCase()}')
+            .join(' ');
+      }
+    }
+    return 'Receipt';
   }
 
   @override
@@ -200,6 +238,34 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Text('Category', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 40,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: const [
+                        'food', 'groceries', 'transport', 'bills', 'shopping', 'health', 'other',
+                      ].map((key) {
+                        final labels = {
+                          'food': 'Food', 'groceries': 'Groceries', 'transport': 'Transport',
+                          'bills': 'Bills', 'shopping': 'Shopping', 'health': 'Health', 'other': 'Other',
+                        };
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(labels[key] ?? key, style: TextStyle(
+                              color: _category == key ? Colors.white : AppTheme.textDark, fontSize: 11)),
+                            selected: _category == key,
+                            selectedColor: AppTheme.primary,
+                            backgroundColor: AppTheme.card,
+                            onSelected: (_) => setState(() => _category = key),
+                          ),
+                        );
+                      }).toList(),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   SizedBox(

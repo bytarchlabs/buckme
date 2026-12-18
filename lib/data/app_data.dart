@@ -52,6 +52,30 @@ class AppData extends ChangeNotifier {
 
   List<Tx> get transactions => _transactions;
 
+  // ---- derived helpers (Phase 1 features) ----
+
+  /// Total spent across all negative transactions.
+  double get totalSpent => _transactions
+      .where((t) => !t.positive)
+      .fold(0.0, (sum, t) => sum + t.amount.abs());
+
+  /// Spending for the current calendar month.
+  double get spentThisMonth {
+    final now = DateTime.now();
+    return _transactions
+        .where((t) => !t.positive)
+        .where((t) {
+          final dt = DateTime.fromMillisecondsSinceEpoch(t.epochMs());
+          return dt.year == now.year && dt.month == now.month;
+        })
+        .fold(0.0, (sum, t) => sum + t.amount.abs());
+  }
+
+  /// Total saved (all positive savings-category transactions).
+  double get totalSaved => _transactions
+      .where((t) => t.positive && t.category == 'savings')
+      .fold(0.0, (sum, t) => sum + t.amount.abs());
+
   String _today() {
     final now = DateTime.now();
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -231,7 +255,10 @@ class AppData extends ChangeNotifier {
   }
 
   Future<void> addTransaction(Tx tx) async {
-    _transactions.insert(0, tx);
+    final stamped = tx.timestamp == null
+        ? tx.copyWith(timestamp: DateTime.now().millisecondsSinceEpoch)
+        : tx;
+    _transactions.insert(0, stamped);
     await _prefs!.setString('transactions', Tx.encode(_transactions));
     notifyListeners();
   }

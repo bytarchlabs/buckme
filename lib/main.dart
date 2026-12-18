@@ -23,6 +23,8 @@ import 'package:buckme_savings/screens/add_spending_screen.dart';
 import 'package:buckme_savings/screens/bus_schedule_screen.dart';
 import 'package:buckme_savings/screens/reminders_screen.dart';
 import 'package:buckme_savings/screens/updates_screen.dart';
+import 'package:buckme_savings/screens/insights_screen.dart';
+import 'package:buckme_savings/screens/receipt_archive_screen.dart';
 import 'package:buckme_savings/services/update_service.dart';
 
 /// Lets the background update checker show dialogs on the running app.
@@ -107,6 +109,12 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/updates':
             page = const UpdatesScreen();
+            break;
+          case '/insights':
+            page = const InsightsScreen();
+            break;
+          case '/receipts':
+            page = const ReceiptArchiveScreen();
             break;
           default:
             page = const HomeScreen();
