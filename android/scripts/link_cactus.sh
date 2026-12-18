@@ -14,6 +14,7 @@
 set -euo pipefail
 
 CACTUS_VERSION="${CACTUS_VERSION:-4.0.0}"
+NDK_VERSION="${NDK_VERSION:-27.0.12077973}"
 REVISION="${CACTUS_REVISION:-1a028f5a3972b67dd8d8752f882113d475e7ec4c}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NATIVE_DIR="$REPO_ROOT/android/cactus-native"
@@ -46,10 +47,26 @@ fetch() {
 fetch "$BASE/libcactus.a" libcactus.a "$LIB_SHA"
 fetch "$BASE/cactus.h"   cactus.h   "$HDR_SHA"
 
-# NDK clang++ for aarch64. Accept NDK_HOME, falling back to ANDROID_NDK_ROOT.
-: "${NDK_HOME:=${ANDROID_NDK_ROOT:-}}"
-: "${NDK_HOME:?Set NDK_HOME (or ANDROID_NDK_ROOT) to the Android NDK root}"
+# NDK for aarch64. Accept NDK_HOME, else ANDROID_NDK_ROOT, else derive from
+# ANDROID_HOME (the GitHub runner exports ANDROID_HOME but not always NDK_HOME).
+if [ -z "${NDK_HOME:-}" ]; then
+  if [ -n "${ANDROID_NDK_ROOT:-}" ]; then
+    NDK_HOME="$ANDROID_NDK_ROOT"
+  elif [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk/$NDK_VERSION" ]; then
+    NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+  fi
+fi
+if [ -z "${NDK_HOME:-}" ] || [ ! -d "$NDK_HOME" ]; then
+  echo "ERROR: NDK not found (set NDK_HOME or ANDROID_NDK_ROOT/ANDROID_HOME+NDK_VERSION)" >&2
+  exit 1
+fi
+echo "== NDK_HOME=$NDK_HOME"
 TOOLCHAIN="$(find "$NDK_HOME/toolchains/llvm/prebuilt" -maxdepth 1 -type d | head -1)"
+if [ -z "$TOOLCHAIN" ] || [ ! -d "$TOOLCHAIN" ]; then
+  echo "ERROR: no llvm toolchain under $NDK_HOME/toolchains/llvm/prebuilt" >&2
+  exit 1
+fi
+echo "== TOOLCHAIN=$TOOLCHAIN"
 # Prefer a concrete API-level clang++, fall back to any clang++ in the toolchain.
 CLANGXX=""
 for cand in \
