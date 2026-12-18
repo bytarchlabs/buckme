@@ -31,14 +31,17 @@ if(NOT EXISTS "${CACTUS_ROOT}/libcactus.a")
 endif()
 
 add_library(native-cactus SHARED
-  # No additional source: we expose the static archive's cactus_* symbols.
-  # An empty translation unit avoids "no sources" while still linking the lib.
+  # Empty TU so CMake has a source; the archive is pulled in whole below.
   cactus_shim.cpp
 )
 
 target_include_directories(native-cactus PRIVATE "${CACTUS_ROOT}")
 target_link_libraries(native-cactus PRIVATE
+  # whole-archive: every cactus_* object must survive into the .so, because
+  # dart:ffi resolves symbols by name at runtime with no linker GC to help.
+  -Wl,--whole-archive
   "${CACTUS_ROOT}/libcactus.a"
+  -Wl,--no-whole-archive
   ${CMAKE_DL_LIBS}
 )
 
@@ -50,7 +53,5 @@ set_target_properties(native-cactus PROPERTIES
 )
 
 # Install into jniLibs/arm64-v8a so Flutter packages it into the APK.
-set(ANDROID_ABI "arm64-v8a" CACHE STRING "Target ABI")
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY
-  "${CMAKE_CURRENT_BINARY_DIR}/jniLibs/${ANDROID_ABI}")
-install(TARGETS native-cactus LIBRARY DESTINATION .)
+# (CMake writes to the build dir; the link script copies the .so into
+# jniLibs itself — keeping that single step avoids ABI-vs-cache drift.)

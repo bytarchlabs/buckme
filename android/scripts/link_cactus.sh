@@ -77,7 +77,9 @@ for cand in \
   if [[ -x "$cand" ]]; then CLANGXX="$cand"; break; fi
 done
 if [[ -z "$CLANGXX" ]]; then
-  CLANGXX="$(ls "$TOOLCHAIN/bin/"*clang++ 2>/dev/null | head -1)"
+  # find exits 0 with empty output when nothing matches; a glob would make
+  # `ls` fail and, under pipefail + set -e, silently kill the script.
+  CLANGXX="$(find "$TOOLCHAIN/bin" -maxdepth 1 -type f -name '*clang++' | sort | head -1)"
 fi
 : "${CLANGXX:?Could not locate aarch64 clang++ in NDK}"
 
