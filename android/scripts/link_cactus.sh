@@ -61,7 +61,7 @@ if [ -z "${NDK_HOME:-}" ] || [ ! -d "$NDK_HOME" ]; then
   exit 1
 fi
 echo "== NDK_HOME=$NDK_HOME"
-TOOLCHAIN="$(find "$NDK_HOME/toolchains/llvm/prebuilt" -maxdepth 1 -type d | head -1)"
+TOOLCHAIN="$(find "$NDK_HOME/toolchains/llvm/prebuilt" -mindepth 1 -maxdepth 1 -type d | sort | head -1)"
 if [ -z "$TOOLCHAIN" ] || [ ! -d "$TOOLCHAIN" ]; then
   echo "ERROR: no llvm toolchain under $NDK_HOME/toolchains/llvm/prebuilt" >&2
   exit 1
