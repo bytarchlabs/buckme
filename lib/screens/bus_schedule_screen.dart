@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/models/bus_route.dart';
+import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/services/bus_schedule_service.dart';
 import 'package:buckme_savings/services/bus_location_service.dart';
 import 'package:buckme_savings/services/routing_service.dart';
@@ -63,6 +64,10 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
   List<LatLng> _userRoute = [];
   List<LatLng> _roadRoute = [];
   int _routeRequestId = 0;
+  bool _placingNote = false;
+  List<MapNote> get _notes => context.watch<AppData>().mapNotes;
+  final TextEditingController _noteTitle = TextEditingController();
+  final TextEditingController _noteBody = TextEditingController();
 
   // Suggestions based on where the user is and what time it is.
   List<BusRecommendation> _suggestions = [];
@@ -112,6 +117,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
     _posSub?.cancel();
     _suggestionTimer?.cancel();
     _sheetCtrl.dispose();
+    _noteTitle.dispose();
+    _noteBody.dispose();
     super.dispose();
   }
 
@@ -499,6 +506,12 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh, color: AppTheme.textDark),
           ),
+          IconButton(
+            onPressed: () => setState(() => _placingNote = !_placingNote),
+            tooltip: 'Map note',
+            icon: Icon(_placingNote ? Icons.check_circle : Icons.sticky_note_2,
+                color: _placingNote ? AppTheme.savings : AppTheme.textDark),
+          ),
         ],
       ),
     );
@@ -533,6 +546,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
                 ),
               ),
               const SizedBox(height: 12),
+              _buildNotesStrip(),
               _buildSheetTabs(),
               const SizedBox(height: 12),
               SizedBox(
@@ -584,6 +598,30 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
           ),
         );
       },
+    );
+  }
+
+  Widget _buildNotesStrip() {
+    final notes = _notes;
+    if (notes.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(12)),
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final n in notes.take(6))
+              ActionChip(
+                avatar: const Icon(Icons.place, color: AppTheme.accent, size: 14),
+                label: Text(n.title, style: const TextStyle(color: AppTheme.textDark, fontSize: 11)),
+                onPressed: () => _showNote(n),
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -684,7 +722,13 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
             options: MapOptions(
               initialCenter: _userLatLng,
               initialZoom: _position == null ? 7 : 12,
-              onTap: (_, __) {},
+              onTap: (tapLatLng, _) {
+                if (_placingNote) {
+                  setState(() => _placingNote = false);
+                  _savePendingNote(tapLatLng);
+                  return;
+                }
+              },
             ),
             children: [
               TileLayer(
@@ -692,6 +736,50 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
                 userAgentPackageName: CachedTileProvider.userAgent,
                 tileProvider: CachedTileProvider(),
               ),
+              if (_placingNote)
+                Positioned(
+                  top: 12,
+                  left: 12,
+                  right: 12,
+                  child: SafeArea(
+                    bottom: false,
+                    child: Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xEE1A1025),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: AppTheme.primary),
+                      ),
+                      child: const Row(
+                        children: [
+                          Icon(Icons.add_location_alt, color: AppTheme.primary, size: 18),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Tap the map to drop a note',
+                              style: TextStyle(color: AppTheme.textDark, fontSize: 13, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          Icon(Icons.close, color: AppTheme.textMuted, size: 18),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              if (_notes.isNotEmpty)
+                const Positioned(
+                  top: 12,
+                  right: 12,
+                  child: SafeArea(
+                    bottom: false,
+                    child: Chip(
+                      avatar: Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 16),
+                      label: Text('Notes', style: TextStyle(color: AppTheme.textDark, fontSize: 11)),
+                      backgroundColor: const Color(0xAA1A1025),
+                      side: BorderSide(color: Color(0x33FFFFFF)),
+                    ),
+                  ),
+                ),
               if (waypointPoints.length > 1 && _roadRoute.length > 1)
                 AnimatedPolylineLayer(
                   points: _roadRoute,
@@ -720,6 +808,24 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
                     child: const Center(child: LiveUserMarker()),
                   ),
                   ...terminalMarkers,
+                  ..._notes.map((note) => Marker(
+                        point: LatLng(note.lat, note.lng),
+                        width: 36,
+                        height: 36,
+                        child: GestureDetector(
+                          onTap: () => _showNote(note),
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: AppTheme.primary.withValues(alpha: 0.2),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: AppTheme.accent),
+                            ),
+                            child: const Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 16),
+                          ),
+                        ),
+                      )),
                   ...List.generate(_waypoints.length, (i) {
                     final w = _waypoints[i];
                     final last = i == _waypoints.length - 1;
@@ -816,7 +922,151 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
     );
   }
 
-  void _showFindBusSheet(BuildContext context) {
+  Future<void> _showNote(MapNote note) async {
+    final titleCtrl = TextEditingController(text: note.title);
+    final noteCtrl = TextEditingController(text: note.note);
+    if (!mounted) {
+      titleCtrl.dispose();
+      noteCtrl.dispose();
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Map note', style: TextStyle(color: AppTheme.textDark)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleCtrl,
+              style: const TextStyle(color: AppTheme.textDark),
+              decoration: const InputDecoration(
+                labelText: 'Title',
+                labelStyle: TextStyle(color: AppTheme.textMuted),
+                filled: true,
+                fillColor: AppTheme.bg,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: noteCtrl,
+              maxLines: 4,
+              style: const TextStyle(color: AppTheme.textDark),
+              decoration: const InputDecoration(
+                labelText: 'Note',
+                labelStyle: TextStyle(color: AppTheme.textMuted),
+                filled: true,
+                fillColor: AppTheme.bg,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final notes = [...context.read<AppData>().mapNotes]
+                ..removeWhere((n) => n.id == note.id);
+              await context.read<AppData>().setMapNotes(notes);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              final trimmedTitle = titleCtrl.text.trim();
+              final updated = note.copyWith(
+                title: trimmedTitle.isEmpty ? 'Untitled note' : trimmedTitle,
+                note: noteCtrl.text.trim(),
+              );
+              final notes = [...context.read<AppData>().mapNotes]
+                ..removeWhere((n) => n.id == note.id)
+                ..add(updated);
+              context.read<AppData>().setMapNotes(notes).then((_) {
+                if (ctx.mounted) Navigator.pop(ctx);
+              });
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    titleCtrl.dispose();
+    noteCtrl.dispose();
+  }
+
+  Future<void> _savePendingNote(LatLng point) async {
+    final titleCtrl = TextEditingController(text: 'My stop');
+    final noteCtrl = TextEditingController();
+    if (!mounted) {
+      titleCtrl.dispose();
+      noteCtrl.dispose();
+      return;
+    }
+    final result = await showDialog<MapNote?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('New map note', style: TextStyle(color: AppTheme.textDark)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleCtrl,
+              style: const TextStyle(color: AppTheme.textDark),
+              decoration: const InputDecoration(
+                labelText: 'Title',
+                labelStyle: TextStyle(color: AppTheme.textMuted),
+                filled: true,
+                fillColor: AppTheme.bg,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: noteCtrl,
+              maxLines: 4,
+              style: const TextStyle(color: AppTheme.textDark),
+              decoration: const InputDecoration(
+                labelText: 'Note',
+                labelStyle: TextStyle(color: AppTheme.textMuted),
+                filled: true,
+                fillColor: AppTheme.bg,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              final trimmed = titleCtrl.text.trim();
+              Navigator.pop(ctx, MapNote(
+                id: DateTime.now().microsecondsSinceEpoch.toString(),
+                lat: point.latitude,
+                lng: point.longitude,
+                title: trimmed.isEmpty ? 'Untitled note' : trimmed,
+                note: noteCtrl.text.trim(),
+              ));
+            },
+            child: const Text('Drop pin'),
+          ),
+        ],
+      ),
+    );
+    titleCtrl.dispose();
+    noteCtrl.dispose();
+    if (result == null) {
+      if (mounted) setState(() => _placingNote = false);
+      return;
+    }
+    final notes = [...context.read<AppData>().mapNotes, result];
+    await context.read<AppData>().setMapNotes(notes);
+    if (!mounted) return;
+    AppToast.success(context, 'Note added');
+  }
+
+  Future<void> _showFindBusSheet(BuildContext context) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,

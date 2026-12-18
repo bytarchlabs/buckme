@@ -414,11 +414,13 @@ class AppData extends ChangeNotifier {
     required double cost,
   }) async {
     final trips = List<CommuteTrip>.from(_commute);
-    final existing = trips.firstWhere(
-      (t) => t.from == from && t.to == to,
-      orElse: () => null,
-    );
-    final updated = <CommuteTrip>[];
+    CommuteTrip? existing;
+    for (final t in trips) {
+      if (t.from == from && t.to == to) {
+        existing = t;
+        break;
+      }
+    }
     if (existing == null) {
       trips.add(CommuteTrip(
         id: DateTime.now().microsecondsSinceEpoch.toString(),
@@ -427,7 +429,6 @@ class AppData extends ChangeNotifier {
         minutes: minutes,
         cost: cost,
       ));
-      updated.addAll(trips);
     } else {
       final idx = trips.indexOf(existing);
       trips[idx] = existing.copyWith(
@@ -435,7 +436,6 @@ class AppData extends ChangeNotifier {
         cost: (existing.cost * existing.count + cost) / (existing.count + 1),
         count: existing.count + 1,
       );
-      updated.addAll(trips);
     }
     final totalCost = trips.fold<double>(0.0, (s, t) => s + t.cost * t.count);
     final totalMinutes = trips.fold<double>(0.0, (s, t) => s + t.minutes * t.count);
@@ -444,7 +444,7 @@ class AppData extends ChangeNotifier {
       await setCheckingBalance(_checkingBalance - cost, title: 'Commute: $from → $to');
     }
 
-    await setCommute(updated, totalCost: totalCost, totalMinutes: totalMinutes);
+    await setCommute(trips, totalCost: totalCost, totalMinutes: totalMinutes);
   }
 
   Future<void> setGoalPhotoPath(String v) async {

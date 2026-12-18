@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math';
+import 'dart:math' as math;
 
 import 'package:geolocator/geolocator.dart';
-
+import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
 /// A named bundle of offline map tiles covering a geographic area.
@@ -160,9 +160,10 @@ class OfflinePackService {
   /// Tile directory used by [pack] (shared with the map tile cache).
   static Future<Directory> tileDirFor(OfflinePack pack) => _tileDir();
 
-  static Future<double> sizeOf(OfflinePack pack) => _sizeOfTiles(pack.tiles);
+  static Future<double> sizeOf(OfflinePack pack) async =>
+      (await _sizeOfTiles(pack.tiles)).toDouble();
 
-  static Future<double> _sizeOfTiles(List<String> tileNames) async {
+  static Future<int> _sizeOfTiles(List<String> tileNames) async {
     final dir = await _tileDir();
     var bytes = 0;
     for (final name in tileNames) {
@@ -231,9 +232,8 @@ class OfflinePackService {
     }
     return bytes;
   }
-}
 
-/// Current GPS position, used as the default pack center. Returns null when
+  /// Current GPS position, used as the default pack center. Returns null when
   /// location is unavailable so callers can fall back to a city default.
   static Future<Position?> determinePosition() async {
     try {
@@ -247,15 +247,15 @@ class OfflinePackService {
       }
       final pos = await Geolocator.getCurrentPosition(
         desiredAccuracy: LocationAccuracy.low,
-        maximumAge: const Duration(minutes: 2),
       );
       return pos;
     } catch (_) {
       return null;
     }
   }
+}
 
-  /// Simple lat/lng container passed into pack creation.
+/// Simple lat/lng container passed into pack creation.
 class LatLngCenter {
   final double lat;
   final double lng;
@@ -271,10 +271,10 @@ Iterable<(int, int)> _tilesAround(double lat, double lng, int zoom, double radiu
   final topLeft = _tileOf(LatLngPoint(lat + dLat, lng - dLng), zoom);
   final bottomRight = _tileOf(LatLngPoint(lat - dLat, lng + dLng), zoom);
   final n = 1 << zoom;
-  final x0 = math.max(0, math.min(topLeft.x, bottomRight.x));
-  final x1 = math.min(n - 1, math.max(topLeft.x, bottomRight.x));
-  final y0 = math.max(0, math.min(topLeft.y, bottomRight.y));
-  final y1 = math.min(n - 1, math.max(topLeft.y, bottomRight.y));
+  final x0 = math.max(0, math.min(topLeft.$1, bottomRight.$1));
+  final x1 = math.min(n - 1, math.max(topLeft.$1, bottomRight.$1));
+  final y0 = math.max(0, math.min(topLeft.$2, bottomRight.$2));
+  final y1 = math.min(n - 1, math.max(topLeft.$2, bottomRight.$2));
   for (var x = x0; x <= x1; x++) {
     for (var y = y0; y <= y1; y++) {
       yield (x, y);

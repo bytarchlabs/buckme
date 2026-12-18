@@ -32,6 +32,7 @@ import 'package:buckme_savings/screens/ask_buck_screen.dart';
 import 'package:buckme_savings/screens/ai_tools_screen.dart';
 import 'package:buckme_savings/screens/commute_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
+import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
 import 'package:buckme_savings/widgets/app_gate.dart';
 import 'package:buckme_savings/services/update_service.dart';
 
@@ -146,6 +147,15 @@ class BuckMeApp extends StatelessWidget {
           case '/offline-packs':
             page = const OfflinePacksScreen();
             break;
+          case '/offline-packs-preview': {
+            final pack = settings.arguments is OfflinePack
+                ? settings.arguments as OfflinePack
+                : null;
+            page = pack == null
+                ? const OfflinePacksScreen()
+                : OfflinePackPreviewScreen(pack: pack);
+            break;
+          }
           default:
             page = const HomeScreen();
         }

@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/atm.dart';
+import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
@@ -35,6 +36,11 @@ class _AtmScreenState extends State<AtmScreen> {
   Atm? _selected;
   List<LatLng> _route = [];
   int _routeRequestId = 0;
+  bool _placingNote = false;
+  final TextEditingController _noteTitle = TextEditingController();
+  final TextEditingController _noteBody = TextEditingController();
+
+  @override
 
   @override
   void initState() {
@@ -70,6 +76,8 @@ class _AtmScreenState extends State<AtmScreen> {
     _posSub?.cancel();
     _connSub?.cancel();
     _sheetCtrl.dispose();
+    _noteTitle.dispose();
+    _noteBody.dispose();
     super.dispose();
   }
 
@@ -104,6 +112,160 @@ class _AtmScreenState extends State<AtmScreen> {
   LatLng get _userLatLng => _position == null
       ? const LatLng(17.5046, -88.1962)
       : LatLng(_position!.latitude, _position!.longitude);
+
+  Future<void> _showNote(MapNote note) async {
+    final titleCtrl = TextEditingController(text: note.title);
+    final noteCtrl = TextEditingController(text: note.note);
+    if (!mounted) {
+      titleCtrl.dispose();
+      noteCtrl.dispose();
+      return;
+    }
+    final updated = await showDialog<MapNote?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Map note', style: TextStyle(color: AppTheme.textDark)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleCtrl,
+              style: const TextStyle(color: AppTheme.textDark),
+              decoration: const InputDecoration(
+                labelText: 'Title',
+                labelStyle: TextStyle(color: AppTheme.textMuted),
+                filled: true,
+                fillColor: AppTheme.bg,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: noteCtrl,
+              maxLines: 4,
+              style: const TextStyle(color: AppTheme.textDark),
+              decoration: const InputDecoration(
+                labelText: 'Note',
+                labelStyle: TextStyle(color: AppTheme.textMuted),
+                filled: true,
+                fillColor: AppTheme.bg,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              final notes = [...context.read<AppData>().mapNotes]
+                ..removeWhere((n) => n.id == note.id);
+              await context.read<AppData>().setMapNotes(notes);
+              if (ctx.mounted) Navigator.pop(ctx);
+            },
+            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+          ),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              final trimmedTitle = titleCtrl.text.trim();
+              final updatedNote = note.copyWith(
+                title: trimmedTitle.isEmpty ? 'Untitled note' : trimmedTitle,
+                note: noteCtrl.text.trim(),
+              );
+              final notes = [...context.read<AppData>().mapNotes]
+                ..removeWhere((n) => n.id == note.id)
+                ..add(updatedNote);
+              context.read<AppData>().setMapNotes(notes).then((_) {
+                if (ctx.mounted) Navigator.pop(ctx);
+              });
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    titleCtrl.dispose();
+    noteCtrl.dispose();
+    if (updated == null) return;
+    final notes = [...context.read<AppData>().mapNotes]
+      ..removeWhere((n) => n.id == note.id)
+      ..add(updated);
+    await context.read<AppData>().setMapNotes(notes);
+  }
+
+  void _cancelPlacing() {
+    setState(() => _placingNote = false);
+  }
+
+  Future<void> _savePendingNote(LatLng point) async {
+    final titleCtrl = TextEditingController(text: 'My stop');
+    final noteCtrl = TextEditingController();
+    if (!mounted) {
+      titleCtrl.dispose();
+      noteCtrl.dispose();
+      return;
+    }
+    final result = await showDialog<MapNote?>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('New map note', style: TextStyle(color: AppTheme.textDark)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: titleCtrl,
+              style: const TextStyle(color: AppTheme.textDark),
+              decoration: const InputDecoration(
+                labelText: 'Title',
+                labelStyle: TextStyle(color: AppTheme.textMuted),
+                filled: true,
+                fillColor: AppTheme.bg,
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: noteCtrl,
+              maxLines: 4,
+              style: const TextStyle(color: AppTheme.textDark),
+              decoration: const InputDecoration(
+                labelText: 'Note',
+                labelStyle: TextStyle(color: AppTheme.textMuted),
+                filled: true,
+                fillColor: AppTheme.bg,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () {
+              final trimmed = titleCtrl.text.trim();
+              Navigator.pop(ctx, MapNote(
+                id: DateTime.now().microsecondsSinceEpoch.toString(),
+                lat: point.latitude,
+                lng: point.longitude,
+                title: trimmed.isEmpty ? 'Untitled note' : trimmed,
+                note: noteCtrl.text.trim(),
+              ));
+            },
+            child: const Text('Drop pin'),
+          ),
+        ],
+      ),
+    );
+    titleCtrl.dispose();
+    noteCtrl.dispose();
+    if (result == null) {
+      if (mounted) setState(() => _placingNote = false);
+      return;
+    }
+    final notes = [...context.read<AppData>().mapNotes, result];
+    await context.read<AppData>().setMapNotes(notes);
+    if (!mounted) return;
+    setState(() => _placingNote = false);
+    AppToast.success(context, 'Note added');
+  }
 
   Future<void> _showRoute(Atm atm) async {
     final requestId = ++_routeRequestId;
@@ -188,22 +350,35 @@ class _AtmScreenState extends State<AtmScreen> {
             tooltip: 'Recenter',
             icon: const Icon(Icons.my_location, color: AppTheme.textDark),
           ),
+          IconButton(
+            onPressed: () => setState(() => _placingNote = !_placingNote),
+            tooltip: 'Map note',
+            icon: Icon(_placingNote ? Icons.check_circle : Icons.sticky_note_2, color: _placingNote ? AppTheme.savings : AppTheme.textDark),
+          ),
         ],
       ),
     );
   }
 
   Widget _buildMap() {
+    final notes = context.watch<AppData>().mapNotes;
     return SizedBox.expand(
       child: FlutterMap(
         mapController: _mapCtrl,
         options: MapOptions(
           initialCenter: _userLatLng,
           initialZoom: 13,
-          onTap: (_, __) => setState(() {
-            _selected = null;
-            _route = [];
-          }),
+          onTap: (tapLatLng, _) {
+            if (_placingNote) {
+              setState(() => _placingNote = false);
+              _savePendingNote(tapLatLng);
+              return;
+            }
+            setState(() {
+              _selected = null;
+              _route = [];
+            });
+          },
         ),
         children: [
           TileLayer(
@@ -211,10 +386,73 @@ class _AtmScreenState extends State<AtmScreen> {
             userAgentPackageName: CachedTileProvider.userAgent,
             tileProvider: CachedTileProvider(),
           ),
+          if (_placingNote)
+            Positioned(
+              top: 12,
+              left: 12,
+              right: 12,
+              child: SafeArea(
+                bottom: false,
+                child: Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xEE1A1025),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: AppTheme.primary),
+                  ),
+                  child: const Row(
+                    children: [
+                      Icon(Icons.add_location_alt, color: AppTheme.primary, size: 18),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Tap the map to drop a note',
+                          style: TextStyle(color: AppTheme.textDark, fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Icon(Icons.close, color: AppTheme.textMuted, size: 18),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else if (notes.isNotEmpty)
+            const Positioned(
+              top: 12,
+              right: 12,
+              child: SafeArea(
+                bottom: false,
+                child: Chip(
+                  avatar: Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 16),
+                  label: Text('Notes', style: TextStyle(color: AppTheme.textDark, fontSize: 11)),
+                  backgroundColor: const Color(0xAA1A1025),
+                  side: BorderSide(color: Color(0x33FFFFFF)),
+                ),
+              ),
+            ),
           if (_route.length > 1)
             AnimatedPolylineLayer(points: _route, color: AppTheme.primary, strokeWidth: 5, borderColor: Colors.black54),
           MarkerLayer(
             markers: [
+              if (notes.isNotEmpty)
+                ...notes.map((note) => Marker(
+                      point: LatLng(note.lat, note.lng),
+                      width: 36,
+                      height: 36,
+                      child: GestureDetector(
+                        onTap: () => _showNote(note),
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: BoxDecoration(
+                            color: AppTheme.primary.withValues(alpha: 0.2),
+                            shape: BoxShape.circle,
+                            border: Border.all(color: AppTheme.accent),
+                          ),
+                          child: const Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 16),
+                        ),
+                      ),
+                    )),
               Marker(
                 point: _userLatLng,
                 width: 52,
@@ -252,6 +490,9 @@ class _AtmScreenState extends State<AtmScreen> {
 
   Widget _buildAtmSheet() {
     final nearest = _nearest();
+    final data = context.watch<AppData>();
+    final notes = data.mapNotes;
+    final notes = data.mapNotes;
     return DraggableScrollableSheet(
       controller: _sheetCtrl,
       initialChildSize: 0.42,
@@ -278,6 +519,49 @@ class _AtmScreenState extends State<AtmScreen> {
                 ),
               ),
               const SizedBox(height: 12),
+              if (notes.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(12)),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 18),
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text('Your notes',
+                                style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14)),
+                          ),
+                          TextButton(
+                            onPressed: () => setState(() => _placingNote = true),
+                            child: const Text('New', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
+                          ),
+                        ],
+                      ),
+                      ...notes.map((n) => ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.place, color: AppTheme.accent, size: 18),
+                            title: Text(n.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: AppTheme.textDark, fontSize: 13)),
+                            subtitle: Text(n.note, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                            onTap: () => _showNote(n),
+                          )),
+                    ],
+                  ),
+                )
+              else
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => setState(() => _placingNote = true),
+                    icon: const Icon(Icons.add_location_alt, color: AppTheme.accent, size: 16),
+                    label: const Text('Drop a map note', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
+                  ),
+                ),
               if (_selected != null)
                 _DetailCard(
                   atm: _selected!,

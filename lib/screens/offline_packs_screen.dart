@@ -29,7 +29,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
   }
 
   Future<void> _refresh() async {
-    final packs = await OfflinePackService.instance.list();
+    final packs = await OfflinePackService.list();
     if (!mounted) return;
     setState(() {
       _packs = packs;
@@ -39,7 +39,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
 
   Future<void> _useCurrentLocation() async {
     try {
-      final pos = await OfflinePackService.instance.determinePosition();
+      final pos = await OfflinePackService.determinePosition();
       if (pos != null) {
         setState(() {
           _lat = pos.latitude;
@@ -51,7 +51,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
     }
   }
 
-  Future<void> _createPack(OfflinePackCenter center) async {
+  Future<void> _createPack(LatLngCenter center) async {
     final nameCtrl = TextEditingController(text: 'Belize City area');
     final radiusCtrl = TextEditingController(text: '4');
     final zoomMinCtrl = TextEditingController(text: '11');
@@ -113,7 +113,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
 
     setState(() => _busy = true);
     try {
-      final pack = await OfflinePackService.instance.create(
+      final pack = await OfflinePackService.create(
         name: nameCtrl.text.trim().isEmpty ? 'Offline pack' : nameCtrl.text.trim(),
         center: LatLngCenter(_lat, _lng),
         zoomMin: zmin,
@@ -126,7 +126,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
         AppToast.success(
           context,
           '${pack.tiles.length} tiles downloaded · '
-          '${((await OfflinePackService.instance.sizeOf(pack)) / 1048576).toStringAsFixed(1)} MB',
+          '${((await OfflinePackService.sizeOf(pack)) / 1048576).toStringAsFixed(1)} MB',
         );
       }
     } catch (e) {
@@ -192,7 +192,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: ElevatedButton.icon(
-                          onPressed: _busy ? null : () => _createPack(OfflinePackCenter(_lat, _lng)),
+                          onPressed: _busy ? null : () => _createPack(LatLngCenter(_lat, _lng)),
                           icon: const Icon(Icons.download, size: 16),
                           label: const Text('Download pack'),
                           style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
@@ -242,10 +242,9 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
                   const Text('Storage', style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14)),
                   const SizedBox(height: 8),
                   FutureBuilder<double>(
-                    future: OfflinePackService.instance.cachedSize(),
+                    future: OfflinePackService.cachedSize(),
                     builder: (context, snap) {
                       final size = snap.data ?? 0;
-                      final count = snap.hasData ? 0 : 0;
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -294,15 +293,14 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
       ),
     );
     if (ok != true) return;
-    await OfflinePackService.instance.delete(pack);
+    await OfflinePackService.delete(pack);
     if (!mounted) return;
     await _refresh();
     AppToast.success(context, 'Pack deleted');
   }
 
   Future<void> _openPack(OfflinePack pack) async {
-    final dir = await OfflinePackService.instance.tileDirFor(pack);
-    final size = await OfflinePackService.instance.sizeOf(pack);
+    final size = await OfflinePackService.sizeOf(pack);
     if (!mounted) return;
     showModalBottomSheet<void>(
       context: context,
@@ -351,7 +349,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
                   child: ElevatedButton.icon(
                     onPressed: () {
                       Navigator.pop(ctx);
-                      Navigator.pushNamed(context, '/offline-packs-preview', arguments: pack.id);
+                      Navigator.pushNamed(context, '/offline-packs-preview', arguments: pack);
                     },
                     icon: const Icon(Icons.visibility, size: 16),
                     label: const Text('Preview'),
@@ -384,7 +382,7 @@ class _OfflinePacksScreenState extends State<OfflinePacksScreen> {
       ),
     );
     if (ok != true) return;
-    await OfflinePackService.instance.clearAll();
+    await OfflinePackService.clearAll();
     if (!mounted) return;
     await _refresh();
     AppToast.success(context, 'Offline data cleared');
