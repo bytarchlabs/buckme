@@ -1,0 +1,248 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'dart:convert';
+
+import 'package:buckme_savings/widgets/app_toast.dart';
+
+/// The latest publicly released APK, as reported by GitHub Releases.
+class AppUpdate {
+  final String version;
+  final int buildNumber;
+  final String tag;
+  final String apkUrl;
+  final String? notes;
+  final DateTime? publishedAt;
+  final String? pageUrl;
+
+  const AppUpdate({
+    required this.version,
+    required this.buildNumber,
+    required this.tag,
+    required this.apkUrl,
+    this.notes,
+    this.publishedAt,
+    this.pageUrl,
+  });
+}
+
+/// Checks GitHub Releases for a newer BuckMe APK, downloads it and hands it
+/// to Android's installer. The repo is public, so no token is required.
+class UpdateService {
+  UpdateService._();
+  static final UpdateService instance = UpdateService._();
+
+  static const String owner = 'bytarchlabs';
+  static const String repo = 'buckme';
+  static const String releasesPage =
+      'https://github.com/$owner/$repo/releases';
+  static const String _api =
+      'https://api.github.com/repos/$owner/$repo/releases/latest';
+  static const String _channel = 'com.bytarch.buckme_savings/updater';
+  static const String _lastCheckKey = 'buckme_last_update_check';
+  static const Duration _checkInterval = Duration(hours: 6);
+
+  final MethodChannel _method = const MethodChannel(_channel);
+  PackageInfo? _info;
+
+  Future<PackageInfo> get info =>
+      _info ??= PackageInfo.fromPlatform().then((value) => _info = value);
+
+  /// Queries the latest GitHub release and returns it only when it is newer
+  /// than the installed version and has an APK attached.
+  Future<AppUpdate?> checkLatest() async {
+    try {
+      final current = await info;
+      final res = await http.get(
+        Uri.parse(_api),
+        headers: {
+          'User-Agent': 'BuckMe/${current.version}',
+          'Accept': 'application/vnd.github+json',
+        },
+      ).timeout(const Duration(seconds: 12));
+      if (res.statusCode != 200) return null;
+
+      final data = jsonDecode(res.body) as Map<String, dynamic>;
+      final tag = data['tag_name']?.toString() ?? '';
+      final version = tag.replaceFirst(RegExp(r'^v'), '');
+      final build = _buildFromTag(tag);
+
+      final assets = (data['assets'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .where((a) =>
+              a['name']?.toString().toLowerCase().endsWith('.apk') == true)
+          .toList();
+      if (assets.isEmpty || version.isEmpty) return null;
+
+      final apk = assets.first;
+      if (!_isNewer(
+        version,
+        build,
+        current.version,
+        int.tryParse(current.buildNumber) ?? 0,
+      )) {
+        return null;
+      }
+
+      return AppUpdate(
+        version: version,
+        buildNumber: build,
+        tag: tag,
+        apkUrl: apk['browser_download_url']?.toString() ?? '',
+        notes: data['body']?.toString(),
+        publishedAt: DateTime.tryParse(data['published_at']?.toString() ?? ''),
+        pageUrl: data['html_url']?.toString() ?? releasesPage,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Pulls a release tag like "v1.2.3" into a build number for comparison.
+  int _buildFromTag(String tag) {
+    final parts = tag.replaceFirst(RegExp(r'^v'), '').split('.');
+    var build = 0;
+    for (final part in parts.take(4)) {
+      build = build * 1000 + (int.tryParse(part) ?? 0);
+    }
+    return build;
+  }
+
+  bool _isNewer(
+    String latestVersion,
+    int latestBuild,
+    String currentVersion,
+    int currentBuild,
+  ) {
+    final a = _numbers(latestVersion);
+    final b = _numbers(currentVersion);
+    final length = a.length > b.length ? a.length : b.length;
+    for (var i = 0; i < length; i++) {
+      final av = i < a.length ? a[i] : 0;
+      final bv = i < b.length ? b[i] : 0;
+      if (av != bv) return av > bv;
+    }
+    return latestBuild > currentBuild;
+  }
+
+  List<int> _numbers(String version) => version
+      .split(RegExp(r'[^0-9]+'))
+      .where((s) => s.isNotEmpty)
+      .map((s) => int.tryParse(s) ?? 0)
+      .toList();
+
+  /// Downloads the APK into the app's cache directory.
+  Future<String> download(
+    AppUpdate update, {
+    void Function(int received, int total)? onProgress,
+  }) async {
+    final dir = await getApplicationCacheDirectory();
+    final file = File('${dir.path}${Platform.pathSeparator}buckme-update.apk');
+    if (await file.exists()) await file.delete();
+
+    final request = http.Request('GET', Uri.parse(update.apkUrl))
+      ..headers['User-Agent'] = 'BuckMe/${(await info).version}';
+    final response = await http.Client().send(request).timeout(
+          const Duration(minutes: 5),
+        );
+    if (response.statusCode != 200) {
+      throw Exception('Download failed (${response.statusCode})');
+    }
+
+    final total = response.contentLength ?? 0;
+    var received = 0;
+    final sink = file.openWrite();
+    try {
+      await for (final chunk in response.stream) {
+        sink.add(chunk);
+        received += chunk.length;
+        onProgress?.call(received, total);
+      }
+    } finally {
+      await sink.close();
+    }
+
+    final size = await file.length();
+    if (size < 100000) throw Exception('Downloaded file is too small');
+    return file.path;
+  }
+
+  Future<bool> canInstall() async {
+    final granted = await _method.invokeMethod<bool>('canInstall');
+    return granted ?? false;
+  }
+
+  Future<void> openInstallSettings() async {
+    await _method.invokeMethod('openInstallSettings');
+  }
+
+  Future<void> install(String path) async {
+    await _method.invokeMethod('install', {'path': path});
+  }
+
+  /// Called once shortly after app start. Does nothing unless a newer public
+  /// release exists; then downloads and launches the installer automatically.
+  Future<void> autoCheckAndInstall(GlobalKey<NavigatorState> navKey) async {
+    final prefs = await SharedPreferences.getInstance();
+    final last = DateTime.tryParse(prefs.getString(_lastCheckKey) ?? '');
+    if (last != null && DateTime.now().difference(last) < _checkInterval) {
+      return;
+    }
+    await prefs.setString(_lastCheckKey, DateTime.now().toIso8601String());
+
+    final update = await checkLatest();
+    if (update == null) return;
+    final context = navKey.currentContext;
+    if (context == null) return;
+
+    AppToast.info(context, 'Update ${update.version} found — downloading…');
+    try {
+      final path = await download(update);
+      if (!await canInstall()) {
+        if (!context.mounted) return;
+        _askForInstallPermission(context);
+        return;
+      }
+      await install(path);
+    } catch (_) {
+      if (context.mounted) {
+        AppToast.error(context, 'Could not download the update');
+      }
+    }
+  }
+
+  void _askForInstallPermission(BuildContext context) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF120B1C),
+        title: const Text('Allow app updates',
+            style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+        content: const Text(
+          'BuckMe needs permission to install the downloaded update. Turn on '
+          '"Allow installing unknown apps" on the next screen.',
+          style: TextStyle(color: Color(0xFFB8B2C0)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Later'),
+          ),
+          TextButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await openInstallSettings();
+            },
+            child: const Text('Open settings'),
+          ),
+        ],
+      ),
+    );
+  }
+}

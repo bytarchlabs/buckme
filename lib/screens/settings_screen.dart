@@ -154,11 +154,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
               trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
             ),
             const SizedBox(height: 8),
+            const SizedBox(height: 8),
             _Section(title: 'About'),
+            _Tile(
+              icon: Icons.system_update,
+              title: 'Software updates',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/updates'),
+            ),
             _Tile(
               icon: Icons.info_outline,
               title: 'Version',
-              trailing: const Text('1.0.0', style: TextStyle(color: AppTheme.textMuted)),
+              trailing: const Text('1.0.1', style: TextStyle(color: AppTheme.textMuted)),
+              onTap: () => Navigator.pushNamed(context, '/updates'),
             ),
             _Tile(
               icon: Icons.privacy_tip_outlined,

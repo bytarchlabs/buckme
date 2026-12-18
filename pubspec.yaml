@@ -1,7 +1,7 @@
 name: buckme_savings
 description: A personal savings app inspired by BuckMe (GTA VI).
 publish_to: "none"
-version: 1.0.0+1
+version: 1.0.1+2
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -24,6 +24,7 @@ dependencies:
   flutter_local_notifications: ^22.3.3
   timezone: ^0.11.2
   path_provider: ^2.1.4
+  package_info_plus: ^8.0.2
 
 dev_dependencies:
   flutter_test:

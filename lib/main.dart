@@ -22,6 +22,11 @@ import 'package:buckme_savings/screens/spending_screen.dart';
 import 'package:buckme_savings/screens/add_spending_screen.dart';
 import 'package:buckme_savings/screens/bus_schedule_screen.dart';
 import 'package:buckme_savings/screens/reminders_screen.dart';
+import 'package:buckme_savings/screens/updates_screen.dart';
+import 'package:buckme_savings/services/update_service.dart';
+
+/// Lets the background update checker show dialogs on the running app.
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -37,6 +42,9 @@ Future<void> main() async {
   unawaited(LiveLocationService.instance.start());
   unawaited(ProximityAlertService.instance.start());
   runApp(const BuckMeApp());
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    unawaited(UpdateService.instance.autoCheckAndInstall(appNavigatorKey));
+  });
 }
 
 class BuckMeApp extends StatelessWidget {
@@ -49,6 +57,7 @@ class BuckMeApp extends StatelessWidget {
       child: MaterialApp(
       title: 'BuckMe',
       debugShowCheckedModeBanner: false,
+      navigatorKey: appNavigatorKey,
       theme: AppTheme.dark,
       initialRoute: '/splash',
       onGenerateRoute: (settings) {
@@ -95,6 +104,9 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/reminders':
             page = const RemindersScreen();
+            break;
+          case '/updates':
+            page = const UpdatesScreen();
             break;
           default:
             page = const HomeScreen();
