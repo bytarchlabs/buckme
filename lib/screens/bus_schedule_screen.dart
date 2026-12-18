@@ -1066,8 +1066,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
     return;
   }
 
-  Future<void> _showFindBusSheet(BuildContext context) {
-    showModalBottomSheet<void>(
+  Future<void> _showFindBusSheet(BuildContext context) async {
+    await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1209,7 +1209,6 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
         },
       ),
     );
-    return;
   }
 
   Widget _buildTimeRow({VoidCallback? onChanged}) {
