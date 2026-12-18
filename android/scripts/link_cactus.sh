@@ -65,25 +65,34 @@ fi
 : "${CLANGXX:?Could not locate aarch64 clang++ in NDK}"
 
 # Link the static archive into a shared object. Prefer CMake (coherent build
-# definition); fall back to a direct clang++ invocation when cmake is absent.
-if command -v cmake >/dev/null 2>&1 && command -v ninja >/dev/null 2>&1; then
+# definition); fall back to a direct clang++ invocation when cmake/ninja absent.
+HAVE_CMAKE=false
+command -v cmake >/dev/null 2>&1 && HAVE_CMAKE=true
+HAVE_NINJA=false
+command -v ninja >/dev/null 2>&1 && HAVE_NINJA=true
+echo "== toolchain: cmake=$HAVE_CMAKE ninja=$HAVE_NINJA clang=$CLANGXX"
+
+if [ "$HAVE_CMAKE" = true ] && [ "$HAVE_NINJA" = true ]; then
   BUILD_DIR="$NATIVE_DIR/build"
+  rm -rf "$BUILD_DIR"
   mkdir -p "$BUILD_DIR"
-  # NDK-provided CMake toolchain file sets the sysroot, ABI and min API.
-  CMAKE_TOOLCHAIN_FILE="$NDK_HOME/build/cmake/android.toolchain.cmake" \
+  TOOLCHAIN_FILE="$NDK_HOME/build/cmake/android.toolchain.cmake"
+  if [ ! -f "$TOOLCHAIN_FILE" ]; then
+    echo "ERROR: NDK toolchain file not found at $TOOLCHAIN_FILE"; exit 1
+  fi
   cmake -S "$REPO_ROOT/android/app/src/main/cpp" -B "$BUILD_DIR" \
-    -DCMAKE_TOOLCHAIN_FILE="$NDK_HOME/build/cmake/android.toolchain.cmake" \
+    -DCMAKE_TOOLCHAIN_FILE="$TOOLCHAIN_FILE" \
     -DANDROID_ABI=arm64-v8a \
     -DANDROID_PLATFORM=android-31 \
     -DCACTUS_ROOT="$NATIVE_DIR" \
-    -DCMAKE_BUILD_TYPE=Release \
-    >/dev/null
-  cmake --build "$BUILD_DIR" --config Release >/dev/null
+    -DCMAKE_BUILD_TYPE=Release
+  cmake --build "$BUILD_DIR" --config Release
   SO_BUILT="$(find "$BUILD_DIR" -name 'libnative-cactus.so' | head -1)"
-  if [[ -z "$SO_BUILT" ]]; then echo "ERROR: CMake did not produce libnative-cactus.so"; exit 1; fi
+  if [ -z "$SO_BUILT" ]; then echo "ERROR: CMake did not produce libnative-cactus.so"; exit 1; fi
+  mkdir -p "$JNILIBS"
   cp "$SO_BUILT" "$JNILIBS/$SO_NAME"
 else
-  # Fallback: direct clang++ link of the static archive.
+  echo "cmake/ninja missing; using clang++ fallback"
   "$CLANGXX" \
     -shared -fPIC \
     -o "$SO_NAME" \
@@ -92,6 +101,7 @@ else
     -L"$TOOLCHAIN/../sysroot/usr/lib/aarch64-linux-android/31" \
     -lc++_shared \
     || { echo "ERROR: linking failed"; exit 1; }
+  mkdir -p "$JNILIBS"
   cp "$SO_NAME" "$JNILIBS/$SO_NAME"
 fi
 
