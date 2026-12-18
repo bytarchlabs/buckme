@@ -23,13 +23,47 @@ import 'dart:ffi';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:ffi/ffi.dart';
+
 /// Success sentinel for native calls.
 const int cactusOk = 0;
+
+// ---- Native function types (exactly matching cactus.h) ----
+
+typedef _LoadNative = Int32 Function(Pointer<Uint8>, Uint64);
+typedef _LoadDart = int Function(Pointer<Uint8>, int);
+
+typedef _InitNative = Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
+typedef _InitDart = int Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>);
+
+typedef _CompleteNative = Int32 Function(
+    Pointer<Utf8>, Pointer<Float>, Int32, Int32, Pointer<Utf8>, Int32);
+typedef _CompleteDart = int Function(
+    Pointer<Utf8>, Pointer<Float>, int, int, Pointer<Utf8>, int);
+
+typedef _TranscribeNative = Int32 Function(
+    Pointer<Float>, Int32, Pointer<Utf8>, Pointer<Utf8>, Int32, Pointer<Utf8>, Int32);
+typedef _TranscribeDart = int Function(
+    Pointer<Float>, int, Pointer<Utf8>, Pointer<Utf8>, int, Pointer<Utf8>, int);
+
+typedef _DescribeNative = Int32 Function(
+    Pointer<Uint8>, Int32, Int32, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>,
+    Pointer<Utf8>, Int32);
+typedef _DescribeDart = int Function(
+    Pointer<Uint8>, int, int, Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>,
+    Pointer<Utf8>, int);
+
+typedef _ResetNative = Void Function();
+typedef _ResetDart = void Function();
+
+typedef _LastErrorNative = Pointer<Utf8> Function();
+typedef _LastErrorDart = Pointer<Utf8> Function();
 
 final class CactusLib {
   CactusLib._();
 
   static DynamicLibrary? _lib;
+
   // Kept alive for the lifetime of a loaded model: cactus_load may retain a
   // pointer to the weights buffer, so freeing it right after load risks a
   // use-after-free. Released in unload().
@@ -48,68 +82,74 @@ final class CactusLib {
     return _lib;
   }
 
-  // ---- Signatures, exactly matching cactus.h ----
+  // ---- Lookups ----
 
-  static int Function(Pointer<Uint8>, Uint64) _loadFn(DynamicLibrary lib) =>
-      lib.lookup<Int32 Function(Pointer<Uint8>, Uint64)>('cactus_load');
+  static _LoadDart? _loadFn(DynamicLibrary d) {
+    try {
+      return d.lookupFunction<_LoadNative, _LoadDart>('cactus_load');
+    } catch (_) {
+      return null;
+    }
+  }
 
-  static int Function(
-      Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>) _initFn(DynamicLibrary lib) =>
-      lib.lookup<Int32 Function(Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>)>(
-          'cactus_init');
+  static _InitDart? _initFn(DynamicLibrary d) {
+    try {
+      return d.lookupFunction<_InitNative, _InitDart>('cactus_init');
+    } catch (_) {
+      return null;
+    }
+  }
 
-  /// (const char* input, const float* pcm, int samples, int max_new_tokens,
-  ///  char* out, int out_capacity)
-  static int Function(
-      Pointer<Utf8>,
-      Pointer<Float>,
-      Int32,
-      Int32,
-      Pointer<Utf8>,
-      Int32) _completeFn(DynamicLibrary lib) => lib
-      .lookup<Int32 Function(Pointer<Utf8>, Pointer<Float>, Int32, Int32,
-          Pointer<Utf8>, Int32)>('cactus_complete');
+  static _CompleteDart? _completeFn(DynamicLibrary d) {
+    try {
+      return d.lookupFunction<_CompleteNative, _CompleteDart>('cactus_complete');
+    } catch (_) {
+      return null;
+    }
+  }
 
-  /// (const float* pcm, int samples, const char* language, const char*
-  ///  keywords, int word_timestamps, char* out, int out_capacity)
-  static int Function(
-      Pointer<Float>,
-      Int32,
-      Pointer<Utf8>,
-      Pointer<Utf8>,
-      Int32,
-      Pointer<Utf8>,
-      Int32) _transcribeFn(DynamicLibrary lib) => lib
-      .lookup<Int32 Function(Pointer<Float>, Int32, Pointer<Utf8>, Pointer<Utf8>,
-          Int32, Pointer<Utf8>, Int32)>('cactus_transcribe');
+  static _TranscribeDart? _transcribeFn(DynamicLibrary d) {
+    try {
+      return d.lookupFunction<_TranscribeNative, _TranscribeDart>(
+          'cactus_transcribe');
+    } catch (_) {
+      return null;
+    }
+  }
 
-  static Void Function() _resetFn(DynamicLibrary lib) =>
-      lib.lookup<Void Function()>('cactus_reset');
+  static _DescribeDart? _describeFn(DynamicLibrary d) {
+    try {
+      return d.lookupFunction<_DescribeNative, _DescribeDart>('cactus_describe');
+    } catch (_) {
+      return null;
+    }
+  }
 
-  static Pointer<Utf8> Function() _lastErrorFn(DynamicLibrary lib) =>
-      lib.lookup<Pointer<Utf8> Function()>('cactus_last_error');
+  static _ResetDart? _resetFn(DynamicLibrary d) {
+    try {
+      return d.lookupFunction<_ResetNative, _ResetDart>('cactus_reset');
+    } catch (_) {
+      return null;
+    }
+  }
 
-  /// (const unsigned char* rgb, int width, int height, const char* options,
-  ///  const char* language, const char* keywords, char* out, int out_capacity)
-  static int Function(
-      Pointer<Uint8>,
-      Int32,
-      Int32,
-      Pointer<Utf8>,
-      Pointer<Utf8>,
-      Pointer<Utf8>,
-      Pointer<Utf8>,
-      Int32) _describeFn(DynamicLibrary lib) => lib
-      .lookup<Int32 Function(Pointer<Uint8>, Int32, Int32, Pointer<Utf8>,
-          Pointer<Utf8>, Pointer<Utf8>, Pointer<Utf8>, Int32)>('cactus_describe');
+  static _LastErrorDart? _lastErrorFn(DynamicLibrary d) {
+    try {
+      return d.lookupFunction<_LastErrorNative, _LastErrorDart>(
+          'cactus_last_error');
+    } catch (_) {
+      return null;
+    }
+  }
 
-  // ---- Helpers ----
+  // ---- Public helpers ----
 
   static String lastError() {
-    final lib = lib;
-    if (lib == null) return 'cactus native library not loaded';
+    final d = lib;
+    if (d == null) return 'cactus native library not loaded';
     try {
-      final p = _lastErrorFn(lib)();
+      final p = _lastErrorFn(d)?.call();
+      if (p == null) return 'unknown error';
       final s = p.toDartString();
       return s.isEmpty ? 'unknown error' : s;
     } catch (_) {
@@ -118,10 +158,10 @@ final class CactusLib {
   }
 
   static void _reset() {
-    final lib = lib;
-    if (lib == null) return;
+    final d = lib;
+    if (d == null) return;
     try {
-      _resetFn(lib)();
+      _resetFn(d)?.call();
     } catch (_) {
       // best-effort
     }
@@ -146,9 +186,10 @@ final class CactusLib {
   /// Loads model weights from raw `.cact` bytes (read from disk by the caller).
   /// Returns true on success. The weights buffer is retained until unload().
   static bool loadModel(Uint8List cactBytes) {
-    final lib = lib;
-    if (lib == null) return false;
-    final fn = _loadFn(lib);
+    final d = lib;
+    if (d == null) return false;
+    final fn = _loadFn(d);
+    if (fn == null) return false;
     final prev = _weightsBuf;
     if (prev != null) {
       _weightsBuf = null;
@@ -173,9 +214,10 @@ final class CactusLib {
     String toolsJson = '',
     String toolIndexPath = '',
   }) {
-    final lib = lib;
-    if (lib == null) return false;
-    final fn = _initFn(lib);
+    final d = lib;
+    if (d == null) return false;
+    final fn = _initFn(d);
+    if (fn == null) return false;
     final sp = systemPrompt.toNativeUtf8();
     final tj = toolsJson.toNativeUtf8();
     final tp = toolIndexPath.toNativeUtf8();
@@ -195,15 +237,15 @@ final class CactusLib {
     Float32List? pcm,
     int maxNewTokens = 256,
   }) {
-    final lib = lib;
-    if (lib == null) return null;
-    final fn = _completeFn(lib);
+    final d = lib;
+    if (d == null) return null;
+    final fn = _completeFn(d);
+    if (fn == null) return null;
     final inPtr = input.toNativeUtf8();
-    // pcm: pass null pointer when absent (engine ignores for text-only).
     final pcmPtr = pcm == null ? calloc<Float>(0) : calloc<Float>(pcm.length);
     final out = calloc<Uint8>(4096);
     try {
-      if (pcm != null) pcmPtr.setAll(0, pcm);
+      if (pcm != null) pcmPtr.asTypedList(pcm.length).setAll(0, pcm);
       final rc = fn(inPtr, pcmPtr, pcm?.length ?? 0, maxNewTokens, out, 4096);
       if (rc != cactusOk) return null;
       return _readCString(out, 4096);
@@ -221,10 +263,12 @@ final class CactusLib {
     String keywords = '',
     bool wordTimestamps = false,
   }) {
-    final lib = lib;
-    if (lib == null) return null;
-    final fn = _transcribeFn(lib);
-    final pcmPtr = calloc<Float>(pcm.length)..setAll(0, pcm);
+    final d = lib;
+    if (d == null) return null;
+    final fn = _transcribeFn(d);
+    if (fn == null) return null;
+    final pcmPtr = calloc<Float>(pcm.length);
+    pcmPtr.asTypedList(pcm.length).setAll(0, pcm);
     final langPtr = language.toNativeUtf8();
     final kwPtr = keywords.toNativeUtf8();
     final out = calloc<Uint8>(8192);
@@ -258,10 +302,12 @@ final class CactusLib {
     String language = '',
     String keywords = '',
   }) {
-    final lib = lib;
-    if (lib == null) return null;
-    final fn = _describeFn(lib);
-    final rgbPtr = calloc<Uint8>(rgb.length)..setAll(0, rgb);
+    final d = lib;
+    if (d == null) return null;
+    final fn = _describeFn(d);
+    if (fn == null) return null;
+    final rgbPtr = calloc<Uint8>(rgb.length);
+    rgbPtr.asTypedList(rgb.length).setAll(0, rgb);
     final optPtr = options.toNativeUtf8();
     final langPtr = language.toNativeUtf8();
     final kwPtr = keywords.toNativeUtf8();
