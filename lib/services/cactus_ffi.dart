@@ -246,7 +246,7 @@ final class CactusLib {
     final out = calloc<Uint8>(4096);
     try {
       if (pcm != null) pcmPtr.asTypedList(pcm.length).setAll(0, pcm);
-      final rc = fn(inPtr, pcmPtr, pcm?.length ?? 0, maxNewTokens, out, 4096);
+      final rc = fn(inPtr, pcmPtr, pcm?.length ?? 0, maxNewTokens, out.cast<Utf8>(), 4096);
       if (rc != cactusOk) return null;
       return _readCString(out, 4096);
     } finally {
@@ -279,7 +279,7 @@ final class CactusLib {
         langPtr,
         kwPtr,
         wordTimestamps ? 1 : 0,
-        out,
+        out.cast<Utf8>(),
         8192,
       );
       if (rc != cactusOk) return null;
@@ -320,7 +320,7 @@ final class CactusLib {
         optPtr,
         langPtr,
         kwPtr,
-        out,
+        out.cast<Utf8>(),
         4096,
       );
       if (rc != cactusOk) return null;

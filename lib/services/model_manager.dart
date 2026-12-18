@@ -32,7 +32,7 @@ enum CactusModel {
   needle3, // text tool-calling / structured JSON / embeddings
   mirage, // receipt OCR / form extraction / vision
   whistle, // offline speech transcription (7 languages)
-
+  ;
   String get fileName => switch (this) {
         CactusModel.needle3 => 'needle3.cact',
         CactusModel.mirage => 'mirage.cact',
