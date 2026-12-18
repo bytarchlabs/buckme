@@ -32,7 +32,7 @@ class CachedTileProvider extends TileProvider {
     final existing = _cacheDir;
     if (existing != null) {
       if (!styled) return existing;
-      final styledDir = Directory('${existing.path}${Platform.pathSeparator}gta');
+      final styledDir = Directory('${existing.path}${Platform.pathSeparator}gta-v2');
       if (!await styledDir.exists()) await styledDir.create(recursive: true);
       return styledDir;
     }
@@ -155,6 +155,13 @@ Uint8List gtaRecolor(Uint8List rgba) {
       nr = mix(14, 0, t);
       ng = mix(40, 0, t);
       nb = mix(46, 0, t);
+    } else if (lum < 165 && sat < 0.28) {
+      // street / place labels: OSM draws them grey-blue with a pale halo,
+      // so keep them dark instead of letting them wash out into the land
+      final t = ((lum - 70) / 95.0).clamp(0.0, 1.0);
+      nr = mix(14, 96, t);
+      ng = mix(40, 132, t);
+      nb = mix(46, 138, t);
     } else if (lum > 235 && sat < 0.08) {
       // roads and bright fills
       nr = 255; ng = 253; nb = 246;
