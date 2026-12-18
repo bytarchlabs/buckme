@@ -15,6 +15,7 @@ import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/screens/bus_route_map_screen.dart';
 import 'package:buckme_savings/services/bus_reminder_service.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
+import 'package:buckme_savings/widgets/gta_map_style.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
@@ -512,22 +513,18 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
               onTap: (_, __) {},
             ),
             children: [
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: CachedTileProvider.userAgent,
-                tileProvider: CachedTileProvider(),
-              ),
+              const GtaTileLayer(),
               if (waypointPoints.length > 1 && _roadRoute.length > 1)
                 AnimatedPolylineLayer(
                   points: _roadRoute,
-                  color: AppTheme.primary,
+                  color: GtaMapColors.route,
                   strokeWidth: 5,
                   borderColor: Colors.black54,
                 )
               else if (waypointPoints.length > 1 && _roadRoute.isEmpty)
                 AnimatedPolylineLayer(
                   points: waypointPoints,
-                  color: AppTheme.primary.withValues(alpha: 0.55),
+                  color: GtaMapColors.route.withValues(alpha: 0.55),
                   strokeWidth: 3,
                 ),
               if (_userRoute.length > 1)
