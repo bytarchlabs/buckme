@@ -3,7 +3,8 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 
-/// Pulsing blue/purple dot showing the live GPS position.
+/// Pulsing light-blue dot showing the live GPS position, styled like the
+/// player blip on the GTA map.
 class LiveUserMarker extends StatefulWidget {
   final double size;
   const LiveUserMarker({super.key, this.size = 40});
@@ -14,6 +15,9 @@ class LiveUserMarker extends StatefulWidget {
 
 class _LiveUserMarkerState extends State<LiveUserMarker>
     with SingleTickerProviderStateMixin {
+  /// GTA player blip blue.
+  static const Color _blip = Color(0xFF5BC8F5);
+
   late final AnimationController _ctrl = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1900),
@@ -38,7 +42,7 @@ class _LiveUserMarkerState extends State<LiveUserMarker>
               width: widget.size * (1 + phase * 0.85),
               height: widget.size * (1 + phase * 0.85),
               decoration: BoxDecoration(
-                color: AppTheme.primary.withValues(alpha: 0.24 * (1 - phase)),
+                color: _blip.withValues(alpha: 0.24 * (1 - phase)),
                 shape: BoxShape.circle,
               ),
             ),
@@ -46,12 +50,11 @@ class _LiveUserMarkerState extends State<LiveUserMarker>
               width: widget.size,
               height: widget.size,
               decoration: BoxDecoration(
-                color: AppTheme.primary,
+                color: _blip,
                 shape: BoxShape.circle,
                 border: Border.all(color: Colors.white, width: 3),
                 boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 7)],
               ),
-              child: const Icon(Icons.person, color: Colors.white, size: 18),
             ),
           ],
         );
