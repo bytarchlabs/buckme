@@ -71,6 +71,9 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
   DateTime? _suggestionsAt;
   LatLng? _suggestionsFrom;
 
+  // Bottom sheet tabs: 0 = Suggested, 1 = Popular / search results.
+  int _sheetTab = 0;
+
   static const LatLng _belizeCenter = LatLng(17.1899, -88.4976);
 
   LatLng get _userLatLng => _position == null
@@ -383,6 +386,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
       _resultOffline = res.offline;
       _error = res.error;
       _resultTitle = hasRoute ? 'Buses from $from to $to' : '$company schedules';
+      // Search results live in the Popular tab.
+      _sheetTab = 1;
     });
     if (_sheetCtrl.isAttached) {
       _sheetCtrl.animateTo(0.72, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic);
@@ -489,32 +494,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _hasSearched ? _resultTitle : 'Popular Routes',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 16),
-                    ),
-                  ),
-                  if (_hasSearched)
-                    TextButton(
-                      onPressed: _clearSearch,
-                      child: const Text('Clear', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
-                    ),
-                  Text('${list.length} found', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                ],
-              ),
-              const SizedBox(height: 8),
-              if (_suggestions.isNotEmpty) ...[
-                _buildSuggestions(),
-                const SizedBox(height: 12),
-              ] else if (_suggestionsReady) ...[
-                _buildNoSuggestions(),
-                const SizedBox(height: 12),
-              ],
+              _buildSheetTabs(),
+              const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: ElevatedButton.icon(
@@ -530,31 +511,112 @@ class _BusScheduleScreenState extends State<BusScheduleScreen> {
                 ),
               ),
               const SizedBox(height: 12),
-              if (_error != null) _buildError(),
-              if (offline) _buildOfflineBadge(),
-              if (_loading || _searching)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 36),
-                  child: Center(child: CircularProgressIndicator(color: AppTheme.primary)),
-                )
-              else ...[
-                if (list.isEmpty) _buildEmpty(),
-                ...list.map((r) => Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _RouteCard(
-                        route: r,
-                        onTap: () {
-                          _showRouteWaypoints(r, collapseSheet: false);
-                          _showDetails(r);
-                        },
-                        onMap: () => _showRouteWaypoints(r),
-                      ),
-                    )),
+              if (_sheetTab == 0) ...[
+                if (_suggestions.isNotEmpty) ...[
+                  _buildSuggestions(),
+                ] else ...[
+                  _buildNoSuggestions(),
+                ],
+              ] else ...[
+                _buildListHeader(list.length),
+                if (_error != null) _buildError(),
+                if (offline) _buildOfflineBadge(),
+                if (_loading || _searching)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 36),
+                    child: Center(child: CircularProgressIndicator(color: AppTheme.primary)),
+                  )
+                else ...[
+                  if (list.isEmpty) _buildEmpty(),
+                  ...list.map((r) => Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: _RouteCard(
+                          route: r,
+                          onTap: () {
+                            _showRouteWaypoints(r, collapseSheet: false);
+                            _showDetails(r);
+                          },
+                          onMap: () => _showRouteWaypoints(r),
+                        ),
+                      )),
+                ],
               ],
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _buildSheetTabs() {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppTheme.card,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Expanded(child: _buildSheetTab('Suggested', 0, Icons.auto_awesome)),
+          Expanded(child: _buildSheetTab('Popular', 1, Icons.local_fire_department)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSheetTab(String label, int index, IconData icon) {
+    final selected = _sheetTab == index;
+    return InkWell(
+      onTap: () => setState(() => _sheetTab = index),
+      borderRadius: BorderRadius.circular(9),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? AppTheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 16, color: selected ? Colors.white : AppTheme.textMuted),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                color: selected ? Colors.white : AppTheme.textMuted,
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildListHeader(int count) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              _hasSearched ? _resultTitle : 'Popular Routes',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 16),
+            ),
+          ),
+          if (_hasSearched)
+            TextButton(
+              onPressed: _clearSearch,
+              child: const Text('Clear', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
+            ),
+          Text('$count found', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+        ],
+      ),
     );
   }
 
