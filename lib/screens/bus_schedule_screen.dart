@@ -5,10 +5,12 @@ import 'package:geolocator/geolocator.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
-import 'package:buckme_savings/models/bus_route.dart';
 import 'package:buckme_savings/models/extras.dart';
+import 'package:buckme_savings/models/bus_route.dart';
 import 'package:buckme_savings/services/bus_schedule_service.dart';
 import 'package:buckme_savings/services/bus_location_service.dart';
 import 'package:buckme_savings/services/routing_service.dart';
@@ -65,9 +67,6 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
   List<LatLng> _roadRoute = [];
   int _routeRequestId = 0;
   bool _placingNote = false;
-  List<MapNote> get _notes => context.watch<AppData>().mapNotes;
-  final TextEditingController _noteTitle = TextEditingController();
-  final TextEditingController _noteBody = TextEditingController();
 
   // Suggestions based on where the user is and what time it is.
   List<BusRecommendation> _suggestions = [];
@@ -114,11 +113,8 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _clockTimer?.cancel();
-    _posSub?.cancel();
     _suggestionTimer?.cancel();
     _sheetCtrl.dispose();
-    _noteTitle.dispose();
-    _noteBody.dispose();
     super.dispose();
   }
 
@@ -602,7 +598,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
   }
 
   Widget _buildNotesStrip() {
-    final notes = _notes;
+    final notes = context.watch<AppData>().mapNotes;
     if (notes.isEmpty) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -722,10 +718,10 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
             options: MapOptions(
               initialCenter: _userLatLng,
               initialZoom: _position == null ? 7 : 12,
-              onTap: (tapLatLng, _) {
+              onTap: (tapPos, _) {
                 if (_placingNote) {
                   setState(() => _placingNote = false);
-                  _savePendingNote(tapLatLng);
+                  _savePendingNote(LatLng(tapPos.latitude, tapPos.longitude));
                   return;
                 }
               },
@@ -766,7 +762,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
                     ),
                   ),
                 ),
-              if (_notes.isNotEmpty)
+              if (context.watch<AppData>().mapNotes.isNotEmpty)
                 const Positioned(
                   top: 12,
                   right: 12,
@@ -808,7 +804,7 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
                     child: const Center(child: LiveUserMarker()),
                   ),
                   ...terminalMarkers,
-                  ..._notes.map((note) => Marker(
+                  ...context.watch<AppData>().mapNotes.map((note) => Marker(
                         point: LatLng(note.lat, note.lng),
                         width: 36,
                         height: 36,
@@ -925,11 +921,6 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
   Future<void> _showNote(MapNote note) async {
     final titleCtrl = TextEditingController(text: note.title);
     final noteCtrl = TextEditingController(text: note.note);
-    if (!mounted) {
-      titleCtrl.dispose();
-      noteCtrl.dispose();
-      return;
-    }
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -1670,7 +1661,7 @@ class _RouteDetailsSheet extends StatelessWidget {
                 if (route.stops.isNotEmpty) _stops(),
                 if (route.notes != null && route.notes!.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  _notes(route.notes!),
+                  _buildRouteNotes(route.notes!),
                 ],
                 if (phone != null && phone.isNotEmpty) ...[
                   const SizedBox(height: 18),
@@ -1865,7 +1856,7 @@ class _RouteDetailsSheet extends StatelessWidget {
     );
   }
 
-  Widget _notes(String notes) {
+  Widget _buildRouteNotes(String notes) {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(

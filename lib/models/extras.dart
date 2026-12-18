@@ -245,6 +245,14 @@ class MapNote {
         note: j['note']?.toString() ?? '',
       );
 
+  MapNote copyWith({String? title, String? note}) => MapNote(
+        id: id,
+        lat: lat,
+        lng: lng,
+        title: title ?? this.title,
+        note: note ?? this.note,
+      );
+
   static String encode(List<MapNote> items) => jsonEncode(items.map((e) => e.toJson()).toList());
 
   static List<MapNote> decode(String raw) {

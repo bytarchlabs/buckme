@@ -5,7 +5,6 @@ import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/services/offline_pack_service.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
-import 'package:buckme_savings/widgets/offline_chip.dart';
 
 /// Reads an offline pack back from disk and shows its tiles on a map, so users
 /// can confirm what they downloaded before leaving the area.
@@ -95,11 +94,6 @@ class _OfflinePackPreviewScreenState extends State<OfflinePackPreviewScreen> {
                           ),
                         ],
                       ),
-                    ),
-                    const Positioned(
-                      right: 12,
-                      top: 90,
-                      child: SafeArea(child: OfflineChip()),
                     ),
                   ],
                 ),

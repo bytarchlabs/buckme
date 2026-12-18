@@ -15,6 +15,7 @@ import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
+import 'package:buckme_savings/widgets/app_toast.dart';
 
 class AtmScreen extends StatefulWidget {
   const AtmScreen({super.key});
@@ -37,10 +38,6 @@ class _AtmScreenState extends State<AtmScreen> {
   List<LatLng> _route = [];
   int _routeRequestId = 0;
   bool _placingNote = false;
-  final TextEditingController _noteTitle = TextEditingController();
-  final TextEditingController _noteBody = TextEditingController();
-
-  @override
 
   @override
   void initState() {
@@ -76,8 +73,6 @@ class _AtmScreenState extends State<AtmScreen> {
     _posSub?.cancel();
     _connSub?.cancel();
     _sheetCtrl.dispose();
-    _noteTitle.dispose();
-    _noteBody.dispose();
     super.dispose();
   }
 
@@ -116,12 +111,7 @@ class _AtmScreenState extends State<AtmScreen> {
   Future<void> _showNote(MapNote note) async {
     final titleCtrl = TextEditingController(text: note.title);
     final noteCtrl = TextEditingController(text: note.note);
-    if (!mounted) {
-      titleCtrl.dispose();
-      noteCtrl.dispose();
-      return;
-    }
-    final updated = await showDialog<MapNote?>(
+    final MapNote? updated = await showDialog<MapNote?>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.card,
@@ -190,10 +180,6 @@ class _AtmScreenState extends State<AtmScreen> {
       ..removeWhere((n) => n.id == note.id)
       ..add(updated);
     await context.read<AppData>().setMapNotes(notes);
-  }
-
-  void _cancelPlacing() {
-    setState(() => _placingNote = false);
   }
 
   Future<void> _savePendingNote(LatLng point) async {
@@ -287,24 +273,27 @@ class _AtmScreenState extends State<AtmScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.bg,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: SafeArea(top: true, bottom: false, child: _buildMap()),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 0,
-            child: SafeArea(bottom: false, child: _buildTopBar()),
-          ),
-          const Positioned(
-            right: 12,
-            top: 90,
-            child: SafeArea(child: OfflineChip()),
-          ),
-          _buildAtmSheet(),
-        ],
+      body: SafeArea(
+        bottom: false,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: SafeArea(top: true, bottom: false, child: _buildMap()),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              child: SafeArea(bottom: false, child: _buildTopBar()),
+            ),
+            const Positioned(
+              right: 12,
+              top: 90,
+              child: SafeArea(child: OfflineChip()),
+            ),
+            _buildAtmSheet(),
+          ],
+        ),
       ),
     );
   }
@@ -353,7 +342,8 @@ class _AtmScreenState extends State<AtmScreen> {
           IconButton(
             onPressed: () => setState(() => _placingNote = !_placingNote),
             tooltip: 'Map note',
-            icon: Icon(_placingNote ? Icons.check_circle : Icons.sticky_note_2, color: _placingNote ? AppTheme.savings : AppTheme.textDark),
+            icon: Icon(_placingNote ? Icons.check_circle : Icons.sticky_note_2,
+                color: _placingNote ? AppTheme.savings : AppTheme.textDark),
           ),
         ],
       ),
@@ -362,13 +352,15 @@ class _AtmScreenState extends State<AtmScreen> {
 
   Widget _buildMap() {
     final notes = context.watch<AppData>().mapNotes;
+    final placing = _placingNote;
     return SizedBox.expand(
       child: FlutterMap(
         mapController: _mapCtrl,
         options: MapOptions(
           initialCenter: _userLatLng,
           initialZoom: 13,
-          onTap: (tapLatLng, _) {
+          onTap: (tapPos, _) {
+            final tapLatLng = LatLng(tapPos.latitude, tapPos.longitude);
             if (_placingNote) {
               setState(() => _placingNote = false);
               _savePendingNote(tapLatLng);
@@ -386,7 +378,7 @@ class _AtmScreenState extends State<AtmScreen> {
             userAgentPackageName: CachedTileProvider.userAgent,
             tileProvider: CachedTileProvider(),
           ),
-          if (_placingNote)
+          if (placing)
             Positioned(
               top: 12,
               left: 12,
@@ -415,8 +407,8 @@ class _AtmScreenState extends State<AtmScreen> {
                   ),
                 ),
               ),
-            )
-          else if (notes.isNotEmpty)
+            ),
+          if (notes.isNotEmpty)
             const Positioned(
               top: 12,
               right: 12,
@@ -490,9 +482,7 @@ class _AtmScreenState extends State<AtmScreen> {
 
   Widget _buildAtmSheet() {
     final nearest = _nearest();
-    final data = context.watch<AppData>();
-    final notes = data.mapNotes;
-    final notes = data.mapNotes;
+    final notes = context.watch<AppData>().mapNotes;
     return DraggableScrollableSheet(
       controller: _sheetCtrl,
       initialChildSize: 0.42,
