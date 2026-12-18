@@ -112,12 +112,12 @@ class _QuickAddSheetState extends State<_QuickAddSheet> {
                   child: TextField(
                     controller: _title,
                     style: const TextStyle(color: AppTheme.textDark),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'What for? (optional)',
-                      labelStyle: TextStyle(color: AppTheme.textMuted),
+                      labelStyle: const TextStyle(color: AppTheme.textMuted),
                       filled: true,
                       fillColor: AppTheme.card,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                      border: const OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                     ),
                   ),
                 ),
@@ -129,13 +129,13 @@ class _QuickAddSheetState extends State<_QuickAddSheet> {
                     autofocus: true,
                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                     style: const TextStyle(color: AppTheme.textDark, fontSize: 18, fontWeight: FontWeight.bold),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       prefixText: '\$ ',
                       labelText: 'Amount',
-                      labelStyle: TextStyle(color: AppTheme.textMuted),
+                      labelStyle: const TextStyle(color: AppTheme.textMuted),
                       filled: true,
                       fillColor: AppTheme.card,
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+                      border: const OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                     ),
                   ),
                 ),
