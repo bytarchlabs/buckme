@@ -14,6 +14,7 @@ class _ToolGather {
     required this.results,
     required this.traces,
     this.confidence,
+    this.needsTools = true,
   });
   final List<ToolCall> calls;
   final List<ToolResult> results;
