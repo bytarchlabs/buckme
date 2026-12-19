@@ -2,8 +2,23 @@ import 'dart:convert';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
+import 'package:buckme_savings/services/cactus_ffi.dart';
 import 'package:buckme_savings/services/local_tools.dart';
 import 'package:buckme_savings/services/model_manager.dart';
+
+/// An answer computed locally without a model (keyword match on local data).
+class _LocalAnswer {
+  const _LocalAnswer({
+    required this.tool,
+    required this.arguments,
+    required this.summary,
+    required this.text,
+  });
+  final String tool;
+  final Map<String, dynamic> arguments;
+  final String summary;
+  final String text;
+}
 
 /// One step the assistant took, shown in the chat like an agent trace
 /// (e.g. the tool the on-device model called and the local lookup it ran).
@@ -86,7 +101,9 @@ class AiService {
         'Amounts are in Belize dollars (BZ\$). Be encouraging and practical.\n\n'
         '${context(d)}';
 
-    if (await onDeviceReady(CactusModel.needle3)) {
+    final ready = await onDeviceReady(CactusModel.needle3);
+    String? engineError;
+    if (ready) {
       yield AiAnswer(
         text: '',
         onDevice: true,
@@ -123,36 +140,269 @@ class AiService {
         }
         return;
       }
+      engineError = ModelManager.instance.lastNativeError ?? 'engine call failed';
+      _log('Needle engine call failed: $engineError');
     }
 
-    _check();
-    final messages = <Map<String, String>>[
-      {'role': 'system', 'content': sys},
-      ...history,
-      {'role': 'user', 'content': question},
-    ];
-    const cloudTools = [
-      ToolTrace(
-        name: 'cloud_chat',
-        result: 'Streaming…',
-        note: 'BytArch cloud',
-        onDevice: false,
-      ),
-    ];
-    yield AiAnswer(text: '', tools: cloudTools, onDevice: false);
-    var text = '';
-    await for (final chunk in BytArchClient.chatStream(
-      apiKey: d.apiKey,
-      model: d.apiModel,
-      messages: messages,
-    )) {
-      text += chunk;
-      yield AiAnswer(text: text.trimLeft(), tools: cloudTools, onDevice: false);
+    // Cloud path, when a key/model is configured.
+    if (configured) {
+      final messages = <Map<String, String>>[
+        {'role': 'system', 'content': sys},
+        ...history,
+        {'role': 'user', 'content': question},
+      ];
+      const cloudTools = [
+        ToolTrace(
+          name: 'cloud_chat',
+          result: 'Streaming…',
+          note: 'BytArch cloud',
+          onDevice: false,
+        ),
+      ];
+      yield AiAnswer(text: '', tools: cloudTools, onDevice: false);
+      var text = '';
+      await for (final chunk in BytArchClient.chatStream(
+        apiKey: d.apiKey,
+        model: d.apiModel,
+        messages: messages,
+      )) {
+        text += chunk;
+        yield AiAnswer(text: text.trimLeft(), tools: cloudTools, onDevice: false);
+      }
+      if (text.trim().isEmpty) {
+        throw Exception('No reply from model');
+      }
+      yield AiAnswer(text: text.trim(), tools: cloudTools, onDevice: false);
+      return;
     }
-    if (text.trim().isEmpty) {
-      throw Exception('No reply from model');
+
+    // No model and no cloud key: answer deterministically from local data
+    // for common questions so Ask BuckMe still works out of the box.
+    final localFast = _answerLocally(question, d);
+    if (localFast != null) {
+      yield AiAnswer(
+        text: '',
+        onDevice: true,
+        tools: [
+          ToolTrace(
+            name: localFast.tool,
+            arguments: localFast.arguments,
+            result: localFast.summary,
+            note: 'Local data (no model needed)',
+          ),
+        ],
+      );
+      final words = localFast.text.split(RegExp(r'(?<=\s)'));
+      var shown = '';
+      for (var i = 0; i < words.length; i++) {
+        shown += words[i];
+        yield AiAnswer(
+          text: shown,
+          onDevice: true,
+          tools: [
+            ToolTrace(
+              name: localFast.tool,
+              arguments: localFast.arguments,
+              result: localFast.summary,
+              note: 'Local data (no model needed)',
+            ),
+          ],
+        );
+      }
+      return;
     }
-    yield AiAnswer(text: text.trim(), tools: cloudTools, onDevice: false);
+
+    // Nothing could answer: give a precise, honest message.
+    final runtimeOk = ModelManager.instance.runtimeAvailable;
+    if (!runtimeOk) {
+      final e = CactusLib.libLoadError;
+      throw Exception(
+          'The on-device engine could not load on this device'
+          '${e == null ? '' : ' ($e)'}. '
+          'Download Needle 3 in Settings → On-device models, or set a BytArch API key.');
+    }
+    if (ready && engineError != null) {
+      throw Exception(
+          'The Needle 3 model is installed but the engine failed: $engineError. '
+          'Try deleting and re-downloading the model in Settings → On-device models.');
+    }
+    throw Exception(
+        'Download the Needle 3 model in Settings → On-device models (works offline, free), '
+        'or set a BytArch API key in Settings → API key to use cloud AI.');
+  }
+
+  static void _log(String msg) {
+    // ignore: avoid_print
+    print('[AiService] $msg');
+  }
+
+  /// Deterministic keyword-based answers from local data. Returns null when
+  /// the question doesn't match a known intent. Used when no model/key exists
+  /// so basic questions ("what's my balance") still work.
+  static _LocalAnswer? _answerLocally(String question, AppData d) {
+    final q = question.toLowerCase();
+    double? price;
+    final pm = RegExp(r'\$\s*(\d[\d,]*(?:\.\d+)?)').firstMatch(q);
+    if (pm != null) price = double.tryParse(pm.group(1)!.replaceAll(',', ''));
+    final numM = RegExp(r'(\d[\d,]*(?:\.\d+)?)').firstMatch(q);
+    price ??= numM == null ? null : double.tryParse(numM.group(1)!.replaceAll(',', ''));
+
+    bool has(List<String> words) => words.any(q.contains);
+
+    if (has(['afford', 'can i buy', 'can i get'])) {
+      final amount = price ?? 0;
+      if (amount <= 0) {
+        return _LocalAnswer(
+          tool: 'afford_check',
+          arguments: const {},
+          summary: 'no price given; checking \$${d.checkingBalance.toStringAsFixed(2)}',
+          text: 'Tell me the price and I\'ll check. You have '
+              '\$${d.checkingBalance.toStringAsFixed(2)} in checking.',
+        );
+      }
+      final can = d.checkingBalance >= amount;
+      final summary = can
+          ? 'yes: \$${d.checkingBalance.toStringAsFixed(2)} covers '
+              '\$${amount.toStringAsFixed(2)}'
+          : 'no: \$${amount.toStringAsFixed(2)} is '
+              '\$${(amount - d.checkingBalance).toStringAsFixed(2)} more than checking';
+      return _LocalAnswer(
+        tool: 'afford_check',
+        arguments: {'amount': amount},
+        summary: summary,
+        text: can
+            ? 'Yes: \$${d.checkingBalance.toStringAsFixed(2)} in checking covers '
+                '\$${amount.toStringAsFixed(2)}, leaving '
+                '\$${(d.checkingBalance - amount).toStringAsFixed(2)}.'
+            : 'Not yet: you have \$${d.checkingBalance.toStringAsFixed(2)} in '
+                'checking, so you\'re \$${(amount - d.checkingBalance).toStringAsFixed(2)} '
+                'short of \$${amount.toStringAsFixed(2)}.',
+      );
+    }
+
+    if (has(['balance', 'how much do i have', 'how much money', 'checking'])) {
+      return _LocalAnswer(
+        tool: 'get_balances',
+        arguments: const {},
+        summary: 'checking \$${d.checkingBalance.toStringAsFixed(2)}, savings '
+            '\$${d.savingsBalance.toStringAsFixed(2)}',
+        text: 'Checking: \$${d.checkingBalance.toStringAsFixed(2)}. '
+            'Family savings: \$${d.savingsBalance.toStringAsFixed(2)}. '
+            'Savings goal: \$${d.savingsGoal.toStringAsFixed(2)}.',
+      );
+    }
+
+    if (has(['spent', 'spend', 'spending', 'expenses'])) {
+      final byCat = <String, double>{};
+      for (final t in d.transactions.where((t) => !t.positive)) {
+        byCat[t.category] = (byCat[t.category] ?? 0) + t.amount.abs();
+      }
+      final top = byCat.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+      final topText = top.isEmpty
+          ? ''
+          : ' Top category: ${top.first.key} (\$${top.first.value.toStringAsFixed(2)}).';
+      return _LocalAnswer(
+        tool: 'get_spending',
+        arguments: const {'period': 'this_month'},
+        summary: 'spent this month \$${d.spentThisMonth.toStringAsFixed(2)}',
+        text: 'You\'ve spent \$${d.spentThisMonth.toStringAsFixed(2)} this month.$topText',
+      );
+    }
+
+    if (has(['goal', 'until i reach', 'how long'])) {
+      final goal = d.savingsGoal;
+      final saved = d.totalSaved;
+      final remaining = (goal - saved).clamp(0.0, double.infinity);
+      return _LocalAnswer(
+        tool: 'get_goal',
+        arguments: const {},
+        summary: 'saved \$${saved.toStringAsFixed(2)} of \$${goal.toStringAsFixed(2)}',
+        text: goal <= 0
+            ? 'You haven\'t set a savings goal yet.'
+            : saved >= goal
+                ? 'You\'ve hit your \$${goal.toStringAsFixed(0)} goal!'
+                : 'You\'ve saved \$${saved.toStringAsFixed(2)} of your '
+                    '\$${goal.toStringAsFixed(0)} goal, \$${remaining.toStringAsFixed(2)} to go.',
+      );
+    }
+
+    if (has(['cut back', 'save more', 'reduce', 'trim'])) {
+      final byCat = <String, double>{};
+      for (final t in d.transactions.where((t) => !t.positive)) {
+        byCat[t.category] = (byCat[t.category] ?? 0) + t.amount.abs();
+      }
+      if (byCat.isEmpty) {
+        return _LocalAnswer(
+          tool: 'get_spending',
+          arguments: const {},
+          summary: 'no expenses logged',
+          text: 'No spending logged yet. Add a few expenses and I\'ll spot where you can cut back.',
+        );
+      }
+      final top = byCat.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+      return _LocalAnswer(
+        tool: 'get_spending',
+        arguments: const {'period': 'this_month'},
+        summary: 'top category ${top.first.key} \$${top.first.value.toStringAsFixed(2)}',
+        text: 'Your biggest spend is ${top.first.key} at '
+            '\$${top.first.value.toStringAsFixed(2)}. Trimming 10% there would '
+            'save about \$${(top.first.value * 0.10).toStringAsFixed(2)}.',
+      );
+    }
+
+    if (has(['savings', 'saved', 'round-up', 'round up', 'streak'])) {
+      return _LocalAnswer(
+        tool: 'get_balances',
+        arguments: const {},
+        summary: 'savings \$${d.savingsBalance.toStringAsFixed(2)}, streak ${d.streakDays}d',
+        text: 'You have \$${d.savingsBalance.toStringAsFixed(2)} in family savings '
+            'and \$${d.roundUpPot.toStringAsFixed(2)} in your round-up pot. '
+            'You\'re on a ${d.streakDays}-day saving streak.',
+      );
+    }
+
+    if (has(['budget', 'budgets'])) {
+      if (d.budgets.isEmpty) {
+        return _LocalAnswer(
+          tool: 'get_budgets',
+          arguments: const {},
+          summary: 'no budgets set',
+          text: 'You haven\'t set any category budgets yet.',
+        );
+      }
+      final parts = d.budgets.entries
+          .map((e) => '${e.key} \$${e.value.toStringAsFixed(2)}')
+          .join(', ');
+      return _LocalAnswer(
+        tool: 'get_budgets',
+        arguments: const {},
+        summary: parts,
+        text: 'Your monthly budgets: $parts.',
+      );
+    }
+
+    if (has(['last transaction', 'recent', 'transactions'])) {
+      final tx = d.transactions.take(5).toList();
+      if (tx.isEmpty) {
+        return _LocalAnswer(
+          tool: 'list_transactions',
+          arguments: const {'limit': 5},
+          summary: 'no transactions',
+          text: 'No transactions yet.',
+        );
+      }
+      final parts = tx
+          .map((t) => '${t.title} ${t.positive ? '+' : '-'}\$${t.amount.toStringAsFixed(2)}')
+          .join(', ');
+      return _LocalAnswer(
+        tool: 'list_transactions',
+        arguments: const {'limit': 5},
+        summary: parts,
+        text: 'Recent transactions: $parts.',
+      );
+    }
+
+    return null;
   }
 
   /// True when the on-device model is downloaded and the native runtime loads.

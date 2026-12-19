@@ -63,6 +63,7 @@ final class CactusLib {
   CactusLib._();
 
   static DynamicLibrary? _lib;
+  static String? _libError;
 
   // Kept alive for the lifetime of a loaded model: cactus_load may retain a
   // pointer to the weights buffer, so freeing it right after load risks a
@@ -76,10 +77,20 @@ final class CactusLib {
     if (_lib != null) return _lib;
     try {
       _lib = DynamicLibrary.open('libnative-cactus.so');
-    } catch (_) {
+    } catch (e) {
+      _libError = e.toString();
       _lib = null;
     }
     return _lib;
+  }
+
+  /// Human-readable reason the native library failed to open (if any).
+  static String? get libLoadError => _lib != null ? null : _libError;
+
+  static void _log(String msg) {
+    // Low-volume diagnostics; appears in `adb logcat` under the flutter tag.
+    // ignore: avoid_print
+    print('[Cactus] $msg');
   }
 
   // ---- Lookups ----
@@ -200,7 +211,11 @@ final class CactusLib {
     }
     final ptr = calloc<Uint8>(cactBytes.length);
     ptr.asTypedList(cactBytes.length).setAll(0, cactBytes);
-    final ok = fn(ptr, cactBytes.length) >= 0;
+    final rc = fn(ptr, cactBytes.length);
+    if (rc < 0) {
+      _log('cactus_load failed: rc=$rc ${lastError()}');
+    }
+    final ok = rc >= 0;
     if (ok) {
       _weightsBuf = ptr;
     } else {
@@ -210,25 +225,41 @@ final class CactusLib {
   }
 
   /// Configures engine system prompt + JSON tool schema + optional tool index.
-  /// Success is rc >= 0.
+  /// Success is rc >= 0. Optional strings are passed as NULL when empty —
+  /// the engine treats an empty string as a path/JSON and fails on `""`.
   static bool init({
     String systemPrompt = '',
     String toolsJson = '',
     String toolIndexPath = '',
   }) {
     final d = lib;
-    if (d == null) return false;
+    if (d == null) {
+      _log('init: native library not loaded: ${_libError ?? "unknown"}');
+      return false;
+    }
     final fn = _initFn(d);
     if (fn == null) return false;
-    final sp = systemPrompt.toNativeUtf8();
-    final tj = toolsJson.toNativeUtf8();
-    final tp = toolIndexPath.toNativeUtf8();
+    Pointer<Utf8> sp;
+    Pointer<Utf8> tj;
+    Pointer<Utf8> tp;
     try {
-      return fn(sp, tj, tp) >= 0;
+      sp = systemPrompt.isEmpty ? nullptr : systemPrompt.toNativeUtf8();
+      tj = toolsJson.isEmpty ? nullptr : toolsJson.toNativeUtf8();
+      tp = toolIndexPath.isEmpty ? nullptr : toolIndexPath.toNativeUtf8();
+    } catch (_) {
+      return false;
+    }
+    try {
+      final rc = fn(sp, tj, tp);
+      if (rc < 0) {
+        _log('cactus_init failed: rc=$rc ${lastError()}');
+        return false;
+      }
+      return true;
     } finally {
-      calloc.free(sp);
-      calloc.free(tj);
-      calloc.free(tp);
+      if (sp != nullptr) calloc.free(sp);
+      if (tj != nullptr) calloc.free(tj);
+      if (tp != nullptr) calloc.free(tp);
     }
   }
 
@@ -253,7 +284,10 @@ final class CactusLib {
       if (pcm != null) pcmPtr.asTypedList(pcm.length).setAll(0, pcm);
       final rc = fn(inPtr, pcmPtr, pcm?.length ?? 0, maxNewTokens,
           out.cast<Utf8>(), capacity);
-      if (rc < 0) return null;
+      if (rc < 0) {
+        _log('cactus_complete failed: rc=$rc ${lastError()}');
+        return null;
+      }
       return _readCString(out, capacity);
     } finally {
       calloc.free(inPtr);

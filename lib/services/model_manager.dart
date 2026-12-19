@@ -115,6 +115,7 @@ class ModelManager {
   final Map<CactusModel, _ModelEntry> _entries = {};
   Future<void>? _initFuture;
   Future<void> _inferLock = Future.value();
+  String? lastNativeError;
 
   /// Serializes inference: the Cactus engine holds one global model, so
   /// concurrent loads would thrash each other. Queued via _inferLock.
@@ -517,7 +518,7 @@ class ModelManager {
     final bytes = await (await _weightFile(model)).readAsBytes();
     final raw = await _serialized(() => Isolate.run(() {
           if (!CactusLib.loadModel(bytes)) return null;
-          CactusLib.init();
+          // Whistle does NOT use cactus_init.
           try {
             return CactusLib.transcribe(
               pcm: pcm,
@@ -560,19 +561,30 @@ class ModelManager {
     int maxNewTokens = 256,
   }) async {
     final bytes = await (await _weightFile(model)).readAsBytes();
-    return _serialized(() => Isolate.run(() {
-          if (!CactusLib.loadModel(bytes)) return null;
+    lastNativeError = null;
+    final res = await _serialized(() => Isolate.run(() {
+          if (!CactusLib.loadModel(bytes)) {
+            return _InferOutcome(null, 'cactus_load: ${CactusLib.lastError()}');
+          }
           final ok = CactusLib.init(
             systemPrompt: systemPrompt,
             toolsJson: toolsJson,
           );
-          if (!ok) return null;
+          if (!ok) {
+            return _InferOutcome(null, 'cactus_init: ${CactusLib.lastError()}');
+          }
           try {
-            return CactusLib.complete(input: input, maxNewTokens: maxNewTokens);
+            final out = CactusLib.complete(input: input, maxNewTokens: maxNewTokens);
+            if (out == null) {
+              return _InferOutcome(null, 'cactus_complete: ${CactusLib.lastError()}');
+            }
+            return _InferOutcome(out, null);
           } finally {
             CactusLib.unload();
           }
         }));
+    lastNativeError = res.error;
+    return res.value;
   }
 
   Future<String?> _inferDescribe(
@@ -586,7 +598,8 @@ class ModelManager {
     const options = '{"sections":["text"]}';
     return _serialized(() => Isolate.run(() {
           if (!CactusLib.loadModel(bytes)) return null;
-          if (!CactusLib.init()) return null;
+          // Mirage does NOT use cactus_init (the Python reference only calls
+          // it for text agents); calling it with no tools fails the engine.
           try {
             final raw = CactusLib.describe(
               rgb,
@@ -619,6 +632,14 @@ class ModelManager {
           }
         }));
   }
+}
+
+/// Result of a native inference call run in an isolate: the envelope text (or
+/// null) plus the engine error message captured while still inside the isolate.
+class _InferOutcome {
+  const _InferOutcome(this.value, this.error);
+  final String? value;
+  final String? error;
 }
 
 /// Result of decoding an image to tightly-packed RGB24 bytes plus dimensions.
