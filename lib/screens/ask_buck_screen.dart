@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:gpt_markdown/gpt_markdown.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/ai_service.dart';
 import 'package:buckme_savings/services/chat_store.dart';
@@ -430,9 +431,14 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Expanded(
-                        child: MarkdownBody(
-                          data: m.text,
-                          styleSheet: _markdownStyle,
+                        child: GptMarkdown(
+                          m.text,
+                          isStreaming: isStreamingLast,
+                          style: const TextStyle(
+                              color: AppTheme.textDark, fontSize: 14, height: 1.5),
+                          onLinkTap: (url, title) {
+                            if (url != null) _openLink(url);
+                          },
                         ),
                       ),
                       if (isStreamingLast)
@@ -476,37 +482,13 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
     );
   }
 
-  MarkdownStyleSheet get _markdownStyle => MarkdownStyleSheet(
-        p: const TextStyle(
-            color: AppTheme.textDark, fontSize: 14, height: 1.5),
-        h1: const TextStyle(
-            color: AppTheme.textDark, fontSize: 18, fontWeight: FontWeight.bold),
-        h2: const TextStyle(
-            color: AppTheme.textDark, fontSize: 16, fontWeight: FontWeight.bold),
-        h3: const TextStyle(
-            color: AppTheme.textDark, fontSize: 15, fontWeight: FontWeight.bold),
-        strong: const TextStyle(
-            color: AppTheme.textDark, fontWeight: FontWeight.bold),
-        em: const TextStyle(color: AppTheme.textDark, fontStyle: FontStyle.italic),
-        code: const TextStyle(
-            color: AppTheme.primary,
-            fontFamily: 'monospace',
-            fontSize: 12,
-            backgroundColor: Color(0x14FFFFFF)),
-        codeblockDecoration: BoxDecoration(
-          color: AppTheme.card,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        listBullet: const TextStyle(color: AppTheme.primary, fontSize: 14),
-        blockquoteDecoration: BoxDecoration(
-          color: AppTheme.card,
-          borderRadius: BorderRadius.circular(8),
-          border: Border(
-            left: BorderSide(color: AppTheme.primary, width: 3),
-          ),
-        ),
-        a: const TextStyle(color: AppTheme.primary),
-      );
+  Future<void> _openLink(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {}
+  }
 
   Widget _buildComposer() {
     return Container(
