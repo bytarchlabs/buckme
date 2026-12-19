@@ -443,7 +443,7 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
                                 strokeWidth: 2, color: AppTheme.primary)),
                         SizedBox(width: 10),
                         Text('Thinking…',
-                            style: TextStyle(
+                            style: const TextStyle(
                                 color: AppTheme.textMuted, fontSize: 12)),
                       ],
                     ),
@@ -518,7 +518,7 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
             Row(
               children: [
                 InkWell(
-                  onPressed: _openModelPicker,
+                  onTap: _openModelPicker,
                   borderRadius: BorderRadius.circular(16),
                   child: Container(
                     padding:
