@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:flutter_edge_ai/flutter_edge_ai.dart';
+import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/offline_pack_service.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
@@ -33,6 +35,7 @@ import 'package:buckme_savings/screens/kiddo_screen.dart';
 import 'package:buckme_savings/screens/ask_buck_screen.dart';
 import 'package:buckme_savings/screens/ai_tools_screen.dart';
 import 'package:buckme_savings/screens/model_management_screen.dart';
+import 'package:buckme_savings/screens/chat_model_screen.dart';
 import 'package:buckme_savings/screens/commute_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
 import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
@@ -53,6 +56,16 @@ Future<void> main() async {
   ));
   await AppData().init();
   await NotificationService.instance.init();
+  // Register the on-device LLM engine once. No models are bundled; chat
+  // models are downloaded on demand from Settings → Chat model.
+  try {
+    await FlutterEdgeAi.initialize(
+      inferenceEngines: const [LiteRtLmEngine()],
+    );
+  } catch (e) {
+    // On-device chat models are optional; the rest of the app works without.
+    debugPrint('FlutterEdgeAi init failed: $e');
+  }
   unawaited(LiveLocationService.instance.start());
   unawaited(ProximityAlertService.instance.start());
   runApp(const BuckMeApp());
@@ -149,6 +162,9 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/models':
             page = const ModelManagementScreen();
+            break;
+          case '/chat-model':
+            page = const ChatModelScreen();
             break;
           case '/commute':
             page = const CommuteScreen();

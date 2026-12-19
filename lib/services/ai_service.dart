@@ -3,8 +3,23 @@ import 'dart:convert';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
 import 'package:buckme_savings/services/cactus_ffi.dart';
+import 'package:buckme_savings/services/edge_chat_service.dart';
 import 'package:buckme_savings/services/local_tools.dart';
 import 'package:buckme_savings/services/model_manager.dart';
+
+/// Verified data gathered by the Needle 3 tool-calling step.
+class _ToolGather {
+  const _ToolGather({
+    required this.calls,
+    required this.results,
+    required this.traces,
+    this.confidence,
+  });
+  final List<ToolCall> calls;
+  final List<ToolResult> results;
+  final List<ToolTrace> traces;
+  final double? confidence;
+}
 
 /// An answer computed locally without a model (keyword match on local data).
 class _LocalAnswer {
@@ -115,33 +130,116 @@ class AiService {
           ),
         ],
       );
-      final local = await _askOnDevice(question, d);
-      if (local != null) {
+      final gathered = await _gatherWithNeedle(question, d);
+      if (gathered != null) {
         yield AiAnswer(
           text: '',
           onDevice: true,
-          confidence: local.confidence,
-          tools: local.tools,
+          confidence: gathered.confidence,
+          tools: gathered.traces,
         );
-        // The on-device answer is computed locally in one shot; reveal it
-        // word-by-word so the chat still fills in progressively.
-        final words = local.text.split(RegExp(r'(?<=\s)'));
-        var shown = '';
-        for (var i = 0; i < words.length; i++) {
-          shown += words[i];
-          if (i == words.length - 1 || shown.trim().isNotEmpty) {
-            yield AiAnswer(
-              text: shown,
-              onDevice: true,
-              confidence: local.confidence,
-              tools: local.tools,
-            );
+
+        // Needle 3 did the tool calling. Now the selected local chat LLM
+        // writes the answer, streaming tokens as they are produced.
+        if (await EdgeChatService.instance.chatReady) {
+          final facts = gathered.results
+              .map((r) => '- ${r.name}: ${r.summary}')
+              .join('\n');
+          final system = 'You are BuckMe, a friendly, concise personal savings '
+              'coach for a savings app in Belize. Amounts are Belize dollars '
+              '(BZ\$). Answer the user in 1-3 short sentences using ONLY these '
+              'verified facts. Never invent numbers or transactions. If a fact '
+              'is missing, say you don\'t have that data.\n\n'
+              'Verified data:\n$facts';
+          var text = '';
+          try {
+            await for (final token in EdgeChatService.instance.answer(
+              question,
+              system: system,
+            )) {
+              text += token;
+              yield AiAnswer(
+                text: text.trimLeft(),
+                onDevice: true,
+                confidence: gathered.confidence,
+                tools: gathered.traces,
+              );
+            }
+          } catch (e) {
+            _log('Edge chat model failed: $e');
           }
+          if (text.trim().isNotEmpty) return;
+          // Model produced nothing: fall through to the deterministic answer.
+        }
+
+        final fallback = _composeAnswer(
+          gathered.calls,
+          gathered.results,
+          d,
+          question,
+        );
+        final words = fallback.split(RegExp(r'(?<=\s)'));
+        var shown = '';
+        for (final w in words) {
+          shown += w;
+          yield AiAnswer(
+            text: shown,
+            onDevice: true,
+            confidence: gathered.confidence,
+            tools: gathered.traces,
+          );
         }
         return;
       }
       engineError = ModelManager.instance.lastNativeError ?? 'engine call failed';
       _log('Needle engine call failed: $engineError');
+    }
+
+    // Chat LLM without Needle: gather facts by keyword routing, then let the
+    // selected local model write the answer. No cloud key needed.
+    if (await EdgeChatService.instance.chatReady) {
+      await EdgeChatService.instance.ensureLoaded();
+      final quick = _answerLocally(question, d);
+      final toolName = quick?.tool ?? 'get_summary';
+      final args = quick?.arguments ?? const <String, dynamic>{};
+      final res = await LocalTools.execute(toolName, args, d);
+      final trace = ToolTrace(
+        name: res.name,
+        arguments: res.arguments,
+        result: res.summary,
+        note: 'Local data',
+      );
+      yield AiAnswer(text: '', onDevice: true, tools: [trace]);
+      final system = 'You are BuckMe, a friendly, concise personal savings '
+          'coach for a savings app in Belize. Amounts are Belize dollars '
+          '(BZ\$). Answer the user in 1-3 short sentences using ONLY this '
+          'verified fact. Never invent numbers or transactions.\n\n'
+          'Verified data:\n- ${res.name}: ${res.summary}';
+      var text = '';
+      try {
+        await for (final token in EdgeChatService.instance.answer(
+          question,
+          system: system,
+        )) {
+          text += token;
+          yield AiAnswer(
+            text: text.trimLeft(),
+            onDevice: true,
+            tools: [trace],
+          );
+        }
+      } catch (e) {
+        _log('Edge chat model failed: $e');
+      }
+      if (text.trim().isNotEmpty) return;
+      if (quick != null) {
+        yield AiAnswer(
+          text: quick.text,
+          onDevice: true,
+          tools: [trace],
+        );
+        return;
+      }
     }
 
     // Cloud path, when a key/model is configured.
@@ -484,10 +582,8 @@ class AiService {
     );
   }
 
-  /// Asks Needle 3 to pick and fill one or more local tools for [question],
-  /// runs them against [d], and composes an answer from the real data.
-  /// Returns null if the engine call failed (caller falls back to cloud).
-  static Future<AiAnswer?> _askOnDevice(String question, AppData d) async {
+  /// Structured result of the Needle 3 tool-calling step.
+  static Future<_ToolGather?> _gatherWithNeedle(String question, AppData d) async {
     final tools = LocalTools.schemas();
     final env = await ModelManager.instance.completeJson(
       systemPrompt: 'You are BuckMe. Choose the tool that answers the user\'s '
@@ -505,45 +601,70 @@ class AiService {
         ? (env['confidence'] as num).toDouble()
         : null;
     final calls = _allCalls(env);
-
-    if (calls.isEmpty) {
-      // Model refused / no matching tool: answer from a general summary.
-      final res = await LocalTools.execute('get_summary', {}, d);
-      return AiAnswer(
-        text: 'Here\'s your money snapshot: ${res.summary}.',
-        onDevice: true,
-        confidence: confidence,
-        tools: [
-          ToolTrace(
-            name: 'get_summary',
-            result: res.summary,
-            note: 'Local data',
-          ),
-        ],
-      );
-    }
-
-    // Execute each tool call the model made, collecting traces and data.
     final results = <ToolResult>[];
     final traces = <ToolTrace>[];
-    for (final call in calls.take(4)) {
+
+    final effective = calls.isEmpty
+        ? [const ToolCall('get_summary', {})]
+        : calls.take(4).toList();
+    for (final call in effective) {
       final res = await LocalTools.execute(call.name, call.arguments, d);
       results.add(res);
       traces.add(ToolTrace(
         name: res.name,
         arguments: res.arguments,
         result: res.summary,
-        note: 'Needle 3 · on-device',
+        note: calls.isEmpty ? 'Local data' : 'Needle 3 · on-device',
       ));
     }
+    return _ToolGather(
+      calls: effective,
+      results: results,
+      traces: traces,
+      confidence: confidence,
+    );
+  }
 
-    final text = _composeAnswer(calls, results, d, question);
+  /// Asks Needle 3 to pick and fill tools, then composes an answer from the
+  /// real data. Used by non-streaming callers (e.g. coach).
+  static Future<AiAnswer?> _askOnDevice(String question, AppData d) async {
+    final gathered = await _gatherWithNeedle(question, d);
+    if (gathered == null) return null;
+    final text = (await EdgeChatService.instance.chatReady)
+        ? await _chatAnswer(question, gathered.results)
+        : _composeAnswer(gathered.calls, gathered.results, d, question);
     return AiAnswer(
       text: text,
       onDevice: true,
-      confidence: confidence,
-      tools: traces,
+      confidence: gathered.confidence,
+      tools: gathered.traces,
     );
+  }
+
+  /// Asks the selected on-device chat LLM to write a natural answer using
+  /// ONLY the verified tool facts. Returns null on failure (caller falls back
+  /// to the deterministic sentence).
+  static Future<String?> _chatAnswer(
+    String question,
+    List<ToolResult> results,
+  ) async {
+    final facts = results.map((r) => '- ${r.name}: ${r.summary}').join('\n');
+    final system = 'You are BuckMe, a friendly, concise personal savings coach '
+        'for a savings app in Belize. Amounts are Belize dollars (BZ\$). '
+        'Answer the user\'s question in 1-3 short sentences, using ONLY the '
+        'verified facts below. Never invent numbers or transactions. If a fact '
+        'is missing, say you don\'t have that data.\n\nVerified data:\n$facts';
+    final buffer = StringBuffer();
+    try {
+      await for (final token
+          in EdgeChatService.instance.answer(question, system: system)) {
+        buffer.write(token);
+      }
+    } catch (_) {
+      return null;
+    }
+    final text = buffer.toString().trim();
+    return text.isEmpty ? null : text;
   }
 
   /// Extracts every call from `function_calls` (falling back to

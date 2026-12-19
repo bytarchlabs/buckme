@@ -167,6 +167,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
               onTap: () => Navigator.pushNamed(context, '/models'),
             ),
+            _Tile(
+              icon: Icons.smart_toy_outlined,
+              title: 'Chat model (local LLM)',
+              subtitle: 'Pick a small model to write Ask BuckMe replies',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/chat-model'),
+            ),
             const SizedBox(height: 8),
             _Section(title: 'AI features'),
             _Tile(
