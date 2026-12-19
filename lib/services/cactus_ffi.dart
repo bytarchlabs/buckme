@@ -277,7 +277,9 @@ final class CactusLib {
     final fn = _completeFn(d);
     if (fn == null) return null;
     final inPtr = input.toNativeUtf8();
-    final pcmPtr = pcm == null ? calloc<Float>(0) : calloc<Float>(pcm.length);
+    // NULL for pcm when there's no audio: the engine rejects a non-null
+    // pointer with samples=0 as "both text and audio".
+    final pcmPtr = pcm == null ? nullptr : calloc<Float>(pcm.length);
     const capacity = 1 << 20; // 1 MiB: long transcripts + JSON overhead
     final out = calloc<Uint8>(capacity);
     try {
