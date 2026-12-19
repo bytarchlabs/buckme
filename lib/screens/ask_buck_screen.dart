@@ -148,9 +148,7 @@ class _AskBuckScreenState extends State<AskBuckScreen> {
                   ),
                 ),
                 IconButton(
-                  onPressed: () => Navigator.pushNamed(context, '/settings').then(
-                    (_) => AppToast.info(context, 'Configure Cloud AI to chat'),
-                  ),
+                  onPressed: () => Navigator.pushNamed(context, '/settings'),
                   icon: const Icon(Icons.settings_outlined, color: AppTheme.textMuted, size: 20),
                 ),
               ],

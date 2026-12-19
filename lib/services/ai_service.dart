@@ -18,7 +18,9 @@ class AiService {
 
   static void _check() {
     if (!configured) {
-      throw Exception('Set a BytArch API key and model in Settings first');
+      throw Exception(
+          'Download the Needle 3 model in Settings → On-device models (works offline, free), '
+          'or set a BytArch API key in Settings → API key to use cloud AI.');
     }
   }
 
@@ -59,6 +61,10 @@ class AiService {
   /// Conversational financial coach. Tries the on-device Needle 3 model
   /// first when installed; otherwise falls back to the BytArch cloud model.
   /// [history] is prior turns with roles 'user'/'assistant'.
+  ///
+  /// Needle 3 is a tool-calling model (it never writes free text), so on
+  /// device we have it classify the request into an intent tool call, then
+  /// answer locally from the user's real data.
   static Future<String> ask(
     String question, {
     List<Map<String, String>> history = const [],
@@ -72,18 +78,8 @@ class AiService {
         '${context(d)}';
 
     if (await onDeviceReady(CactusModel.needle3)) {
-      final prior = history
-          .map((m) => '${m['role']}: ${m['content']}')
-          .join('\n');
-      final prompt = prior.isEmpty
-          ? question
-          : 'Conversation so far:\n$prior\n\nUser: $question\nAssistant:';
-      final local = await ModelManager.instance.completeText(
-        systemPrompt: sys,
-        input: prompt,
-        maxNewTokens: 256,
-      );
-      if (local != null && local.trim().isNotEmpty) return local.trim();
+      final local = await _askOnDevice(question, d);
+      if (local != null) return local;
     }
 
     _check();
@@ -99,6 +95,128 @@ class AiService {
     );
   }
 
+  /// Classifies the question with Needle 3 and answers from [d]. Returns null
+  /// if the model refused or the call failed (caller falls back to cloud).
+  static Future<String?> _askOnDevice(String question, AppData d) async {
+    final tools = ModelManager.singleToolJson(
+      name: 'answer_question',
+      description: 'Classify a question about the user\'s money so BuckMe can answer it.',
+      properties: {
+        'intent': {
+          'type': 'string',
+          'enum': [
+            'spending_this_month',
+            'afford',
+            'cut_back',
+            'goal_eta',
+            'balance',
+            'savings',
+            'general',
+          ],
+        },
+        'amount': {'type': 'number'},
+        'category': {'type': 'string'},
+        'note': {'type': 'string'},
+      },
+      required: ['intent'],
+    );
+    final env = await ModelManager.instance.completeJson(
+      systemPrompt: 'Pick the intent that best matches the user\'s question. '
+          'Use "afford" for "can I afford X" and fill amount with the price. '
+          'Use "goal_eta" for "how long until my goal".',
+      toolsJson: tools,
+      input: question,
+      maxNewTokens: 128,
+    );
+    final args = ModelManager.firstCallArguments(env);
+    if (args == null) return null;
+    final intent = (args['intent'] ?? '').toString();
+    final amount = args['amount'] is num
+        ? (args['amount'] as num).toDouble()
+        : double.tryParse((args['amount'] ?? '').toString());
+    return _answerIntent(intent, d, amount: amount, question: question);
+  }
+
+  static String _answerIntent(
+    String intent,
+    AppData d, {
+    double? amount,
+    String question = '',
+  }) {
+    final checking = d.checkingBalance;
+    final savings = d.savingsBalance;
+    switch (intent) {
+      case 'spending_this_month':
+        final spent = d.spentThisMonth;
+        final byCat = <String, double>{};
+        for (final t in d.transactions.where((t) => !t.positive)) {
+          byCat[t.category] = (byCat[t.category] ?? 0) + t.amount.abs();
+        }
+        final top = byCat.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+        final topText = top.isEmpty
+            ? ''
+            : ' Top category: ${top.first.key} (\$${top.first.value.toStringAsFixed(2)}).';
+        return 'You\'ve spent \$${spent.toStringAsFixed(2)} this month.$topText';
+      case 'afford':
+        final goal = amount ?? _priceFromText(question) ?? 0;
+        if (goal <= 0) {
+          return 'Tell me the price and I\'ll check whether you can afford it. '
+              'You currently have \$${checking.toStringAsFixed(2)} in checking.';
+        }
+        if (checking >= goal) {
+          return 'Yes: \$${checking.toStringAsFixed(2)} in checking covers '
+              '\$${goal.toStringAsFixed(2)}, leaving '
+              '\$${(checking - goal).toStringAsFixed(2)}.';
+        }
+        final gap = goal - checking;
+        return 'Not yet: you have \$${checking.toStringAsFixed(2)} in checking, '
+            'so you\'re \$${gap.toStringAsFixed(2)} short of '
+            '\$${goal.toStringAsFixed(2)}.';
+      case 'cut_back':
+        final byCat = <String, double>{};
+        for (final t in d.transactions.where((t) => !t.positive)) {
+          byCat[t.category] = (byCat[t.category] ?? 0) + t.amount.abs();
+        }
+        if (byCat.isEmpty) {
+          return 'No spending logged yet. Add a few expenses and I\'ll spot '
+              'where you can cut back.';
+        }
+        final top = byCat.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+        return 'Your biggest spend is ${top.first.key} at '
+            '\$${top.first.value.toStringAsFixed(2)} this month. Trimming 10% '
+            'there would save about \$${(top.first.value * 0.10).toStringAsFixed(2)}.';
+      case 'goal_eta':
+        final goal = d.savingsGoal;
+        final current = d.totalSaved;
+        if (goal <= 0) return 'You haven\'t set a savings goal yet.';
+        if (current >= goal) {
+          return 'You\'ve hit your \$${goal.toStringAsFixed(0)} goal! ';
+        }
+        final remaining = goal - current;
+        return 'You have \$${current.toStringAsFixed(2)} toward your '
+            '\$${goal.toStringAsFixed(0)} goal, \$${remaining.toStringAsFixed(2)} to go.';
+      case 'balance':
+        return 'Checking: \$${checking.toStringAsFixed(2)}. '
+            'Family savings: \$${savings.toStringAsFixed(2)}. '
+            'Savings goal: \$${d.savingsGoal.toStringAsFixed(2)}.';
+      case 'savings':
+        return 'You have \$${savings.toStringAsFixed(2)} in family savings and '
+            '\$${d.roundUpPot.toStringAsFixed(2)} in your round-up pot. '
+            'You\'re on a ${d.streakDays}-day saving streak.';
+      default:
+        return 'Checking: \$${checking.toStringAsFixed(2)}, savings: '
+            '\$${savings.toStringAsFixed(2)}, spent this month: '
+            '\$${d.spentThisMonth.toStringAsFixed(2)}. Ask me about your '
+            'spending, savings or goals.';
+    }
+  }
+
+  static double? _priceFromText(String text) {
+    final m = RegExp(r'\$\s*(\d[\d,]*(?:\.\d+)?)').firstMatch(text);
+    if (m == null) return null;
+    return double.tryParse(m.group(1)!.replaceAll(',', ''));
+  }
+
   /// Generates this week's coaching nudge.
   static Future<String> coach({AppData? data}) async {
     return ask(
@@ -111,24 +229,47 @@ class AiService {
   /// Extracts line items from receipt OCR text into structured JSON. Tries
   /// on-device Needle 3 first when installed, then the cloud model.
   static Future<Map<String, dynamic>> receiptDetails(String ocrText) async {
+    final local = await receiptDetailsFromText(ocrText);
+    if (local != null && local['total'] is num) return local;
+    return _receiptDetailsCloud(ocrText);
+  }
+
+  /// Needle-3-only receipt field structuring. Returns the tool arguments, or
+  /// null if the model isn't installed or refused. No cloud fallback.
+  static Future<Map<String, dynamic>?> receiptDetailsFromText(String ocrText) async {
+    if (!await onDeviceReady(CactusModel.needle3)) return null;
+    final tools = ModelManager.singleToolJson(
+      name: 'receipt_fields',
+      description: 'Extract structured fields from receipt text.',
+      properties: {
+        'merchant': {'type': 'string'},
+        'total': {'type': 'number'},
+        'date': {'type': 'string'},
+        'category': {
+          'type': 'string',
+          'enum': [
+            'food', 'groceries', 'transport', 'bills', 'shopping',
+            'entertainment', 'health', 'other'
+          ],
+        },
+      },
+      required: ['total'],
+    );
+    final env = await ModelManager.instance.completeJson(
+      systemPrompt: 'Extract the receipt fields from the text below.',
+      toolsJson: tools,
+      input: ocrText,
+      maxNewTokens: 256,
+    );
+    return ModelManager.firstCallArguments(env);
+  }
+
+  static Future<Map<String, dynamic>> _receiptDetailsCloud(String ocrText) async {
+    _check();
     const sys = 'You are a receipt parser. Return ONLY a JSON object: '
         '{"merchant": string|null, "total": number|null, "date": string|null, '
         '"category": string|null, "items": [{"name": string, "price": number}]}. '
         'Categories: food, groceries, transport, bills, shopping, entertainment, health, other.';
-
-    if (await onDeviceReady(CactusModel.needle3)) {
-      final reply = await ModelManager.instance.completeText(
-        systemPrompt: sys,
-        input: ocrText,
-        maxNewTokens: 512,
-      );
-      if (reply != null) {
-        final parsed = _parseJsonObject(reply);
-        if (parsed != null) return parsed;
-      }
-    }
-
-    _check();
     final d = AppData.instance;
     final reply = await BytArchClient.chat(
       apiKey: d.apiKey,
@@ -158,18 +299,23 @@ class AiService {
   /// Turns a photo's OCR text / typed price into a savings plan.
   static Future<String> budgetSnap(String itemText) async {
     final d = AppData.instance;
+    if (await onDeviceReady(CactusModel.needle3)) {
+      final price = _priceFromText(itemText) ?? 0;
+      final weekly = d.spentThisMonth <= 0
+          ? 0.0
+          : (price / 4).clamp(0.0, d.spentThisMonth / 2);
+      if (price > 0 && weekly > 0) {
+        return 'To afford \$${price.toStringAsFixed(2)}, set aside about '
+            '\$${weekly.toStringAsFixed(2)} a week for 4 weeks. You\'ve spent '
+            '\$${d.spentThisMonth.toStringAsFixed(2)} this month, so a '
+            '10% cut (\$${(d.spentThisMonth * 0.10).toStringAsFixed(2)}) '
+            'covers most of it.';
+      }
+    }
     final sys = 'You are a savings planner. The user wants to afford an item. '
         'Given the item and their finances below, reply in 2-3 short sentences '
         'with a concrete weekly savings target and the date they could afford it.\n\n'
         '${context(d)}';
-    if (await onDeviceReady(CactusModel.needle3)) {
-      final local = await ModelManager.instance.completeText(
-        systemPrompt: sys,
-        input: 'I want this: $itemText',
-        maxNewTokens: 256,
-      );
-      if (local != null && local.trim().isNotEmpty) return local.trim();
-    }
     _check();
     return BytArchClient.chat(
       apiKey: d.apiKey,

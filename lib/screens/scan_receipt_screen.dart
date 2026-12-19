@@ -41,45 +41,40 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
     try {
       // Prefer the on-device Mirage vision model when it's installed: it reads
       // the receipt image directly. Otherwise use MLKit OCR (+ optional cloud).
-      String text;
+      String text = '';
       double? parsed;
-      const sys = 'You are a receipt parser. Return ONLY a JSON object: '
-          '{"merchant": string|null, "total": number|null, "date": string|null, '
-          '"category": string|null, "items": [{"name": string, "price": number}]}. '
-          'Categories: food, groceries, transport, bills, shopping, entertainment, health, other.';
 
       if (await AiService.onDeviceReady(CactusModel.mirage)) {
         try {
           final raw = await ModelManager.instance.extractReceipt(file.path);
           text = raw ?? '';
           if (text.trim().isNotEmpty) {
-            final fields = await ModelManager.instance.completeText(
-              systemPrompt: sys,
-              input: text,
-              maxNewTokens: 512,
-            );
-            final parsedJson = fields == null
-                ? null
-                : AiService.parseJsonObject(fields);
-            final t = parsedJson?['total'];
+            // Needle 3 structures the OCR lines into fields via a tool call.
+            final fields = await AiService.receiptDetailsFromText(text);
+            final t = fields?['total'];
             if (t is num) {
               parsed = t.toDouble();
             } else if (t is String) {
               parsed = double.tryParse(t.replaceAll(RegExp(r'[^0-9.]'), ''));
             }
-            if (parsedJson?['category'] is String) {
-              final c = (parsedJson!['category'] as String).toLowerCase();
+            if (fields?['category'] is String) {
+              final c = (fields!['category'] as String).toLowerCase();
               if (const ['food', 'groceries', 'transport', 'bills', 'shopping', 'health', 'other'].contains(c)) {
                 _category = c;
               }
             }
           }
         } catch (_) {
-          // Mirage failed at runtime; fall back to MLKit below.
           text = '';
         }
       } else {
         text = await recognizeReceiptText(file.path);
+      }
+      if (text.trim().isEmpty) {
+        // Mirage returned nothing (or failed); fall back to MLKit for text.
+        try {
+          text = await recognizeReceiptText(file.path);
+        } catch (_) {}
       }
 
       // Cloud LLM enhancement when online + enabled + configured.

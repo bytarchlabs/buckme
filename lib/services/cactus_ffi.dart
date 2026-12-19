@@ -184,7 +184,8 @@ final class CactusLib {
   }
 
   /// Loads model weights from raw `.cact` bytes (read from disk by the caller).
-  /// Returns true on success. The weights buffer is retained until unload().
+  /// Returns true on success (rc >= 0). The weights buffer is retained until
+  /// unload().
   static bool loadModel(Uint8List cactBytes) {
     final d = lib;
     if (d == null) return false;
@@ -199,7 +200,7 @@ final class CactusLib {
     }
     final ptr = calloc<Uint8>(cactBytes.length);
     ptr.asTypedList(cactBytes.length).setAll(0, cactBytes);
-    final ok = fn(ptr, cactBytes.length) == cactusOk;
+    final ok = fn(ptr, cactBytes.length) >= 0;
     if (ok) {
       _weightsBuf = ptr;
     } else {
@@ -209,6 +210,7 @@ final class CactusLib {
   }
 
   /// Configures engine system prompt + JSON tool schema + optional tool index.
+  /// Success is rc >= 0.
   static bool init({
     String systemPrompt = '',
     String toolsJson = '',
@@ -222,7 +224,7 @@ final class CactusLib {
     final tj = toolsJson.toNativeUtf8();
     final tp = toolIndexPath.toNativeUtf8();
     try {
-      return fn(sp, tj, tp) == cactusOk;
+      return fn(sp, tj, tp) >= 0;
     } finally {
       calloc.free(sp);
       calloc.free(tj);
@@ -231,7 +233,9 @@ final class CactusLib {
   }
 
   /// Runs a text completion with optional raw 16 kHz mono Float32 PCM.
-  /// Returns the produced text or null on failure.
+  /// Returns the raw JSON envelope written by the engine (e.g. Needle tool
+  /// calls, Whistle transcript), or null on failure (rc < 0). Buffer sized to
+  /// the Python client's Whistle output estimate so long transcripts survive.
   static String? complete({
     required String input,
     Float32List? pcm,
@@ -243,12 +247,14 @@ final class CactusLib {
     if (fn == null) return null;
     final inPtr = input.toNativeUtf8();
     final pcmPtr = pcm == null ? calloc<Float>(0) : calloc<Float>(pcm.length);
-    final out = calloc<Uint8>(4096);
+    const capacity = 1 << 20; // 1 MiB: long transcripts + JSON overhead
+    final out = calloc<Uint8>(capacity);
     try {
       if (pcm != null) pcmPtr.asTypedList(pcm.length).setAll(0, pcm);
-      final rc = fn(inPtr, pcmPtr, pcm?.length ?? 0, maxNewTokens, out.cast<Utf8>(), 4096);
-      if (rc != cactusOk) return null;
-      return _readCString(out, 4096);
+      final rc = fn(inPtr, pcmPtr, pcm?.length ?? 0, maxNewTokens,
+          out.cast<Utf8>(), capacity);
+      if (rc < 0) return null;
+      return _readCString(out, capacity);
     } finally {
       calloc.free(inPtr);
       if (pcm != null) calloc.free(pcmPtr);
@@ -257,6 +263,7 @@ final class CactusLib {
   }
 
   /// Transcribes raw 16 kHz mono Float32 PCM samples.
+  /// Returns the raw JSON envelope {"text", "language", ...} or null on failure.
   static String? transcribe({
     required Float32List pcm,
     String language = 'en',
@@ -271,7 +278,9 @@ final class CactusLib {
     pcmPtr.asTypedList(pcm.length).setAll(0, pcm);
     final langPtr = language.toNativeUtf8();
     final kwPtr = keywords.toNativeUtf8();
-    final out = calloc<Uint8>(8192);
+    // Python reserves count/16000 * 4096 bytes for output; keep that floor.
+    final capacity = (pcm.length ~/ 16000 * 4096).clamp(1 << 16, 1 << 22);
+    final out = calloc<Uint8>(capacity);
     try {
       final rc = fn(
         pcmPtr,
@@ -280,10 +289,10 @@ final class CactusLib {
         kwPtr,
         wordTimestamps ? 1 : 0,
         out.cast<Utf8>(),
-        8192,
+        capacity,
       );
-      if (rc != cactusOk) return null;
-      return _readCString(out, 8192);
+      if (rc < 0) return null;
+      return _readCString(out, capacity);
     } finally {
       calloc.free(pcmPtr);
       calloc.free(langPtr);
@@ -293,7 +302,7 @@ final class CactusLib {
   }
 
   /// Runs Mirage-style vision/describe over RGB pixels.
-  /// Returns the produced text or null on failure.
+  /// Returns the raw JSON envelope {"text": [...], "objects": [...]} or null.
   static String? describe(
     Uint8List rgb,
     int width,
@@ -311,7 +320,8 @@ final class CactusLib {
     final optPtr = options.toNativeUtf8();
     final langPtr = language.toNativeUtf8();
     final kwPtr = keywords.toNativeUtf8();
-    final out = calloc<Uint8>(4096);
+    const capacity = 1 << 20;
+    final out = calloc<Uint8>(capacity);
     try {
       final rc = fn(
         rgbPtr,
@@ -321,10 +331,10 @@ final class CactusLib {
         langPtr,
         kwPtr,
         out.cast<Utf8>(),
-        4096,
+        capacity,
       );
-      if (rc != cactusOk) return null;
-      return _readCString(out, 4096);
+      if (rc < 0) return null;
+      return _readCString(out, capacity);
     } finally {
       calloc.free(rgbPtr);
       calloc.free(optPtr);
@@ -345,6 +355,7 @@ final class CactusLib {
 
 /// Runs text inference fully on a background isolate so the UI never blocks.
 /// The native .so is loaded inside the isolate and released when it exits.
+/// Returns the raw JSON envelope, or null on failure.
 Future<String?> runTextInference({
   required Uint8List cactBytes,
   required String input,

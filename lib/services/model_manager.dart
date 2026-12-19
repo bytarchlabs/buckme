@@ -370,54 +370,103 @@ class ModelManager {
 
   // ---- High-level feature APIs ----
 
-  /// Generic on-device text completion for the given model (e.g. Needle 3).
-  /// Returns null if the engine call failed.
-  Future<String?> completeText({
+  /// Runs Needle 3 (or another text model) and returns the parsed JSON
+  /// envelope from the engine, e.g.
+  /// `{type: "call", function_calls: [{name, arguments}], confidence: ...}`.
+  /// Returns null when the model isn't ready or the engine call fails.
+  Future<Map<String, dynamic>?> completeJson({
     CactusModel model = CactusModel.needle3,
-    required String systemPrompt,
+    String systemPrompt = '',
+    String toolsJson = '',
     required String input,
     int maxNewTokens = 256,
   }) async {
     final ok = await ensureModel(model);
-    if (!ok) {
-      return null;
-    }
-    return _infer(
+    if (!ok) return null;
+    final raw = await _infer(
       model,
       systemPrompt: systemPrompt,
+      toolsJson: toolsJson,
       input: input,
       maxNewTokens: maxNewTokens,
     );
+    if (raw == null) return null;
+    return _decodeEnvelope(raw);
   }
 
-  /// Extracts a validated savings intent (JSON) from free text using Needle 3.
-  /// Returns JSON: {action, amount?, bucket?, note?} with one of
-  /// add_to_bucket / create_bucket / log_expense / summary.
-  Future<String?> extractSavingsIntent(
-    String userMessage, {
-    void Function(double)? onProgress,
-  }) async {
-    final model = CactusModel.needle3;
-    final ok = await ensureModel(model, onProgress: onProgress);
-    if (!ok) {
-      throw ModelUnavailableException(
-          model.displayName, await errorOf(model) ?? 'download failed');
+  /// Declares a single tool named [name] with [properties]/[required] so a
+  /// tool-calling model (Needle 3) can return structured values or a reply.
+  static String singleToolJson({
+    required String name,
+    required String description,
+    required Map<String, dynamic> properties,
+    List<String> required = const [],
+  }) {
+    final params = <String, dynamic>{
+      'type': 'object',
+      'properties': properties,
+      if (required.isNotEmpty) 'required': required,
+    };
+    return jsonEncode([
+      {'name': name, 'description': description, 'parameters': params}
+    ]);
+  }
+
+  /// Extracts the first tool call's arguments from a Needle envelope.
+  /// Returns null when the model refused (empty function_calls).
+  static Map<String, dynamic>? firstCallArguments(Map<String, dynamic>? env) {
+    if (env == null) return null;
+    final calls = env['function_calls'];
+    if (calls is List && calls.isNotEmpty) {
+      final c = calls.first;
+      if (c is Map) {
+        final args = c['arguments'];
+        if (args is Map) return Map<String, dynamic>.from(args);
+      }
     }
-    return _infer(
-      model,
-      systemPrompt:
-          'You are BuckMe intent parser. Return ONLY a JSON object with one '
-          'action (add_to_bucket, create_bucket, log_expense, summary), and '
-          'optional amount (number), bucket (string), note (string).',
+    return null;
+  }
+
+  static Map<String, dynamic>? _decodeEnvelope(String raw) {
+    try {
+      final v = jsonDecode(raw);
+      if (v is Map) return Map<String, dynamic>.from(v);
+    } catch (_) {}
+    return null;
+  }
+
+  /// Extracts a validated savings intent from free text using Needle 3.
+  /// Returns the tool arguments: {action, amount?, bucket?, note?} with one of
+  /// add_to_bucket / create_bucket / log_expense / summary, or null on refusal.
+  Future<Map<String, dynamic>?> extractSavingsIntent(String userMessage) async {
+    final tools = singleToolJson(
+      name: 'savings_intent',
+      description: 'Interpret a request about the user\'s savings buckets.',
+      properties: {
+        'action': {
+          'type': 'string',
+          'enum': ['add_to_bucket', 'create_bucket', 'log_expense', 'summary'],
+        },
+        'amount': {'type': 'number'},
+        'bucket': {'type': 'string'},
+        'note': {'type': 'string'},
+      },
+      required: ['action'],
+    );
+    final env = await completeJson(
+      systemPrompt: 'Convert the user request into a savings intent tool call.',
+      toolsJson: tools,
       input: userMessage,
       maxNewTokens: 256,
     );
+    return firstCallArguments(env);
   }
 
   /// OCR/field-extracts a receipt image with Mirage. Decodes the image file to
-  /// RGB bytes (plus dimensions) and runs vision, returning raw text; callers
-  /// map that to structured (unconfirmed) fields. Throws ModelUnavailableException
-  /// when the model isn't downloaded/download fails or the image can't be decoded.
+  /// RGB bytes (plus dimensions) and runs vision, returning the text lines the
+  /// model read from the image (joined with newlines). Throws
+  /// ModelUnavailableException when the model isn't downloaded/download fails
+  /// or the image can't be decoded.
   Future<String?> extractReceipt(String imagePath) async {
     final model = CactusModel.mirage;
     final ok = await ensureModel(model);
@@ -430,8 +479,7 @@ class ModelManager {
       throw ModelUnavailableException(
           model.displayName, 'could not decode image: $imagePath');
     }
-    return _inferDescribe(model, decoded.bytes, decoded.width, decoded.height,
-        'ocr');
+    return _inferDescribe(model, decoded.bytes, decoded.width, decoded.height);
   }
 
   /// Runs Mirage over pre-decoded RGB pixels for a receipt.
@@ -439,7 +487,6 @@ class ModelManager {
     Uint8List rgb, {
     required int width,
     required int height,
-    String options = 'ocr',
   }) async {
     final model = CactusModel.mirage;
     final ok = await ensureModel(model);
@@ -447,7 +494,7 @@ class ModelManager {
       throw ModelUnavailableException(
           model.displayName, await errorOf(model) ?? 'download failed');
     }
-    return _inferDescribe(model, rgb, width, height, options);
+    return _inferDescribe(model, rgb, width, height);
   }
 
   /// Offline transcription of a 16 kHz mono Float32 PCM buffer with Whistle.
@@ -464,7 +511,7 @@ class ModelManager {
           model.displayName, await errorOf(model) ?? 'download failed');
     }
     final bytes = await (await _weightFile(model)).readAsBytes();
-    return _serialized(() => Isolate.run(() {
+    final raw = await _serialized(() => Isolate.run(() {
           if (!CactusLib.loadModel(bytes)) return null;
           CactusLib.init();
           try {
@@ -478,6 +525,12 @@ class ModelManager {
             CactusLib.unload();
           }
         }));
+    if (raw == null) return null;
+    // Engine returns {"text": "...", "language": "...", ...}.
+    final env = _decodeEnvelope(raw);
+    final text = env?['text'];
+    if (text is String) return text;
+    return null;
   }
 
   /// Offline transcription of a WAV file path (assumed 16 kHz mono) with
@@ -497,14 +550,18 @@ class ModelManager {
 
   Future<String?> _infer(
     CactusModel model, {
-    required String systemPrompt,
+    String systemPrompt = '',
+    String toolsJson = '',
     required String input,
     int maxNewTokens = 256,
   }) async {
     final bytes = await (await _weightFile(model)).readAsBytes();
     return _serialized(() => Isolate.run(() {
           if (!CactusLib.loadModel(bytes)) return null;
-          final ok = CactusLib.init(systemPrompt: systemPrompt);
+          final ok = CactusLib.init(
+            systemPrompt: systemPrompt,
+            toolsJson: toolsJson,
+          );
           if (!ok) return null;
           try {
             return CactusLib.complete(input: input, maxNewTokens: maxNewTokens);
@@ -519,19 +576,40 @@ class ModelManager {
     Uint8List rgb,
     int width,
     int height,
-    String options,
   ) async {
     final bytes = await (await _weightFile(model)).readAsBytes();
+    // Mirage options are a JSON object; ask for the text section (OCR lines).
+    const options = '{"sections":["text"]}';
     return _serialized(() => Isolate.run(() {
           if (!CactusLib.loadModel(bytes)) return null;
           if (!CactusLib.init()) return null;
           try {
-            return CactusLib.describe(
+            final raw = CactusLib.describe(
               rgb,
               width,
               height,
               options: options,
             );
+            if (raw == null) return null;
+            final env = _decodeEnvelope(raw);
+            final text = env?['text'];
+            if (text is List) {
+              // Each item may be a string or {"text": "..."} / {"line": "..."}.
+              return text
+                  .map((e) {
+                    if (e is String) return e;
+                    if (e is Map) {
+                      for (final k in const ['text', 'line', 'value']) {
+                        if (e[k] is String) return e[k] as String;
+                      }
+                    }
+                    return '';
+                  })
+                  .where((s) => s.isNotEmpty)
+                  .join('\n');
+            }
+            if (text is String) return text;
+            return null;
           } finally {
             CactusLib.unload();
           }
