@@ -7,6 +7,7 @@
 // the chosen model is downloaded on demand from Settings.
 
 import 'dart:async';
+import 'dart:io' show File;
 
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:http/http.dart' as http;
@@ -273,11 +274,18 @@ class EdgeChatService {
     } catch (_) {}
   }
 
-  /// True when a model file for [m] is present on the device.
+  /// True when a model file for [m] is actually present on disk.
+  /// NOTE: FlutterEdgeAi.getModelPath() returns a *computed* path even when
+  /// nothing was downloaded ("not stat-ed"), so we must stat it ourselves.
   Future<bool> isInstalled(ChatModelOption m) async {
     try {
       final path = await FlutterEdgeAi.getModelPath(m.installName);
-      return path.isNotEmpty;
+      if (path.isEmpty) return false;
+      final f = File(path);
+      if (!await f.exists()) return false;
+      final len = await f.length();
+      // Guard against a half-written file: a real model is many MB.
+      return len > 1024 * 1024;
     } catch (_) {
       return false;
     }
@@ -372,6 +380,11 @@ class EdgeChatService {
           })
           .install();
       _progress[m.id] = 1;
+      // Confirm the file really landed before reporting success.
+      if (!await isInstalled(m)) {
+        _lastError = 'Download finished but the model file is missing.';
+        return false;
+      }
       await NotificationService.instance.show(
         title: '${m.displayName} ready',
         body: 'Download complete. It\'s ready for Ask BuckMe chat.',
@@ -389,14 +402,20 @@ class EdgeChatService {
     }
   }
 
-  /// Deletes a downloaded chat model.
+  /// Deletes a downloaded chat model. Tolerates "not found" so deleting a
+  /// model that was never downloaded doesn't surface an error.
   Future<bool> uninstall(ChatModelOption m) async {
     try {
       await FlutterEdgeAi.uninstallModel(m.installName);
       if (_selectedId == m.id) await clearSelection();
       return true;
     } catch (e) {
-      _lastError = e.toString();
+      final msg = e.toString();
+      if (msg.contains('Model not found')) {
+        if (_selectedId == m.id) await clearSelection();
+        return true;
+      }
+      _lastError = msg;
       return false;
     }
   }
