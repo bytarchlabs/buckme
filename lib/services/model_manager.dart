@@ -413,15 +413,19 @@ class ModelManager {
   }
 
   /// Extracts the first tool call's arguments from a Needle envelope.
-  /// Returns null when the model refused (empty function_calls).
+  /// Falls back to `suppressed_calls` (calls held back for low confidence) so
+  /// the caller can still see what the model understood. Returns null when the
+  /// model refused (both lists empty).
   static Map<String, dynamic>? firstCallArguments(Map<String, dynamic>? env) {
     if (env == null) return null;
-    final calls = env['function_calls'];
-    if (calls is List && calls.isNotEmpty) {
-      final c = calls.first;
-      if (c is Map) {
-        final args = c['arguments'];
-        if (args is Map) return Map<String, dynamic>.from(args);
+    for (final key in const ['function_calls', 'suppressed_calls']) {
+      final calls = env[key];
+      if (calls is List && calls.isNotEmpty) {
+        final c = calls.first;
+        if (c is Map) {
+          final args = c['arguments'];
+          if (args is Map) return Map<String, dynamic>.from(args);
+        }
       }
     }
     return null;

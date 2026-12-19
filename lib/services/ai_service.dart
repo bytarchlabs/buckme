@@ -129,7 +129,12 @@ class AiService {
       maxNewTokens: 128,
     );
     final args = ModelManager.firstCallArguments(env);
-    if (args == null) return null;
+    if (env == null) return null; // engine call failed: let caller fall back
+    if (args == null) {
+      // Model ran but refused / found no matching intent: still answer from
+      // the user's real data rather than erroring.
+      return _answerIntent('general', d);
+    }
     final intent = (args['intent'] ?? '').toString();
     final amount = args['amount'] is num
         ? (args['amount'] as num).toDouble()
