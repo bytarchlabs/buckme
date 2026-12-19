@@ -32,6 +32,7 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
   ReceiptScan? _scan;
   final Set<int> _selectedItems = {};
   final TextEditingController _amountCtrl = TextEditingController();
+  final TextEditingController _merchantCtrl = TextEditingController();
   String? _merchant;
   double? _totalOverride; // user-edited total (manual override)
 
@@ -49,6 +50,7 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
   @override
   void dispose() {
     _amountCtrl.dispose();
+    _merchantCtrl.dispose();
     super.dispose();
   }
 
@@ -130,6 +132,7 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
         _usedVision = usedVision;
         _scan = scan;
         _merchant = scan.merchant;
+        _merchantCtrl.text = scan.merchant ?? '';
         _category = guessReceiptCategory(scan.lines);
         _selectedItems
           ..clear()
@@ -546,7 +549,7 @@ class _ScanReceiptScreenState extends State<ScanReceiptScreen> {
           const Text('Merchant', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
           const SizedBox(height: 4),
           TextField(
-            controller: TextEditingController(text: _merchant ?? ''),
+            controller: _merchantCtrl,
             style: const TextStyle(color: AppTheme.textDark, fontSize: 14),
             decoration: const InputDecoration(
               hintText: 'Merchant name',

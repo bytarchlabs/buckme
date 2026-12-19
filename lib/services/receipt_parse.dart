@@ -62,6 +62,7 @@ ReceiptScan parseReceiptLines(List<String> rawLines, {String rawText = ''}) {
   double? total;
   String? date;
   String? merchant;
+  bool _totalWasGrand = false;
   final items = <ReceiptItem>[];
 
   for (final line in lines) {
@@ -78,13 +79,17 @@ ReceiptScan parseReceiptLines(List<String> rawLines, {String rawText = ''}) {
     final isTotalLine = _totalWords.any((w) => lower.contains(w));
 
     if (isTotalLine) {
-      // Track the largest total-ish number; the grand total wins over tax.
-      if (price != null && (lower.contains('total') || total == null)) {
-        if (lower.contains('total') && !lower.contains('subtotal')) {
+      final isGrand =
+          lower.contains('total') && !lower.contains('subtotal') && !lower.contains('sub total');
+      if (price != null && isGrand) {
+        // A later "TOTAL" line beats an earlier tax/cash line.
+        if (total == null || !_totalWasGrand) {
           total = price;
-        } else if (total == null) {
-          total = price;
+          _totalWasGrand = true;
         }
+      } else if (price != null && total == null && !_totalWasGrand) {
+        // Remember a tax/subtotal amount only as a last resort.
+        total = price;
       }
       continue;
     }
