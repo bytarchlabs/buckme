@@ -99,6 +99,12 @@ class AiService {
       );
       final local = await _askOnDevice(question, d);
       if (local != null) {
+        yield AiAnswer(
+          text: '',
+          onDevice: true,
+          confidence: local.confidence,
+          tools: local.tools,
+        );
         yield local;
         return;
       }
