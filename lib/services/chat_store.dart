@@ -98,7 +98,6 @@ class ChatStore extends ChangeNotifier {
       'Hey! I\'m BuckMe. Ask me about your spending, savings or goals.';
 
   final List<ChatMessage> _messages = [];
-  bool _loaded = false;
   bool _busy = false;
   bool _screenVisible = false;
   bool _appResumed = true;
@@ -136,7 +135,6 @@ class ChatStore extends ChangeNotifier {
         timestamp: DateTime.now().millisecondsSinceEpoch,
       ));
     }
-    _loaded = true;
     notifyListeners();
   }
 

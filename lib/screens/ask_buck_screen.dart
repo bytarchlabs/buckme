@@ -283,13 +283,13 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
                           style: const TextStyle(color: AppTheme.textDark),
                           textInputAction: TextInputAction.send,
                           onSubmitted: (_) => _send(),
-                          decoration: InputDecoration(
+                          decoration: const InputDecoration(
                             hintText: 'Ask about your money…',
-                            hintStyle: const TextStyle(color: AppTheme.textMuted),
+                            hintStyle: TextStyle(color: AppTheme.textMuted),
                             filled: true,
                             fillColor: AppTheme.card,
-                            border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(22)), borderSide: BorderSide.none),
-                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(22)), borderSide: BorderSide.none),
+                            contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                           ),
                         ),
                       ),
