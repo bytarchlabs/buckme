@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
+import 'package:buckme_savings/services/local_tools.dart';
 import 'package:buckme_savings/services/model_manager.dart';
 
 /// One step the assistant took, shown in the chat like an agent trace
@@ -233,210 +234,229 @@ class AiService {
     );
   }
 
-  /// Classifies the question with Needle 3 and answers from [d]. Returns null
-  /// if the model refused or the call failed (caller falls back to cloud).
+  /// Asks Needle 3 to pick and fill one or more local tools for [question],
+  /// runs them against [d], and composes an answer from the real data.
+  /// Returns null if the engine call failed (caller falls back to cloud).
   static Future<AiAnswer?> _askOnDevice(String question, AppData d) async {
-    final tools = ModelManager.singleToolJson(
-      name: 'answer_question',
-      description: 'Classify a question about the user\'s money so BuckMe can answer it.',
-      properties: {
-        'intent': {
-          'type': 'string',
-          'enum': [
-            'spending_this_month',
-            'afford',
-            'cut_back',
-            'goal_eta',
-            'balance',
-            'savings',
-            'general',
-          ],
-        },
-        'amount': {'type': 'number'},
-        'category': {'type': 'string'},
-        'note': {'type': 'string'},
-      },
-      required: ['intent'],
-    );
+    final tools = LocalTools.schemas();
     final env = await ModelManager.instance.completeJson(
-      systemPrompt: 'Pick the intent that best matches the user\'s question. '
-          'Use "afford" for "can I afford X" and fill amount with the price. '
-          'Use "goal_eta" for "how long until my goal".',
-      toolsJson: tools,
+      systemPrompt: 'You are BuckMe. Choose the tool that answers the user\'s '
+          'question about their money. Pick every tool needed, and fill each '
+          'argument from what the user said. If the question asks about '
+          'spending by category or period, pass those. Use afford_check for '
+          '"can I afford N".',
+      toolsJson: jsonEncode(tools),
       input: question,
-      maxNewTokens: 128,
+      maxNewTokens: 256,
     );
     if (env == null) return null; // engine call failed: let caller fall back
 
     final confidence = env['confidence'] is num
         ? (env['confidence'] as num).toDouble()
         : null;
-    final args = ModelManager.firstCallArguments(env);
-    final traceName = _firstCallName(env) ?? 'answer_question';
-    if (args == null) {
-      // Model ran but refused / found no matching intent: still answer from
-      // the user's real data rather than erroring.
-      final text = _answerIntent('general', d);
+    final calls = _allCalls(env);
+
+    if (calls.isEmpty) {
+      // Model refused / no matching tool: answer from a general summary.
+      final res = await LocalTools.execute('get_summary', {}, d);
       return AiAnswer(
-        text: text,
+        text: 'Here\'s your money snapshot: ${res.summary}.',
         onDevice: true,
         confidence: confidence,
         tools: [
           ToolTrace(
-            name: traceName,
-            result: 'No matching intent; using general summary',
-            note: 'Needle 3 · on-device',
-          ),
-          ToolTrace(
-            name: 'local_data.read',
-            result: 'balances, transactions, goal',
-            note: 'SQLite/preferences',
+            name: 'get_summary',
+            result: res.summary,
+            note: 'Local data',
           ),
         ],
       );
     }
-    final intent = (args['intent'] ?? '').toString();
-    final amount = args['amount'] is num
-        ? (args['amount'] as num).toDouble()
-        : double.tryParse((args['amount'] ?? '').toString());
-    final answer = _answerIntent(intent, d,
-        amount: amount, question: question);
+
+    // Execute each tool call the model made, collecting traces and data.
+    final results = <ToolResult>[];
+    final traces = <ToolTrace>[];
+    for (final call in calls.take(4)) {
+      final res = await LocalTools.execute(call.name, call.arguments, d);
+      results.add(res);
+      traces.add(ToolTrace(
+        name: res.name,
+        arguments: res.arguments,
+        result: res.summary,
+        note: 'Needle 3 · on-device',
+      ));
+    }
+
+    final text = _composeAnswer(calls, results, d, question);
     return AiAnswer(
-      text: answer,
+      text: text,
       onDevice: true,
       confidence: confidence,
-      tools: [
-        ToolTrace(
-          name: traceName,
-          arguments: args,
-          result: 'intent=$intent${amount != null ? ', amount=${amount.toStringAsFixed(2)}' : ''}',
-          note: 'Needle 3 · on-device',
-        ),
-        ToolTrace(
-          name: _intentDataTool(intent),
-          result: _intentDataSummary(intent, d),
-          note: 'Local data',
-        ),
-      ],
+      tools: traces,
     );
   }
 
-  static String? _firstCallName(Map<String, dynamic>? env) {
-    if (env == null) return null;
+  /// Extracts every call from `function_calls` (falling back to
+  /// `suppressed_calls`) in the Needle envelope.
+  static List<ToolCall> _allCalls(Map<String, dynamic>? env) {
+    if (env == null) return const [];
     for (final key in const ['function_calls', 'suppressed_calls']) {
-      final calls = env[key];
-      if (calls is List && calls.isNotEmpty) {
-        final c = calls.first;
-        if (c is Map && c['name'] is String) return c['name'] as String;
+      final list = env[key];
+      if (list is List && list.isNotEmpty) {
+        final out = <ToolCall>[];
+        for (final c in list) {
+          if (c is Map && c['name'] is String) {
+            final args = c['arguments'];
+            out.add(ToolCall(
+              c['name'] as String,
+              args is Map ? Map<String, dynamic>.from(args) : <String, dynamic>{},
+            ));
+          }
+        }
+        if (out.isNotEmpty) return out;
       }
     }
-    return null;
+    return const [];
   }
 
-  static String _intentDataTool(String intent) {
-    switch (intent) {
-      case 'spending_this_month':
-      case 'cut_back':
-        return 'local_data.transactions';
-      case 'afford':
-        return 'local_data.checking_balance';
-      case 'goal_eta':
-        return 'local_data.savings_goal';
-      case 'balance':
-      case 'savings':
-      default:
-        return 'local_data.summary';
+  /// Builds a friendly, data-backed sentence (or a few) from the tool results.
+  static String _composeAnswer(
+    List<ToolCall> calls,
+    List<ToolResult> results,
+    AppData d,
+    String question,
+  ) {
+    final lines = <String>[];
+    for (final r in results) {
+      lines.add(_sentenceFor(r, d, question));
     }
+    return lines.join(' ');
   }
 
-  static String _intentDataSummary(String intent, AppData d) {
-    switch (intent) {
-      case 'spending_this_month':
-      case 'cut_back':
-        return '${d.transactions.length} tx, spent this month '
-            '\$${d.spentThisMonth.toStringAsFixed(2)}';
-      case 'afford':
-        return 'checking \$${d.checkingBalance.toStringAsFixed(2)}';
-      case 'goal_eta':
-        return 'goal \$${d.savingsGoal.toStringAsFixed(2)}, saved '
-            '\$${d.totalSaved.toStringAsFixed(2)}';
-      default:
-        return 'checking \$${d.checkingBalance.toStringAsFixed(2)}, savings '
-            '\$${d.savingsBalance.toStringAsFixed(2)}';
-    }
-  }
-
-  static String _answerIntent(
-    String intent,
-    AppData d, {
-    double? amount,
-    String question = '',
-  }) {
-    final checking = d.checkingBalance;
-    final savings = d.savingsBalance;
-    switch (intent) {
-      case 'spending_this_month':
-        final spent = d.spentThisMonth;
-        final byCat = <String, double>{};
-        for (final t in d.transactions.where((t) => !t.positive)) {
-          byCat[t.category] = (byCat[t.category] ?? 0) + t.amount.abs();
+  static String _sentenceFor(ToolResult r, AppData d, String question) {
+    switch (r.name) {
+      case 'get_spending':
+        final total = (r.data['total'] as num?)?.toDouble() ?? 0;
+        final period = r.data['period'] == 'this_month' ? 'this month' : 'all time';
+        final cat = r.data['category'] as String?;
+        final byCat = r.data['by_category'];
+        String topText = '';
+        if (byCat is Map && byCat.isNotEmpty) {
+          final entries = byCat.entries
+              .map((e) => MapEntry(e.key.toString(), (e.value as num).toDouble()))
+              .toList()
+            ..sort((a, b) => b.value.compareTo(a.value));
+          topText = ' Top category: ${entries.first.key} '
+              '(\$${entries.first.value.toStringAsFixed(2)}).';
         }
-        final top = byCat.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-        final topText = top.isEmpty
-            ? ''
-            : ' Top category: ${top.first.key} (\$${top.first.value.toStringAsFixed(2)}).';
-        return 'You\'ve spent \$${spent.toStringAsFixed(2)} this month.$topText';
-      case 'afford':
-        final goal = amount ?? _priceFromText(question) ?? 0;
-        if (goal <= 0) {
-          return 'Tell me the price and I\'ll check whether you can afford it. '
-              'You currently have \$${checking.toStringAsFixed(2)} in checking.';
+        if (cat != null && cat.isNotEmpty) {
+          return 'You spent \$${total.toStringAsFixed(2)} on $cat $period.';
         }
-        if (checking >= goal) {
+        return 'You\'ve spent \$${total.toStringAsFixed(2)} $period.$topText';
+      case 'get_balances':
+        return 'Checking: \$${d.checkingBalance.toStringAsFixed(2)}. '
+            'Family savings: \$${d.savingsBalance.toStringAsFixed(2)}. '
+            'Savings goal: \$${d.savingsGoal.toStringAsFixed(2)}. '
+            'You\'re on a ${d.streakDays}-day saving streak.';
+      case 'get_goal':
+        final goal = (r.data['goal'] as num?)?.toDouble() ?? 0;
+        final saved = (r.data['saved'] as num?)?.toDouble() ?? 0;
+        final pct = (r.data['percent'] as num?)?.toDouble() ?? 0;
+        final remaining = (r.data['remaining'] as num?)?.toDouble() ?? 0;
+        if (goal <= 0) return 'You haven\'t set a savings goal yet.';
+        if (saved >= goal) {
+          return 'You\'ve hit your \$${goal.toStringAsFixed(0)} goal!';
+        }
+        return 'You\'ve saved \$${saved.toStringAsFixed(2)} of your '
+            '\$${goal.toStringAsFixed(0)} goal (${pct.toStringAsFixed(0)}%), '
+            '\$${remaining.toStringAsFixed(2)} to go.';
+      case 'afford_check':
+        final amount = (r.data['amount'] as num?)?.toDouble() ?? 0;
+        final can = r.data['can_afford'] == true;
+        final checking = (r.data['checking'] as num?)?.toDouble() ?? 0;
+        if (amount <= 0) {
+          return 'Tell me the price and I\'ll check. You have '
+              '\$${checking.toStringAsFixed(2)} in checking.';
+        }
+        if (can) {
           return 'Yes: \$${checking.toStringAsFixed(2)} in checking covers '
-              '\$${goal.toStringAsFixed(2)}, leaving '
-              '\$${(checking - goal).toStringAsFixed(2)}.';
+              '\$${amount.toStringAsFixed(2)}, leaving '
+              '\$${(checking - amount).toStringAsFixed(2)}.';
         }
-        final gap = goal - checking;
+        final gap = (r.data['shortfall'] as num?)?.toDouble() ?? (amount - checking);
         return 'Not yet: you have \$${checking.toStringAsFixed(2)} in checking, '
             'so you\'re \$${gap.toStringAsFixed(2)} short of '
-            '\$${goal.toStringAsFixed(2)}.';
-      case 'cut_back':
-        final byCat = <String, double>{};
-        for (final t in d.transactions.where((t) => !t.positive)) {
-          byCat[t.category] = (byCat[t.category] ?? 0) + t.amount.abs();
+            '\$${amount.toStringAsFixed(2)}.';
+      case 'get_budgets':
+        final budgets = r.data['budgets'];
+        if (budgets is Map && budgets.isNotEmpty) {
+          final under = <String>[];
+          final over = <String>[];
+          budgets.forEach((k, v) {
+            final m = v as Map;
+            final budget = (m['budget'] as num?)?.toDouble() ?? 0;
+            final spent = (m['spent'] as num?)?.toDouble() ?? 0;
+            if (spent > budget && budget > 0) {
+              over.add('$k over by \$${(spent - budget).toStringAsFixed(2)}');
+            } else {
+              under.add('$k \$${(budget - spent).toStringAsFixed(2)} left');
+            }
+          });
+          return 'Budgets: ${under.join(', ')}'
+              '${over.isNotEmpty ? '. Over budget: ${over.join(', ')}' : ''}.';
         }
-        if (byCat.isEmpty) {
-          return 'No spending logged yet. Add a few expenses and I\'ll spot '
-              'where you can cut back.';
+        return 'You haven\'t set any category budgets yet.';
+      case 'list_transactions':
+        final tx = r.data['transactions'];
+        if (tx is List && tx.isNotEmpty) {
+          final parts = tx.map((t) => '${t['title']} '
+              '${t['positive'] == true ? '+' : '-'}'
+              '\$${(t['amount'] as num).toStringAsFixed(2)}').join(', ');
+          return 'Recent transactions: $parts.';
         }
-        final top = byCat.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
-        return 'Your biggest spend is ${top.first.key} at '
-            '\$${top.first.value.toStringAsFixed(2)} this month. Trimming 10% '
-            'there would save about \$${(top.first.value * 0.10).toStringAsFixed(2)}.';
-      case 'goal_eta':
-        final goal = d.savingsGoal;
-        final current = d.totalSaved;
-        if (goal <= 0) return 'You haven\'t set a savings goal yet.';
-        if (current >= goal) {
-          return 'You\'ve hit your \$${goal.toStringAsFixed(0)} goal! ';
+        return 'No matching transactions.';
+      case 'get_wishlist':
+        final items = r.data['items'];
+        if (items is List && items.isNotEmpty) {
+          final parts = items.map((w) => '${w['title']} '
+              '\$${(w['price'] as num).toStringAsFixed(2)}').join(', ');
+          return 'On your wishlist: $parts.';
         }
-        final remaining = goal - current;
-        return 'You have \$${current.toStringAsFixed(2)} toward your '
-            '\$${goal.toStringAsFixed(0)} goal, \$${remaining.toStringAsFixed(2)} to go.';
-      case 'balance':
-        return 'Checking: \$${checking.toStringAsFixed(2)}. '
-            'Family savings: \$${savings.toStringAsFixed(2)}. '
-            'Savings goal: \$${d.savingsGoal.toStringAsFixed(2)}.';
-      case 'savings':
-        return 'You have \$${savings.toStringAsFixed(2)} in family savings and '
-            '\$${d.roundUpPot.toStringAsFixed(2)} in your round-up pot. '
-            'You\'re on a ${d.streakDays}-day saving streak.';
+        return 'Your wishlist is empty.';
+      case 'get_recurring':
+        final items = r.data['items'];
+        if (items is List && items.isNotEmpty) {
+          final parts = items.map((x) => '${x['title']} '
+              '\$${(x['amount'] as num).toStringAsFixed(2)} due ${x['next_due']}').join(', ');
+          return 'Recurring bills: $parts.';
+        }
+        return 'No recurring bills set.';
+      case 'get_commute':
+        final trips = r.data['trips'] as int? ?? 0;
+        final cost = (r.data['total_cost'] as num?)?.toDouble() ?? 0;
+        final mins = (r.data['total_minutes'] as num?)?.toDouble() ?? 0;
+        return 'Commuting: $trips trips, \$${cost.toStringAsFixed(2)} total '
+            'and ${mins.toStringAsFixed(0)} minutes.';
+      case 'get_challenges':
+        final items = r.data['items'];
+        if (items is List && items.isNotEmpty) {
+          final parts = items.map((c) => '${c['title']} '
+              '(target \$${(c['target'] as num).toStringAsFixed(0)})').join(', ');
+          return 'Challenges: $parts.';
+        }
+        return 'No challenges are active.';
+      case 'get_pledges':
+        final items = r.data['items'];
+        if (items is List && items.isNotEmpty) {
+          final parts = items.map((p) => '${p['name']} gave '
+              '\$${(p['given'] as num).toStringAsFixed(2)} of '
+              '\$${(p['pledged'] as num).toStringAsFixed(2)}').join(', ');
+          return 'Family pledges: $parts.';
+        }
+        return 'No family pledges yet.';
+      case 'get_summary':
       default:
-        return 'Checking: \$${checking.toStringAsFixed(2)}, savings: '
-            '\$${savings.toStringAsFixed(2)}, spent this month: '
-            '\$${d.spentThisMonth.toStringAsFixed(2)}. Ask me about your '
-            'spending, savings or goals.';
+        return 'Here\'s your snapshot: ${r.summary}.';
     }
   }
 
