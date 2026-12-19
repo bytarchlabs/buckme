@@ -8,7 +8,6 @@
 import 'dart:async';
 
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
-import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// A small local chat model a user can install. Sizes are the pinned file size.
@@ -21,7 +20,6 @@ class ChatModelOption {
     required this.modelType,
     required this.fileName,
     required this.url,
-    required this.catalogVariant,
   });
 
   /// Stable key stored in preferences when the user picks this model.
@@ -32,9 +30,6 @@ class ChatModelOption {
   final ModelType modelType;
   final String fileName;
   final String url;
-
-  /// Catalog variant to install (preferred: pins commit + validates size).
-  final Object? catalogVariant;
 
   /// Literal catalog id used to check installation without loading the model.
   String get installName => fileName;
@@ -60,7 +55,6 @@ class EdgeChatService {
       url: 'https://huggingface.co/litert-community/Qwen3-0.6B/resolve/'
           'e6687177e00897731e7716267eebd4eba0dde7c2/'
           'Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm',
-      catalogVariant: _CatalogIds.qwen3,
     ),
     ChatModelOption(
       id: 'lfm2_5_230m',
@@ -73,7 +67,6 @@ class EdgeChatService {
       url: 'https://huggingface.co/litert-community/LFM2.5-230M/resolve/'
           '58f0603b4576964013c87bbd75124a358d48cd44/'
           'LFM2.5-230M_int4.litertlm',
-      catalogVariant: _CatalogIds.lfm2,
     ),
     ChatModelOption(
       id: 'functiongemma_270m',
@@ -85,11 +78,9 @@ class EdgeChatService {
       url: 'https://huggingface.co/sasha-denisov/function-gemma-270M-it/resolve/'
           '5576af584d75618cdf0cd07b5e79c6fd9ac0ace5/'
           'functiongemma-270M-it.litertlm',
-      catalogVariant: _CatalogIds.functionGemma,
     ),
   ];
 
-  bool _initialized = false;
   Future<void>? _initFuture;
   String? _selectedId;
   String? _lastError;
@@ -139,7 +130,7 @@ class EdgeChatService {
   Future<bool> isInstalled(ChatModelOption m) async {
     try {
       final path = await FlutterEdgeAi.getModelPath(m.installName);
-      return path != null && path.isNotEmpty;
+      return path.isNotEmpty;
     } catch (_) {
       return false;
     }
@@ -171,7 +162,7 @@ class EdgeChatService {
       );
       await install
           .withProgress((p) {
-            final v = (p is num ? p.toDouble() : 0).clamp(0.0, 100.0);
+            final v = p.clamp(0.0, 100.0).toDouble();
             _progress[m.id] = v / 100;
             onProgress?.call(v / 100);
           })
@@ -227,10 +218,3 @@ class EdgeChatService {
   }
 }
 
-/// Marker for catalog variant ids (kept as strings to avoid depending on
-/// generated catalog constant names at compile time).
-class _CatalogIds {
-  static const qwen3 = 'qwen3_0_6b.dynamicInt4';
-  static const lfm2 = 'lfm2_5_230m.int4';
-  static const functionGemma = 'functiongemma270mIt.generic';
-}
