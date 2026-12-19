@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/ai_service.dart';
 import 'package:buckme_savings/services/chat_store.dart';
@@ -18,7 +19,9 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
   final _controller = TextEditingController();
   final _scroll = ScrollController();
   final ChatStore _store = ChatStore.instance;
+  final FocusNode _inputFocus = FocusNode();
   bool _recording = false;
+  bool _useTools = true; // toggle: tools on vs pure chat
 
   Future<void> _toggleMic() async {
     if (_store.busy) return;
@@ -69,6 +72,7 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
     _store.setScreenVisible(false);
     WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
+    _inputFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -82,8 +86,7 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
     final question = (text ?? _controller.text).trim();
     if (question.isEmpty || _store.busy) return;
     _controller.clear();
-    // The store owns the request so it keeps running if the user leaves.
-    await _store.send(question);
+    await _store.send(question, useTools: _useTools);
   }
 
   Future<void> _openModelPicker() async {
@@ -103,10 +106,8 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
         backgroundColor: AppTheme.card,
         title: const Text('Clear chat?',
             style: TextStyle(color: AppTheme.textDark, fontSize: 17)),
-        content: const Text(
-          'This deletes the conversation. BuckMe will start fresh.',
-          style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
-        ),
+        content: const Text('This deletes the conversation. BuckMe will start fresh.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -128,215 +129,436 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppTheme.bg,
-      body: SafeArea(
-        child: ListenableBuilder(
-          listenable: _store,
-          builder: (context, _) {
-            final messages = _store.messages;
-            _scrollToEnd();
-            return Column(
-              children: [
-                Row(
+      body: Column(
+        children: [
+          _buildTopBar(),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: _store,
+              builder: (context, _) {
+                final messages = _store.messages;
+                _scrollToEnd();
+                if (messages.length <= 1 && !_store.busy) {
+                  return _buildWelcome();
+                }
+                return ListView.builder(
+                  controller: _scroll,
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                  itemCount: messages.length + (_store.busy ? 1 : 0),
+                  itemBuilder: (_, i) => _buildItem(i, messages),
+                );
+              },
+            ),
+          ),
+          _buildComposer(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppTheme.bg,
+        border: Border(bottom: BorderSide(color: Color(0x14FFFFFF))),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+          child: Row(
+            children: [
+              IconButton(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.arrow_back_ios_new,
+                    color: AppTheme.textDark, size: 20),
+              ),
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF9333EA), Color(0xFF6B21A8)],
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.auto_awesome,
+                    color: Colors.white, size: 18),
+              ),
+              const SizedBox(width: 10),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    IconButton(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
-                    ),
-                    Container(
-                      width: 38, height: 38,
-                      decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
-                      child: const Icon(Icons.smart_toy_outlined, color: AppTheme.primary, size: 20),
-                    ),
-                    const SizedBox(width: 10),
-                    const Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Ask BuckMe', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
-                          Text('AI savings coach', style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
-                        ],
-                      ),
-                    ),
-                    if (_store.hasConversation)
-                      IconButton(
-                        tooltip: 'Clear chat',
-                        onPressed: _store.busy ? null : _clearChat,
-                        icon: const Icon(Icons.delete_sweep_outlined, color: AppTheme.textMuted, size: 20),
-                      ),
-                    TextButton.icon(
-                      onPressed: _openModelPicker,
-                      icon: const Icon(Icons.smart_toy_outlined, size: 15),
-                      label: Text(
-                        EdgeChatService.instance.selectedModel?.displayName ?? 'Pick model',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      style: TextButton.styleFrom(
-                        foregroundColor: AppTheme.primary,
-                        minimumSize: const Size(0, 32),
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pushNamed(context, '/settings'),
-                      icon: const Icon(Icons.settings_outlined, color: AppTheme.textMuted, size: 20),
-                    ),
+                    Text('BuckMe',
+                        style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                            color: AppTheme.textDark)),
+                    Text('AI savings coach',
+                        style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
                   ],
                 ),
-                const Divider(height: 1, color: Color(0x14FFFFFF)),
-                Expanded(
-                  child: ListView.builder(
-                    controller: _scroll,
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                    itemCount: messages.length + (_store.busy ? 1 : 0),
-                    itemBuilder: (_, i) {
-                      if (i == messages.length) {
-                        return const Padding(
-                          padding: EdgeInsets.all(12),
-                          child: Row(
-                            children: [
-                              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary)),
-                              SizedBox(width: 10),
-                              Text('BuckMe is thinking…', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                            ],
-                          ),
-                        );
-                      }
-                      final m = messages[i];
-                      final isStreamingLast = _store.busy && i == messages.length - 1 && !m.fromUser;
-                      if (m.fromUser) {
-                        return Align(
-                          alignment: Alignment.centerRight,
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 12),
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                            constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
-                            decoration: const BoxDecoration(
-                              color: AppTheme.primary,
-                              borderRadius: BorderRadius.only(
-                                topLeft: Radius.circular(16),
-                                topRight: Radius.circular(4),
-                                bottomLeft: Radius.circular(16),
-                                bottomRight: Radius.circular(16),
-                              ),
-                            ),
-                            child: Text(
-                              m.text,
-                              style: const TextStyle(color: AppTheme.textDark, fontSize: 14, height: 1.4),
-                            ),
-                          ),
-                        );
-                      }
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (m.tools.isNotEmpty) ...[
-                            _ToolTraceList(tools: m.tools),
-                            const SizedBox(height: 6),
-                          ],
-                          if (m.text.isNotEmpty || !isStreamingLast)
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: Container(
-                                margin: const EdgeInsets.only(bottom: 12),
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                                constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
-                                decoration: BoxDecoration(
-                                  color: m.error ? const Color(0x33FF5252) : AppTheme.card,
-                                  borderRadius: const BorderRadius.only(
-                                    topLeft: Radius.circular(4),
-                                    topRight: Radius.circular(16),
-                                    bottomLeft: Radius.circular(16),
-                                    bottomRight: Radius.circular(16),
-                                  ),
-                                ),
-                                child: Text(
-                                  m.text,
-                                  style: const TextStyle(color: AppTheme.textDark, fontSize: 14, height: 1.4),
-                                ),
-                              ),
-                            ),
-                          if (isStreamingLast && m.text.isEmpty)
-                            const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: Row(
-                                children: [
-                                  SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary)),
-                                  SizedBox(width: 10),
-                                  Text('Thinking…', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                                ],
-                              ),
-                            ),
-                          if (m.confidence != null)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: Text(
-                                'confidence ${(m.confidence! * 100).toStringAsFixed(0)}%',
-                                style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
-                              ),
-                            ),
-                        ],
-                      );
-                    },
-                  ),
-                ),
-                if (messages.length <= 1 || !_store.hasConversation)
-                  SizedBox(
-                    height: 44,
-                    child: ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      children: _suggestions.map((s) {
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ActionChip(
-                            backgroundColor: AppTheme.card,
-                            label: Text(s, style: const TextStyle(color: AppTheme.primary, fontSize: 11)),
-                            onPressed: _store.busy ? null : () => _send(s),
-                          ),
-                        );
-                      }).toList(),
+              ),
+              // Tools toggle
+              InkWell(
+                onTap: () => setState(() => _useTools = !_useTools),
+                borderRadius: BorderRadius.circular(20),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: _useTools
+                        ? AppTheme.primary.withValues(alpha: 0.18)
+                        : AppTheme.card,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: _useTools
+                          ? AppTheme.primary.withValues(alpha: 0.6)
+                          : AppTheme.locked,
                     ),
                   ),
-                const SizedBox(height: 8),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
                   child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _controller,
-                          style: const TextStyle(color: AppTheme.textDark),
-                          textInputAction: TextInputAction.send,
-                          onSubmitted: (_) => _send(),
-                          decoration: const InputDecoration(
-                            hintText: 'Ask about your money…',
-                            hintStyle: TextStyle(color: AppTheme.textMuted),
-                            filled: true,
-                            fillColor: AppTheme.card,
-                            border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(22)), borderSide: BorderSide.none),
-                            contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          ),
-                        ),
+                      Icon(
+                        _useTools ? Icons.build_circle_outlined : Icons.chat_bubble_outline,
+                        size: 14,
+                        color: _useTools ? AppTheme.primary : AppTheme.textMuted,
                       ),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        tooltip: _recording ? 'Stop and transcribe' : 'Voice input',
-                        onPressed: _store.busy ? null : _toggleMic,
-                        icon: Icon(
-                          _recording ? Icons.stop_circle : Icons.mic_none,
-                          color: _recording ? AppTheme.warning : AppTheme.primary,
+                      const SizedBox(width: 5),
+                      Text(
+                        _useTools ? 'Tools on' : 'Chat only',
+                        style: TextStyle(
+                          color: _useTools ? AppTheme.primary : AppTheme.textMuted,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
                         ),
-                      ),
-                      IconButton(
-                        onPressed: _store.busy ? null : () => _send(),
-                        icon: const Icon(Icons.send, color: AppTheme.primary),
                       ),
                     ],
                   ),
                 ),
+              ),
+              const SizedBox(width: 2),
+              IconButton(
+                tooltip: 'Clear chat',
+                onPressed: _store.hasConversation && !_store.busy ? _clearChat : null,
+                icon: const Icon(Icons.delete_sweep_outlined,
+                    color: AppTheme.textMuted, size: 19),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWelcome() {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 28),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF9333EA), Color(0xFF6B21A8)],
+                ),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: const Icon(Icons.auto_awesome, color: Colors.white, size: 30),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'Hey, I\'m BuckMe.',
+              style: TextStyle(
+                  color: AppTheme.textDark,
+                  fontSize: 22,
+                  fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Your private savings coach. Ask me about your spending,\n'
+              'savings, goals — or just chat.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: AppTheme.textMuted, fontSize: 13, height: 1.5),
+            ),
+            const SizedBox(height: 26),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.center,
+              children: _suggestions
+                  .map((s) => ActionChip(
+                        label: Text(s,
+                            style: const TextStyle(
+                                color: AppTheme.textDark, fontSize: 12)),
+                        backgroundColor: AppTheme.card,
+                        side: BorderSide(
+                            color: AppTheme.primary.withValues(alpha: 0.25)),
+                        onPressed: () => _send(s),
+                      ))
+                  .toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildItem(int i, List<ChatMessage> messages) {
+    if (i == messages.length) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 18),
+        child: Row(
+          children: [
+            SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2, color: AppTheme.primary)),
+            SizedBox(width: 12),
+            Text('BuckMe is thinking…',
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+          ],
+        ),
+      );
+    }
+    final m = messages[i];
+    if (m.fromUser) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          margin: const EdgeInsets.only(bottom: 18),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          constraints:
+              BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
+          decoration: BoxDecoration(
+            color: AppTheme.primary,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(18),
+              topRight: Radius.circular(18),
+              bottomLeft: Radius.circular(18),
+              bottomRight: Radius.circular(4),
+            ),
+          ),
+          child: Text(m.text,
+              style: const TextStyle(
+                  color: AppTheme.textDark, fontSize: 14, height: 1.45)),
+        ),
+      );
+    }
+    final isStreamingLast = _store.busy && i == messages.length - 1;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 18),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 28,
+            height: 28,
+            decoration: BoxDecoration(
+              gradient: const LinearGradient(
+                colors: [Color(0xFF9333EA), Color(0xFF6B21A8)],
+              ),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: const Icon(Icons.auto_awesome, color: Colors.white, size: 15),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (m.tools.isNotEmpty) ...[
+                  _ToolTraceList(tools: m.tools),
+                  const SizedBox(height: 8),
+                ],
+                if (m.text.isNotEmpty)
+                  MarkdownBody(
+                    data: m.text,
+                    styleSheet: _markdownStyle,
+                  ),
+                if (isStreamingLast && m.text.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: AppTheme.primary)),
+                        SizedBox(width: 10),
+                        Text('Thinking…',
+                            style: TextStyle(
+                                color: AppTheme.textMuted, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                if (m.confidence != null && !isStreamingLast)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      'confidence ${(m.confidence! * 100).toStringAsFixed(0)}%',
+                      style: const TextStyle(
+                          color: AppTheme.textMuted, fontSize: 10),
+                    ),
+                  ),
               ],
-            );
-          },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  MarkdownStyleSheet get _markdownStyle => MarkdownStyleSheet(
+        p: const TextStyle(
+            color: AppTheme.textDark, fontSize: 14, height: 1.5),
+        h1: const TextStyle(
+            color: AppTheme.textDark, fontSize: 18, fontWeight: FontWeight.bold),
+        h2: const TextStyle(
+            color: AppTheme.textDark, fontSize: 16, fontWeight: FontWeight.bold),
+        h3: const TextStyle(
+            color: AppTheme.textDark, fontSize: 15, fontWeight: FontWeight.bold),
+        strong: const TextStyle(
+            color: AppTheme.textDark, fontWeight: FontWeight.bold),
+        em: const TextStyle(color: AppTheme.textDark, fontStyle: FontStyle.italic),
+        code: const TextStyle(
+            color: AppTheme.primary,
+            fontFamily: 'monospace',
+            fontSize: 12,
+            backgroundColor: Color(0x14FFFFFF)),
+        codeblockDecoration: BoxDecoration(
+          color: AppTheme.card,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        listBullet: const TextStyle(color: AppTheme.primary, fontSize: 14),
+        blockquoteDecoration: BoxDecoration(
+          color: AppTheme.card,
+          borderRadius: BorderRadius.circular(8),
+          border: Border(
+            left: BorderSide(color: AppTheme.primary, width: 3),
+          ),
+        ),
+        a: const TextStyle(color: AppTheme.primary),
+      );
+
+  Widget _buildComposer() {
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppTheme.bg,
+        border: Border(top: BorderSide(color: Color(0x14FFFFFF))),
+      ),
+      padding: EdgeInsets.fromLTRB(
+        12,
+        10,
+        12,
+        10 + MediaQuery.of(context).viewInsets.bottom,
+      ),
+      child: SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Model selector + mode hint row
+            Row(
+              children: [
+                InkWell(
+                  onPressed: _openModelPicker,
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: AppTheme.card,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                          color: AppTheme.primary.withValues(alpha: 0.3)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.smart_toy_outlined,
+                            size: 13, color: AppTheme.primary),
+                        const SizedBox(width: 5),
+                        Text(
+                          EdgeChatService.instance.selectedModel?.displayName ??
+                              'Pick chat model',
+                          style: const TextStyle(
+                              color: AppTheme.primary, fontSize: 11),
+                        ),
+                        const Icon(Icons.expand_more,
+                            size: 13, color: AppTheme.textMuted),
+                      ],
+                    ),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  _useTools ? 'Tools on · data-aware' : 'Chat only · no data',
+                  style: const TextStyle(
+                      color: AppTheme.textMuted, fontSize: 10),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(24),
+                border: Border.all(color: AppTheme.locked),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _controller,
+                      focusNode: _inputFocus,
+                      style: const TextStyle(color: AppTheme.textDark, fontSize: 14),
+                      textInputAction: TextInputAction.send,
+                      onSubmitted: (_) => _send(),
+                      maxLines: 4,
+                      minLines: 1,
+                      decoration: const InputDecoration(
+                        hintText: 'Message BuckMe…',
+                        hintStyle: TextStyle(color: AppTheme.textMuted),
+                        border: InputBorder.none,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: _recording ? 'Stop and transcribe' : 'Voice input',
+                    onPressed: _store.busy ? null : _toggleMic,
+                    icon: Icon(
+                      _recording ? Icons.stop_circle : Icons.mic_none,
+                      color: _recording ? AppTheme.warning : AppTheme.textMuted,
+                    ),
+                  ),
+                  Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: _store.busy
+                          ? AppTheme.locked
+                          : AppTheme.primary,
+                      borderRadius: BorderRadius.circular(17),
+                    ),
+                    child: IconButton(
+                      onPressed: _store.busy ? null : () => _send(),
+                      icon: const Icon(Icons.arrow_upward,
+                          color: Colors.white, size: 18),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -363,12 +585,11 @@ class _ToolTraceList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 0),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: AppTheme.bg,
+        color: AppTheme.card,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.25)),
+        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.22)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -376,7 +597,7 @@ class _ToolTraceList extends StatelessWidget {
           Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.account_tree_outlined,
+              Icon(Icons.build_circle_outlined,
                   size: 12, color: AppTheme.primary.withValues(alpha: 0.9)),
               const SizedBox(width: 5),
               Text(
@@ -385,7 +606,6 @@ class _ToolTraceList extends StatelessWidget {
                   color: AppTheme.primary.withValues(alpha: 0.9),
                   fontSize: 10,
                   fontWeight: FontWeight.w600,
-                  letterSpacing: 0.3,
                 ),
               ),
             ],
@@ -406,7 +626,7 @@ class _ToolTraceRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final args = trace.argsPreview;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.only(bottom: 3),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -453,14 +673,13 @@ class _ToolTraceRow extends StatelessWidget {
                   Text(
                     args,
                     style: const TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 10,
-                      fontFamily: 'monospace',
-                    ),
+                        color: AppTheme.textMuted,
+                        fontSize: 10,
+                        fontFamily: 'monospace'),
                   ),
                 if (trace.result.isNotEmpty)
                   Text(
-                    '\u2192 ${trace.result}',
+                    '→ ${trace.result}',
                     style: TextStyle(
                       color: AppTheme.savings.withValues(alpha: 0.9),
                       fontSize: 10,

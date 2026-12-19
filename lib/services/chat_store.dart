@@ -195,7 +195,7 @@ class ChatStore extends ChangeNotifier {
   /// Runs in the singleton so it continues if the screen is closed or the
   /// app is backgrounded; a notification is sent when the answer lands while
   /// the user isn't looking at the chat.
-  Future<void> send(String question) async {
+  Future<void> send(String question, {bool useTools = true}) async {
     final q = question.trim();
     if (q.isEmpty || _busy) return;
     await ensureLoaded();
@@ -213,7 +213,11 @@ class ChatStore extends ChangeNotifier {
     var streamingIndex = -1;
     var lastText = '';
     try {
-      await for (final snap in AiService.askStream(q, history: history)) {
+      await for (final snap in AiService.askStream(
+        q,
+        history: history,
+        useTools: useTools,
+      )) {
         if (runId != _runId) return; // chat was cleared mid-flight
         final msg = ChatMessage(
           text: snap.text,

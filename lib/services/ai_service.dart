@@ -110,6 +110,7 @@ class AiService {
     String question, {
     List<Map<String, String>> history = const [],
     AppData? data,
+    bool useTools = true,
   }) async* {
     final d = data ?? AppData.instance;
     final sys = 'You are BuckMe, a friendly, concise personal savings coach '
@@ -117,6 +118,13 @@ class AiService {
         'Use the user\'s local data below. Never invent transactions. '
         'Amounts are in Belize dollars (BZ\$). Be encouraging and practical.\n\n'
         '${context(d)}';
+
+    // Tools OFF: skip Needle 3 entirely, pure chat with the local LLM (or
+    // cloud if configured). No data lookup, no tool trace.
+    if (!useTools) {
+      yield* _streamChatOnly(question, d, sys);
+      return;
+    }
 
     final ready = await onDeviceReady(CactusModel.needle3);
     String? engineError;
@@ -907,6 +915,59 @@ class AiService {
     final m = RegExp(r'\$\s*(\d[\d,]*(?:\.\d+)?)').firstMatch(text);
     if (m == null) return null;
     return double.tryParse(m.group(1)!.replaceAll(',', ''));
+  }
+
+  /// Pure chat (Tools OFF): no Needle 3, no data lookup, no tool trace.
+  /// Streams from the selected local LLM; falls back to cloud/local answer.
+  static Stream<AiAnswer> _streamChatOnly(
+    String question,
+    AppData d,
+    String sys,
+  ) async* {
+    if (await EdgeChatService.instance.chatReady) {
+      var text = '';
+      try {
+        await for (final token in EdgeChatService.instance.answer(
+          question,
+          system: 'You are BuckMe, a friendly, concise personal savings coach '
+              'for a savings app in Belize. Answer in 1-3 short sentences. '
+              'Be warm and practical. You have no access to the user\'s '
+              'financial data in this mode, so don\'t claim any numbers.',
+        )) {
+          text += token;
+          yield AiAnswer(text: text.trimLeft(), onDevice: true);
+        }
+      } catch (_) {}
+      if (text.trim().isNotEmpty) return;
+    }
+    if (configured) {
+      final reply = await BytArchClient.chat(
+        apiKey: d.apiKey,
+        model: d.apiModel,
+        messages: [
+          {'role': 'system', 'content': sys},
+          {'role': 'user', 'content': question},
+        ],
+      );
+      yield AiAnswer(
+        text: reply,
+        tools: [
+          ToolTrace(
+            name: 'cloud_chat',
+            result: 'Sent to ${d.apiModel}',
+            note: 'BytArch cloud',
+            onDevice: false,
+          ),
+        ],
+      );
+      return;
+    }
+    final quick = _answerLocally(question, d);
+    yield AiAnswer(
+      text: quick?.text ??
+          'Hey! I\'m BuckMe. Ask me about your spending, savings or goals.',
+      onDevice: true,
+    );
   }
 
   /// Generates this week's coaching nudge.
