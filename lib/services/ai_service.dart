@@ -74,12 +74,16 @@ class AiAnswer {
     this.tools = const [],
     this.onDevice = false,
     this.confidence,
+    this.needsModel = false,
   });
 
   final String text;
   final List<ToolTrace> tools;
   final bool onDevice;
   final double? confidence;
+
+  /// True when no chat model is downloaded and the UI should offer a download.
+  final bool needsModel;
 }
 
 /// AI features that run on-device via Cactus (Needle 3 / Mirage / Whistle)
@@ -173,6 +177,21 @@ class AiService {
               _log('Edge chat model failed: $e');
             }
             if (text.trim().isNotEmpty) return;
+          }
+          // Needle said no data tools, and no chat model answered. Ask for a
+          // chat model download when there's no cloud key either.
+          if (!configured) {
+            final modelName = EdgeChatService.instance.selectedModel?.displayName;
+            yield AiAnswer(
+              text: modelName == null
+                  ? 'No chat model is downloaded yet. Download a small model to chat — nothing is bundled in the app.'
+                  : '$modelName is selected but not downloaded yet. Download it to start chatting.',
+              onDevice: true,
+              confidence: gathered.confidence,
+              tools: gathered.traces,
+              needsModel: true,
+            );
+            return;
           }
           yield AiAnswer(
             text: 'Hey! I\'m BuckMe. Ask me about your spending, savings or goals.',
@@ -980,10 +999,18 @@ class AiService {
       return;
     }
     final quick = _answerLocally(question, d);
+    if (quick != null) {
+      yield AiAnswer(text: quick.text, onDevice: true);
+      return;
+    }
+    // No chat model downloaded and no cloud key: tell the user to download one.
+    final modelName = EdgeChatService.instance.selectedModel?.displayName;
     yield AiAnswer(
-      text: quick?.text ??
-          'Hey! I\'m BuckMe. Ask me about your spending, savings or goals.',
+      text: modelName == null
+          ? 'No chat model is downloaded yet. Download a small model to start chatting — nothing is bundled in the app.'
+          : '$modelName is selected but not downloaded yet. Download it to start chatting.',
       onDevice: true,
+      needsModel: true,
     );
   }
 

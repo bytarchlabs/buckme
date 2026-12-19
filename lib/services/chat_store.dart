@@ -27,6 +27,7 @@ class ChatMessage {
     this.error = false,
     this.tools = const [],
     this.confidence,
+    this.needsModel = false,
     required this.timestamp,
   });
 
@@ -35,6 +36,10 @@ class ChatMessage {
   final bool error;
   final List<ToolTrace> tools;
   final double? confidence;
+
+  /// True when this turn couldn't answer because no chat model is downloaded;
+  /// the UI shows a Download CTA for it.
+  final bool needsModel;
   final int timestamp;
 
   Map<String, dynamic> toJson() => {
@@ -42,6 +47,7 @@ class ChatMessage {
         'fromUser': fromUser,
         'error': error,
         'confidence': confidence,
+        'needsModel': needsModel,
         'timestamp': timestamp,
         'tools': [
           for (final t in tools)
@@ -82,6 +88,7 @@ class ChatMessage {
       error: j['error'] as bool? ?? false,
       tools: tools,
       confidence: (j['confidence'] as num?)?.toDouble(),
+      needsModel: j['needsModel'] as bool? ?? false,
       timestamp: (j['timestamp'] as num?)?.toInt() ??
           DateTime.now().millisecondsSinceEpoch,
     );
@@ -224,6 +231,7 @@ class ChatStore extends ChangeNotifier {
           fromUser: false,
           tools: snap.tools,
           confidence: snap.confidence,
+          needsModel: snap.needsModel,
           timestamp: DateTime.now().millisecondsSinceEpoch,
         );
         if (streamingIndex == -1) {

@@ -60,6 +60,7 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
   final FocusNode _inputFocus = FocusNode();
   bool _recording = false;
   bool _useTools = true; // mirrors EdgeChatService.useTools (persisted)
+  bool _modelInstalled = false;
 
   Future<void> _toggleMic() async {
     if (_store.busy) return;
@@ -101,9 +102,10 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _store.ensureLoaded();
-    EdgeChatService.instance.ensureLoaded().then((_) {
+    EdgeChatService.instance.ensureLoaded().then((_) async {
       if (!mounted) return;
       setState(() => _useTools = EdgeChatService.instance.useTools);
+      await _refreshModelInstalled();
     });
     _store.setScreenVisible(true);
     _store.setAppResumed(true);
@@ -131,6 +133,15 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
     await _store.send(question, useTools: _useTools);
   }
 
+  Future<void> _refreshModelInstalled() async {
+    final m = EdgeChatService.instance.selectedModel;
+    final installed = m == null ? false : await EdgeChatService.instance.isInstalled(m);
+    if (!mounted) return;
+    if (installed != _modelInstalled) {
+      setState(() => _modelInstalled = installed);
+    }
+  }
+
   Future<void> _openModelPicker() async {
     await showModalBottomSheet<bool>(
       context: context,
@@ -138,7 +149,10 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
       backgroundColor: Colors.transparent,
       builder: (_) => const ChatModelPickerSheet(),
     );
-    if (mounted) setState(() {});
+    if (mounted) {
+      await _refreshModelInstalled();
+      setState(() {});
+    }
   }
 
   Future<void> _clearChat() async {
@@ -472,6 +486,23 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
                           color: AppTheme.textMuted, fontSize: 10),
                     ),
                   ),
+                if (m.needsModel && !isStreamingLast)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: OutlinedButton.icon(
+                      onPressed: _openModelPicker,
+                      icon: const Icon(Icons.download, size: 16),
+                      label: const Text('Download a chat model'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primary,
+                        side: BorderSide(
+                            color: AppTheme.primary.withValues(alpha: 0.5)),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        minimumSize: const Size(0, 34),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -520,14 +551,27 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.smart_toy_outlined,
-                            size: 13, color: AppTheme.primary),
+                        Icon(
+                          _modelInstalled
+                              ? Icons.smart_toy_outlined
+                              : Icons.download_for_offline_outlined,
+                          size: 13,
+                          color: _modelInstalled
+                              ? AppTheme.primary
+                              : AppTheme.warning,
+                        ),
                         const SizedBox(width: 5),
                         Text(
-                          EdgeChatService.instance.selectedModel?.displayName ??
-                              'Pick chat model',
-                          style: const TextStyle(
-                              color: AppTheme.primary, fontSize: 11),
+                          !_modelInstalled
+                              ? (EdgeChatService.instance.selectedModel == null
+                                  ? 'Download chat model'
+                                  : '${EdgeChatService.instance.selectedModel!.displayName} · not downloaded')
+                              : EdgeChatService.instance.selectedModel!.displayName,
+                          style: TextStyle(
+                              color: _modelInstalled
+                                  ? AppTheme.primary
+                                  : AppTheme.warning,
+                              fontSize: 11),
                         ),
                         const Icon(Icons.expand_more,
                             size: 13, color: AppTheme.textMuted),
