@@ -113,7 +113,7 @@ class ModelManager {
   static const _cacheDirName = 'cactus_models';
 
   final Map<CactusModel, _ModelEntry> _entries = {};
-  bool _initialized = false;
+  Future<void>? _initFuture;
   Future<void> _inferLock = Future.value();
 
   /// Serializes inference: the Cactus engine holds one global model, so
@@ -124,9 +124,11 @@ class ModelManager {
     return run;
   }
 
-  Future<void> _init() async {
-    if (_initialized) return;
-    _initialized = true;
+  Future<void> _init() {
+    return _initFuture ??= _loadState();
+  }
+
+  Future<void> _loadState() async {
     try {
       final dir = await _cacheDir();
       final f = File('${dir.path}/$_stateFile');
@@ -136,10 +138,26 @@ class ModelManager {
           final m = _modelFromKey(e.key);
           if (m == null) continue;
           final entry = _entries[m] ??= _ModelEntry();
-          entry.state = _stateFromKey(e.value['state']);
+          var state = _stateFromKey(e.value['state']);
+          // A "downloading" state persisted from a previous process is stale:
+          // no transfer is active after a restart, so allow a fresh download.
+          if (state == ModelState.downloading) state = ModelState.notDownloaded;
+          entry.state = state;
           entry.progress = (e.value['progress'] as num?)?.toDouble() ?? 0;
           entry.bytes = (e.value['bytes'] as num?)?.toInt() ?? 0;
           entry.error = e.value['error'] as String?;
+        }
+      }
+      // Reconcile recorded "ready" entries with the filesystem: if a weights
+      // file is missing or truncated (e.g. cleared by the OS), mark it absent.
+      for (final m in CactusModel.values) {
+        final entry = _entries[m];
+        if (entry == null || entry.state != ModelState.ready) continue;
+        final file = await _weightFile(m);
+        if (!await file.exists() || await file.length() != m.expectedBytes) {
+          entry.state = ModelState.notDownloaded;
+          entry.progress = 0;
+          entry.bytes = 0;
         }
       }
     } catch (_) {
