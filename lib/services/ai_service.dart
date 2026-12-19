@@ -49,6 +49,69 @@ class AiAnswer {
   final double? confidence;
 }
 
+/// Streams a reply for the chat UI: first the tool-call trace appears, then
+/// the answer text grows in real time (token streaming for cloud replies,
+/// step-by-step for the on-device model). Each emitted [AiAnswer] is the
+/// full snapshot so far; the last one is complete.
+Stream<AiAnswer> askStream(
+  String question, {
+  List<Map<String, String>> history = const [],
+  AppData? data,
+}) async* {
+  final d = data ?? AppData.instance;
+  final sys = 'You are BuckMe, a friendly, concise personal savings coach '
+      'for a Belize-based savings app. Answer in 2-4 short sentences. '
+      'Use the user\'s local data below. Never invent transactions. '
+      'Amounts are in Belize dollars (BZ\$). Be encouraging and practical.\n\n'
+      '${AiService.context(d)}';
+
+  if (await AiService.onDeviceReady(CactusModel.needle3)) {
+    yield AiAnswer(
+      text: '',
+      onDevice: true,
+      tools: const [
+        ToolTrace(
+          name: 'answer_question',
+          result: 'Running on-device…',
+          note: 'Needle 3',
+        ),
+      ],
+    );
+    final local = await AiService.ask(question, history: history, data: d);
+    yield local;
+    return;
+  }
+
+  AiService._check();
+  final messages = <Map<String, String>>[
+    {'role': 'system', 'content': sys},
+    ...history,
+    {'role': 'user', 'content': question},
+  ];
+  const cloudTools = [
+    ToolTrace(
+      name: 'cloud_chat',
+      result: 'Streaming…',
+      note: 'BytArch cloud',
+      onDevice: false,
+    ),
+  ];
+  yield AiAnswer(text: '', tools: cloudTools, onDevice: false);
+  var text = '';
+  await for (final chunk in BytArchClient.chatStream(
+    apiKey: d.apiKey,
+    model: d.apiModel,
+    messages: messages,
+  )) {
+    text += chunk;
+    yield AiAnswer(text: text.trimLeft(), tools: cloudTools, onDevice: false);
+  }
+  if (text.trim().isEmpty) {
+    throw Exception('No reply from model');
+  }
+  yield AiAnswer(text: text.trim(), tools: cloudTools, onDevice: false);
+}
+
 /// AI features that run on-device via Cactus (Needle 3 / Mirage / Whistle)
 /// when the relevant model is installed, and fall back to the BytArch cloud
 /// model configured in Settings when a key is set.

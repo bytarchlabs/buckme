@@ -54,6 +54,73 @@ class BytArchClient {
     return (choices.first['message']['content'] as String? ?? '').trim();
   }
 
+  /// Streams an OpenAI-style chat completion token-by-token via SSE
+  /// (`stream: true`). Falls back to parsing a non-streamed JSON body if the
+  /// server doesn't answer with `text/event-stream`.
+  static Stream<String> chatStream({
+    required String apiKey,
+    required String model,
+    required List<Map<String, String>> messages,
+  }) async* {
+    final client = http.Client();
+    try {
+      final req = http.Request('POST', Uri.parse(chatEndpoint));
+      req.headers.addAll(headers(apiKey, json: true));
+      req.body = jsonEncode({
+        'model': model,
+        'messages': messages,
+        'stream': true,
+      });
+      final resp = await client.send(req).timeout(timeout);
+      if (resp.statusCode != 200) {
+        final body = await resp.stream.bytesToString();
+        String message = 'Request failed (${resp.statusCode})';
+        try {
+          final data = jsonDecode(body);
+          final error = data is Map ? data['error'] : null;
+          if (error is Map && error['message'] != null) {
+            message = error['message'].toString();
+          }
+        } catch (_) {}
+        throw Exception(message);
+      }
+      final contentType = (resp.headers['content-type'] ?? '').toLowerCase();
+      if (!contentType.contains('text/event-stream')) {
+        final body = await resp.stream.bytesToString();
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        final choices = data['choices'] as List<dynamic>?;
+        final text = choices == null || choices.isEmpty
+            ? ''
+            : (choices.first['message']['content'] as String? ?? '');
+        if (text.trim().isNotEmpty) yield text.trim();
+        return;
+      }
+      await for (final line in resp.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())) {
+        final l = line.trim();
+        if (l.isEmpty || !l.startsWith('data:')) continue;
+        final payload = l.substring(5).trim();
+        if (payload == '[DONE]') break;
+        try {
+          final obj = jsonDecode(payload);
+          final choices = obj is Map ? obj['choices'] : null;
+          if (choices is List && choices.isNotEmpty) {
+            final delta = choices.first['delta'];
+            if (delta is Map && delta['content'] is String) {
+              final c = delta['content'] as String;
+              if (c.isNotEmpty) yield c;
+            }
+          }
+        } catch (_) {
+          // Ignore malformed SSE fragments; keep streaming.
+        }
+      }
+    } finally {
+      client.close();
+    }
+  }
+
   static Future<List<BytArchModel>> fetchModels(String apiKey) async {
     if (apiKey.trim().isEmpty) {
       throw Exception('Add your BytArch API key first');

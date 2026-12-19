@@ -10,12 +10,14 @@ class _Message {
   final bool error;
   final List<ToolTrace> tools;
   final double? confidence;
+  final bool streaming;
   const _Message(
     this.text,
     this.fromUser, {
     this.error = false,
     this.tools = const [],
     this.confidence,
+    this.streaming = false,
   });
 }
 
@@ -212,23 +214,59 @@ class _AskBuckScreenState extends State<AskBuckScreen> {
     });
     _scrollToEnd();
 
+    // The streaming reply replaces the "thinking" row once the first snapshot
+    // arrives, then keeps updating in place as text/tool steps stream in.
     try {
-      final answer = await AiService.ask(question, history: List.from(_history));
+      await for (final snap in AiService.askStream(
+        question,
+        history: List.from(_history),
+      )) {
+        if (!mounted) return;
+        setState(() {
+          _thinking = false;
+          final hasPartial = _messages.isNotEmpty && _messages.last.streaming;
+          if (hasPartial) {
+            _messages[_messages.length - 1] = _Message(
+              snap.text,
+              false,
+              tools: snap.tools,
+              confidence: snap.confidence,
+              streaming: true,
+            );
+          } else {
+            _messages.add(_Message(
+              snap.text,
+              false,
+              tools: snap.tools,
+              confidence: snap.confidence,
+              streaming: true,
+            ));
+          }
+        });
+        _scrollToEnd();
+      }
       if (!mounted) return;
       setState(() {
-        _messages.add(_Message(
-          answer.text,
-          false,
-          tools: answer.tools,
-          confidence: answer.confidence,
-        ));
+        if (_messages.isNotEmpty) {
+          final last = _messages.last;
+          _messages[_messages.length - 1] = _Message(
+            last.text,
+            last.fromUser,
+            tools: last.tools,
+            confidence: last.confidence,
+          );
+        }
         _history.add({'role': 'user', 'content': question});
-        _history.add({'role': 'assistant', 'content': answer.text});
+        _history.add({'role': 'assistant', 'content': _messages.last.text});
         _thinking = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
+        // Drop a partial streaming bubble, if one was created.
+        if (_messages.isNotEmpty && _messages.last.streaming) {
+          _messages.removeLast();
+        }
         _messages.add(_Message(
           e.toString().replaceFirst('Exception: ', ''),
           false,
