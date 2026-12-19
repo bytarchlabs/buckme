@@ -15,6 +15,43 @@ class AskBuckScreen extends StatefulWidget {
   State<AskBuckScreen> createState() => _AskBuckScreenState();
 }
 
+/// Blinking block cursor shown while a reply streams in.
+class _TypingCursor extends StatefulWidget {
+  const _TypingCursor();
+
+  @override
+  State<_TypingCursor> createState() => _TypingCursorState();
+}
+
+class _TypingCursorState extends State<_TypingCursor>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _c,
+      child: Container(
+        width: 7,
+        height: 15,
+        decoration: BoxDecoration(
+          color: AppTheme.primary,
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+    );
+  }
+}
+
 class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserver {
   final _controller = TextEditingController();
   final _scroll = ScrollController();
@@ -378,9 +415,21 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
                   const SizedBox(height: 8),
                 ],
                 if (m.text.isNotEmpty)
-                  MarkdownBody(
-                    data: m.text,
-                    styleSheet: _markdownStyle,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: MarkdownBody(
+                          data: m.text,
+                          styleSheet: _markdownStyle,
+                        ),
+                      ),
+                      if (isStreamingLast)
+                        const Padding(
+                          padding: EdgeInsets.only(left: 2, top: 2),
+                          child: _TypingCursor(),
+                        ),
+                    ],
                   ),
                 if (isStreamingLast && m.text.isEmpty)
                   const Padding(
