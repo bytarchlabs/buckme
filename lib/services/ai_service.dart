@@ -630,9 +630,11 @@ class AiService {
   static Future<AiAnswer?> _askOnDevice(String question, AppData d) async {
     final gathered = await _gatherWithNeedle(question, d);
     if (gathered == null) return null;
-    final text = (await EdgeChatService.instance.chatReady)
+    final chatText = (await EdgeChatService.instance.chatReady)
         ? await _chatAnswer(question, gathered.results)
-        : _composeAnswer(gathered.calls, gathered.results, d, question);
+        : null;
+    final text = chatText ??
+        _composeAnswer(gathered.calls, gathered.results, d, question);
     return AiAnswer(
       text: text,
       onDevice: true,
