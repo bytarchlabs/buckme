@@ -1,32 +1,333 @@
 import 'package:flutter/material.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/ai_service.dart';
+import 'package:buckme_savings/services/chat_store.dart';
 import 'package:buckme_savings/services/voice_service.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
-class _Message {
-  final String text;
-  final bool fromUser;
-  final bool error;
-  final List<ToolTrace> tools;
-  final double? confidence;
-  final bool streaming;
-  const _Message(
-    this.text,
-    this.fromUser, {
-    this.error = false,
-    this.tools = const [],
-    this.confidence,
-    this.streaming = false,
-  });
-}
-
-/// Chat with the configured BytArch model about your local savings data.
 class AskBuckScreen extends StatefulWidget {
   const AskBuckScreen({super.key});
 
   @override
   State<AskBuckScreen> createState() => _AskBuckScreenState();
+}
+
+class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserver {
+  final _controller = TextEditingController();
+  final _scroll = ScrollController();
+  final ChatStore _store = ChatStore.instance;
+  bool _recording = false;
+
+  Future<void> _toggleMic() async {
+    if (_store.busy) return;
+    if (!_recording) {
+      final ok = await VoiceService.instance.start();
+      if (!mounted) return;
+      if (ok) {
+        setState(() => _recording = true);
+      } else {
+        AppToast.warning(context, 'Microphone permission is needed for voice input');
+      }
+      return;
+    }
+    setState(() => _recording = false);
+    try {
+      final text = await VoiceService.instance.stopAndTranscribe();
+      if (!mounted) return;
+      if (text == null || text.isEmpty) {
+        AppToast.info(context, 'Did not catch that. Try again or type it.');
+        return;
+      }
+      _controller.text = text;
+      await _send(text);
+    } catch (e) {
+      if (!mounted) return;
+      AppToast.warning(context, e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  static const _suggestions = [
+    'How much did I spend this month?',
+    'Can I afford a \$500 trip?',
+    'Where can I cut back?',
+    'How long until my goal?',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _store.ensureLoaded();
+    _store.setScreenVisible(true);
+    _store.setAppResumed(true);
+  }
+
+  @override
+  void dispose() {
+    _store.setScreenVisible(false);
+    WidgetsBinding.instance.removeObserver(this);
+    _controller.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _store.setAppResumed(state == AppLifecycleState.resumed);
+  }
+
+  Future<void> _send([String? text]) async {
+    final question = (text ?? _controller.text).trim();
+    if (question.isEmpty || _store.busy) return;
+    _controller.clear();
+    // The store owns the request so it keeps running if the user leaves.
+    await _store.send(question);
+  }
+
+  Future<void> _clearChat() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Clear chat?',
+            style: TextStyle(color: AppTheme.textDark, fontSize: 17)),
+        content: const Text(
+          'This deletes the conversation. BuckMe will start fresh.',
+          style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: AppTheme.textMuted)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear', style: TextStyle(color: AppTheme.warning)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _store.clear();
+    if (mounted) AppToast.info(context, 'Chat cleared');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppTheme.bg,
+      body: SafeArea(
+        child: ListenableBuilder(
+          listenable: _store,
+          builder: (context, _) {
+            final messages = _store.messages;
+            _scrollToEnd();
+            return Column(
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
+                    ),
+                    Container(
+                      width: 38, height: 38,
+                      decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
+                      child: const Icon(Icons.smart_toy_outlined, color: AppTheme.primary, size: 20),
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Ask BuckMe', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
+                          Text('AI savings coach', style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
+                        ],
+                      ),
+                    ),
+                    if (_store.hasConversation)
+                      IconButton(
+                        tooltip: 'Clear chat',
+                        onPressed: _store.busy ? null : _clearChat,
+                        icon: const Icon(Icons.delete_sweep_outlined, color: AppTheme.textMuted, size: 20),
+                      ),
+                    IconButton(
+                      onPressed: () => Navigator.pushNamed(context, '/settings'),
+                      icon: const Icon(Icons.settings_outlined, color: AppTheme.textMuted, size: 20),
+                    ),
+                  ],
+                ),
+                const Divider(height: 1, color: Color(0x14FFFFFF)),
+                Expanded(
+                  child: ListView.builder(
+                    controller: _scroll,
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    itemCount: messages.length + (_store.busy ? 1 : 0),
+                    itemBuilder: (_, i) {
+                      if (i == messages.length) {
+                        return const Padding(
+                          padding: EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary)),
+                              SizedBox(width: 10),
+                              Text('BuckMe is thinking…', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                            ],
+                          ),
+                        );
+                      }
+                      final m = messages[i];
+                      final isStreamingLast = _store.busy && i == messages.length - 1 && !m.fromUser;
+                      if (m.fromUser) {
+                        return Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                            constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
+                            decoration: const BoxDecoration(
+                              color: AppTheme.primary,
+                              borderRadius: BorderRadius.only(
+                                topLeft: Radius.circular(16),
+                                topRight: Radius.circular(4),
+                                bottomLeft: Radius.circular(16),
+                                bottomRight: Radius.circular(16),
+                              ),
+                            ),
+                            child: Text(
+                              m.text,
+                              style: const TextStyle(color: AppTheme.textDark, fontSize: 14, height: 1.4),
+                            ),
+                          ),
+                        );
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (m.tools.isNotEmpty) ...[
+                            _ToolTraceList(tools: m.tools),
+                            const SizedBox(height: 6),
+                          ],
+                          if (m.text.isNotEmpty || !isStreamingLast)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Container(
+                                margin: const EdgeInsets.only(bottom: 12),
+                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                                constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
+                                decoration: BoxDecoration(
+                                  color: m.error ? const Color(0x33FF5252) : AppTheme.card,
+                                  borderRadius: const BorderRadius.only(
+                                    topLeft: Radius.circular(4),
+                                    topRight: Radius.circular(16),
+                                    bottomLeft: Radius.circular(16),
+                                    bottomRight: Radius.circular(16),
+                                  ),
+                                ),
+                                child: Text(
+                                  m.text,
+                                  style: const TextStyle(color: AppTheme.textDark, fontSize: 14, height: 1.4),
+                                ),
+                              ),
+                            ),
+                          if (isStreamingLast && m.text.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: Row(
+                                children: [
+                                  SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary)),
+                                  SizedBox(width: 10),
+                                  Text('Thinking…', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                                ],
+                              ),
+                            ),
+                          if (m.confidence != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                'confidence ${(m.confidence! * 100).toStringAsFixed(0)}%',
+                                style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                if (messages.length <= 1 || !_store.hasConversation)
+                  SizedBox(
+                    height: 44,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      children: _suggestions.map((s) {
+                        return Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ActionChip(
+                            backgroundColor: AppTheme.card,
+                            label: Text(s, style: const TextStyle(color: AppTheme.primary, fontSize: 11)),
+                            onPressed: _store.busy ? null : () => _send(s),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                const SizedBox(height: 8),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _controller,
+                          style: const TextStyle(color: AppTheme.textDark),
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => _send(),
+                          decoration: InputDecoration(
+                            hintText: 'Ask about your money…',
+                            hintStyle: const TextStyle(color: AppTheme.textMuted),
+                            filled: true,
+                            fillColor: AppTheme.card,
+                            border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(22)), borderSide: BorderSide.none),
+                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton(
+                        tooltip: _recording ? 'Stop and transcribe' : 'Voice input',
+                        onPressed: _store.busy ? null : _toggleMic,
+                        icon: Icon(
+                          _recording ? Icons.stop_circle : Icons.mic_none,
+                          color: _recording ? AppTheme.warning : AppTheme.primary,
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _store.busy ? null : () => _send(),
+                        icon: const Icon(Icons.send, color: AppTheme.primary),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  void _scrollToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
 }
 
 /// Renders the tool calls an assistant turn made, like an agent trace.
@@ -144,310 +445,6 @@ class _ToolTraceRow extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _AskBuckScreenState extends State<AskBuckScreen> {
-  final _controller = TextEditingController();
-  final _scroll = ScrollController();
-  final List<_Message> _messages = [
-    const _Message('Hey! I\'m BuckMe. Ask me about your spending, savings or goals.', false),
-  ];
-  final List<Map<String, String>> _history = [];
-  bool _thinking = false;
-  bool _recording = false;
-
-  Future<void> _toggleMic() async {
-    if (_thinking) return;
-    if (!_recording) {
-      final ok = await VoiceService.instance.start();
-      if (!mounted) return;
-      if (ok) {
-        setState(() => _recording = true);
-      } else {
-        AppToast.warning(context, 'Microphone permission is needed for voice input');
-      }
-      return;
-    }
-    setState(() => _recording = false);
-    setState(() => _thinking = true);
-    try {
-      final text = await VoiceService.instance.stopAndTranscribe();
-      if (!mounted) return;
-      setState(() => _thinking = false);
-      if (text == null || text.isEmpty) {
-        AppToast.info(context, 'Did not catch that. Try again or type it.');
-        return;
-      }
-      _controller.text = text;
-      await _send(text);
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _thinking = false);
-      AppToast.warning(context, e.toString().replaceFirst('Exception: ', ''));
-    }
-  }
-
-  static const _suggestions = [
-    'How much did I spend this month?',
-    'Can I afford a \$500 trip?',
-    'Where can I cut back?',
-    'How long until my goal?',
-  ];
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  Future<void> _send([String? text]) async {
-    final question = (text ?? _controller.text).trim();
-    if (question.isEmpty || _thinking) return;
-    _controller.clear();
-    setState(() {
-      _messages.add(_Message(question, true));
-      _thinking = true;
-    });
-    _scrollToEnd();
-
-    // The streaming reply replaces the "thinking" row once the first snapshot
-    // arrives, then keeps updating in place as text/tool steps stream in.
-    try {
-      await for (final snap in AiService.askStream(
-        question,
-        history: List.from(_history),
-      )) {
-        if (!mounted) return;
-        setState(() {
-          _thinking = false;
-          final hasPartial = _messages.isNotEmpty && _messages.last.streaming;
-          if (hasPartial) {
-            _messages[_messages.length - 1] = _Message(
-              snap.text,
-              false,
-              tools: snap.tools,
-              confidence: snap.confidence,
-              streaming: true,
-            );
-          } else {
-            _messages.add(_Message(
-              snap.text,
-              false,
-              tools: snap.tools,
-              confidence: snap.confidence,
-              streaming: true,
-            ));
-          }
-        });
-        _scrollToEnd();
-      }
-      if (!mounted) return;
-      setState(() {
-        if (_messages.isNotEmpty) {
-          final last = _messages.last;
-          _messages[_messages.length - 1] = _Message(
-            last.text,
-            last.fromUser,
-            tools: last.tools,
-            confidence: last.confidence,
-          );
-        }
-        _history.add({'role': 'user', 'content': question});
-        _history.add({'role': 'assistant', 'content': _messages.last.text});
-        _thinking = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        // Drop a partial streaming bubble, if one was created.
-        if (_messages.isNotEmpty && _messages.last.streaming) {
-          _messages.removeLast();
-        }
-        _messages.add(_Message(
-          e.toString().replaceFirst('Exception: ', ''),
-          false,
-          error: true,
-        ));
-        _thinking = false;
-      });
-    }
-    _scrollToEnd();
-  }
-
-  void _scrollToEnd() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scroll.hasClients) {
-        _scroll.animateTo(
-          _scroll.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.bg,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Row(
-              children: [
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
-                ),
-                Container(
-                  width: 38, height: 38,
-                  decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
-                  child: const Icon(Icons.smart_toy_outlined, color: AppTheme.primary, size: 20),
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Ask BuckMe', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
-                      Text('AI savings coach', style: TextStyle(fontSize: 11, color: AppTheme.textMuted)),
-                    ],
-                  ),
-                ),
-                IconButton(
-                  onPressed: () => Navigator.pushNamed(context, '/settings'),
-                  icon: const Icon(Icons.settings_outlined, color: AppTheme.textMuted, size: 20),
-                ),
-              ],
-            ),
-            const Divider(height: 1, color: Color(0x14FFFFFF)),
-            Expanded(
-              child: ListView.builder(
-                controller: _scroll,
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                itemCount: _messages.length + (_thinking ? 1 : 0),
-                itemBuilder: (_, i) {
-                  if (i == _messages.length) {
-                    return const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: Row(
-                        children: [
-                          SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primary)),
-                          SizedBox(width: 10),
-                          Text('BuckMe is thinking…', style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                        ],
-                      ),
-                    );
-                  }
-                  final m = _messages[i];
-                  final bubble = Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                    constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
-                    decoration: BoxDecoration(
-                      color: m.fromUser
-                          ? AppTheme.primary
-                          : m.error
-                              ? const Color(0x33FF5252)
-                              : AppTheme.card,
-                      borderRadius: BorderRadius.only(
-                        topLeft: Radius.circular(m.fromUser ? 16 : 4),
-                        topRight: Radius.circular(m.fromUser ? 4 : 16),
-                        bottomLeft: const Radius.circular(16),
-                        bottomRight: const Radius.circular(16),
-                      ),
-                    ),
-                    child: Text(
-                      m.text,
-                      style: const TextStyle(color: AppTheme.textDark, fontSize: 14, height: 1.4),
-                    ),
-                  );
-                  if (m.fromUser) {
-                    return Align(alignment: Alignment.centerRight, child: bubble);
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (m.tools.isNotEmpty) ...[
-                        _ToolTraceList(tools: m.tools),
-                        const SizedBox(height: 6),
-                      ],
-                      Align(alignment: Alignment.centerLeft, child: bubble),
-                      if (m.confidence != null)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Text(
-                            'confidence ${(m.confidence! * 100).toStringAsFixed(0)}%',
-                            style: const TextStyle(
-                              color: AppTheme.textMuted, fontSize: 10),
-                          ),
-                        ),
-                    ],
-                  );
-                },
-              ),
-            ),
-            if (_messages.length <= 1)
-              SizedBox(
-                height: 44,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  children: _suggestions.map((s) {
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ActionChip(
-                        backgroundColor: AppTheme.card,
-                        label: Text(s, style: const TextStyle(color: AppTheme.primary, fontSize: 11)),
-                        onPressed: () => _send(s),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-            const SizedBox(height: 8),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _controller,
-                      style: const TextStyle(color: AppTheme.textDark),
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
-                      decoration: InputDecoration(
-                        hintText: 'Ask about your money…',
-                        hintStyle: const TextStyle(color: AppTheme.textMuted),
-                        filled: true,
-                        fillColor: AppTheme.card,
-                        border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(22)), borderSide: BorderSide.none),
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton(
-                    tooltip: _recording ? 'Stop and transcribe' : 'Voice input',
-                    onPressed: _thinking ? null : _toggleMic,
-                    icon: Icon(
-                      _recording ? Icons.stop_circle : Icons.mic_none,
-                      color: _recording ? AppTheme.warning : AppTheme.primary,
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: _thinking ? null : () => _send(),
-                    icon: const Icon(Icons.send, color: AppTheme.primary),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
