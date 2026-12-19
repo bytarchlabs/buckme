@@ -145,7 +145,8 @@ class _CachedTileImage extends ImageProvider<_CachedTileImage> {
       if (await file.exists()) {
         final bytes = await file.readAsBytes();
         if (bytes.isNotEmpty) {
-          return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
+          final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
+          return await decode(buffer);
         }
       }
     } catch (_) {
