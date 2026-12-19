@@ -436,9 +436,7 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
                           isStreaming: isStreamingLast,
                           style: const TextStyle(
                               color: AppTheme.textDark, fontSize: 14, height: 1.5),
-                          onLinkTap: (url, title) {
-                            if (url != null) _openLink(url);
-                          },
+                          onLinkTap: (url, title) => _openLink(url),
                         ),
                       ),
                       if (isStreamingLast)
