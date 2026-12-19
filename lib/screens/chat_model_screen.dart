@@ -26,7 +26,8 @@ class _ChatModelScreenState extends State<ChatModelScreen> {
 
   Future<void> _refresh() async {
     await _svc.ensureLoaded();
-    for (final m in EdgeChatService.models) {
+    await _svc.refreshCatalog(); // fresh from GitHub, no cache
+    for (final m in _svc.models) {
       _installed[m.id] = await _svc.isInstalled(m);
     }
     if (!mounted) return;
@@ -125,24 +126,73 @@ class _ChatModelScreenState extends State<ChatModelScreen> {
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
                         color: AppTheme.textDark)),
+                const Spacer(),
+                if (_svc.catalogSource != null)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: (_svc.catalogSource == 'live'
+                              ? AppTheme.savings
+                              : AppTheme.warning)
+                          .withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _svc.catalogSource == 'live' ? 'Live' : 'Offline',
+                      style: TextStyle(
+                        color: _svc.catalogSource == 'live'
+                            ? AppTheme.savings
+                            : AppTheme.warning,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                IconButton(
+                  tooltip: 'Refresh catalog',
+                  onPressed: _loading ? null : _refresh,
+                  icon: const Icon(Icons.refresh,
+                      color: AppTheme.textMuted, size: 20),
+                ),
               ],
             ),
             const SizedBox(height: 6),
             const Text(
               'Pick a small on-device LLM to write your chat replies. '
-              'Needle 3 still handles tool calls and reads your data. '
-              'Nothing is bundled — download only what you use.',
+              'Needle 3 decides when your data is needed and reads it via tools. '
+              'Nothing is bundled — download only what you use. '
+              'Downloads continue in the background with a notification.',
               style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
             ),
             const SizedBox(height: 16),
             if (_loading)
               const Center(child: CircularProgressIndicator(color: AppTheme.primary))
             else
-              for (final m in EdgeChatService.models)
+              for (final m in _svc.models)
                 _modelCard(context, m),
             const SizedBox(height: 24),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _chip(IconData icon, String label) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+      decoration: BoxDecoration(
+        color: AppTheme.primary.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: AppTheme.primary),
+          const SizedBox(width: 4),
+          Text(label,
+              style: const TextStyle(color: AppTheme.primary, fontSize: 10)),
+        ],
       ),
     );
   }
@@ -191,6 +241,24 @@ class _ChatModelScreenState extends State<ChatModelScreen> {
           Text(m.description,
               style: const TextStyle(
                   color: AppTheme.textMuted, fontSize: 12, height: 1.35)),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              _chip(Icons.tune, m.quantization),
+              if (m.ramRequiredMb > 0)
+                _chip(Icons.memory, '${m.ramRequiredMb} MB RAM'),
+              if (m.spaceRequiredMb > 0)
+                _chip(Icons.storage, '${m.spaceRequiredMb} MB free'),
+            ],
+          ),
+          if (m.requirements.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('Requires: ${m.requirements}',
+                style: const TextStyle(
+                    color: AppTheme.textMuted, fontSize: 10, height: 1.3)),
+          ],
           const SizedBox(height: 10),
           if (busy && !installed) ...[
             LinearProgressIndicator(

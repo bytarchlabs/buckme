@@ -3,20 +3,31 @@
 // Needle 3 stays the tool-calling model (structured intent + arguments).
 // This service is the *chat* model: it turns retrieved local data into a
 // friendly, natural-language reply, streamed token by token. Models are NOT
-// bundled in the APK — users pick and download one from Settings.
+// bundled in the APK — the catalog is fetched live from GitHub (no cache) and
+// the chosen model is downloaded on demand from Settings.
 
 import 'dart:async';
 
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// A small local chat model a user can install. Sizes are the pinned file size.
+import 'dart:convert';
+
+import 'notification_service.dart';
+
+/// A small local chat model a user can install, as published in the live
+/// config/chat_models.json catalog.
 class ChatModelOption {
   const ChatModelOption({
     required this.id,
     required this.displayName,
     required this.description,
     required this.sizeMb,
+    required this.quantization,
+    required this.ramRequiredMb,
+    required this.spaceRequiredMb,
+    required this.requirements,
     required this.modelType,
     required this.fileName,
     required this.url,
@@ -27,12 +38,76 @@ class ChatModelOption {
   final String displayName;
   final String description;
   final int sizeMb;
+  final String quantization;
+  final int ramRequiredMb;
+  final int spaceRequiredMb;
+  final String requirements;
   final ModelType modelType;
   final String fileName;
   final String url;
 
   /// Literal catalog id used to check installation without loading the model.
   String get installName => fileName;
+
+  static ModelType parseType(String raw) {
+    switch (raw) {
+      case 'gemma4':
+        return ModelType.gemma4;
+      case 'gemmaIt':
+        return ModelType.gemmaIt;
+      case 'deepSeek':
+        return ModelType.deepSeek;
+      case 'qwen':
+        return ModelType.qwen;
+      case 'qwen3':
+        return ModelType.qwen3;
+      case 'qwen35':
+        return ModelType.qwen35;
+      case 'phi':
+        return ModelType.phi;
+      case 'llama':
+        return ModelType.llama;
+      case 'hammer':
+        return ModelType.hammer;
+      case 'functionGemma':
+        return ModelType.functionGemma;
+      default:
+        return ModelType.general;
+    }
+  }
+
+  factory ChatModelOption.fromJson(Map<String, dynamic> j) {
+    return ChatModelOption(
+      id: j['id']?.toString() ?? '',
+      displayName: j['name']?.toString() ?? j['displayName']?.toString() ?? 'Model',
+      description: j['description']?.toString() ?? '',
+      sizeMb: (j['size_mb'] as num?)?.toInt() ?? (j['sizeMb'] as num?)?.toInt() ?? 0,
+      quantization: j['quantization']?.toString() ?? 'unknown',
+      ramRequiredMb: (j['ram_required_mb'] as num?)?.toInt() ??
+          (j['ramRequiredMb'] as num?)?.toInt() ?? 0,
+      spaceRequiredMb: (j['space_required_mb'] as num?)?.toInt() ??
+          (j['spaceRequiredMb'] as num?)?.toInt() ?? 0,
+      requirements: j['requirements']?.toString() ?? '',
+      modelType: parseType(j['model_type']?.toString() ??
+          j['modelType']?.toString() ?? ''),
+      fileName: j['file_name']?.toString() ?? j['fileName']?.toString() ?? '',
+      url: j['url']?.toString() ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': displayName,
+        'description': description,
+        'size_mb': sizeMb,
+        'quantization': quantization,
+        'ram_required_mb': ramRequiredMb,
+        'space_required_mb': spaceRequiredMb,
+        'requirements': requirements,
+        'model_type': modelType.toString().split('.').last,
+        'file_name': fileName,
+        'url': url,
+      };
 }
 
 /// Chat-model service and selection state.
@@ -42,14 +117,20 @@ class EdgeChatService {
 
   static const _selectedKey = 'edge_chat_model_id';
   static const _initTimeout = Duration(seconds: 20);
+  static const _catalogUrl =
+      'https://raw.githubusercontent.com/bytarchlabs/buckme/main/config/chat_models.json';
 
-  static const List<ChatModelOption> models = [
+  /// Offline fallback catalog, used only when the live fetch fails.
+  static const List<ChatModelOption> fallbackModels = [
     ChatModelOption(
       id: 'qwen3_0_6b',
       displayName: 'Qwen3 0.6B',
-      description: 'Best all-round small chat model. 345 MB, multilingual, '
-          'supports tools and thinking.',
+      description: 'Best all-round small chat model. Multilingual, supports tools and thinking.',
       sizeMb: 345,
+      quantization: 'dynamic INT4',
+      ramRequiredMb: 900,
+      spaceRequiredMb: 700,
+      requirements: 'Android 11+ (API 30), arm64-v8a, LiteRT-LM runtime.',
       modelType: ModelType.qwen3,
       fileName: 'Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm',
       url: 'https://huggingface.co/litert-community/Qwen3-0.6B/resolve/'
@@ -59,9 +140,12 @@ class EdgeChatService {
     ChatModelOption(
       id: 'lfm2_5_230m',
       displayName: 'LFM2.5 230M',
-      description: 'Smallest option (177 MB). Fast replies, multilingual, '
-          'ideal for low-RAM phones.',
+      description: 'Smallest option. Fast replies, multilingual.',
       sizeMb: 177,
+      quantization: 'INT4',
+      ramRequiredMb: 600,
+      spaceRequiredMb: 450,
+      requirements: 'Android 11+ (API 30), arm64-v8a, LiteRT-LM runtime.',
       modelType: ModelType.general,
       fileName: 'LFM2.5-230M_int4.litertlm',
       url: 'https://huggingface.co/litert-community/LFM2.5-230M/resolve/'
@@ -71,8 +155,12 @@ class EdgeChatService {
     ChatModelOption(
       id: 'functiongemma_270m',
       displayName: 'FunctionGemma 270M',
-      description: '284 MB, verified on Android. Good at structured answers.',
+      description: 'Good at structured answers. Verified on Android.',
       sizeMb: 284,
+      quantization: 'INT4 (generic)',
+      ramRequiredMb: 700,
+      spaceRequiredMb: 600,
+      requirements: 'Android 11+ (API 30), arm64-v8a, LiteRT-LM runtime.',
       modelType: ModelType.functionGemma,
       fileName: 'functiongemma-270M-it.litertlm',
       url: 'https://huggingface.co/sasha-denisov/function-gemma-270M-it/resolve/'
@@ -81,11 +169,16 @@ class EdgeChatService {
     ),
   ];
 
+  List<ChatModelOption> _models = fallbackModels;
   Future<void>? _initFuture;
   String? _selectedId;
   String? _lastError;
+  String? _catalogSource;
   final Map<String, double> _progress = {};
 
+  /// The active catalog (live from GitHub when reachable, else fallback).
+  List<ChatModelOption> get models => _models;
+  String? get catalogSource => _catalogSource;
   String? get lastError => _lastError;
   String? get selectedId => _selectedId;
   double progressOf(String id) => _progress[id] ?? 0;
@@ -105,6 +198,47 @@ class EdgeChatService {
       final prefs = await SharedPreferences.getInstance();
       _selectedId = prefs.getString(_selectedKey);
     } catch (_) {}
+  }
+
+  /// Fetches the catalog fresh every time (no caching). Cache-Control headers
+  /// and a unique query string defeat both HTTP and CDN caching.
+  Future<void> refreshCatalog() async {
+    try {
+      final uri = Uri.parse(_catalogUrl).replace(
+        queryParameters: {'_': DateTime.now().microsecondsSinceEpoch.toString()},
+      );
+      final resp = await http.get(
+        uri,
+        headers: {
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'Pragma': 'no-cache',
+          'Expires': '0',
+        },
+      ).timeout(const Duration(seconds: 15));
+      if (resp.statusCode != 200) {
+        throw Exception('Catalog HTTP ${resp.statusCode}');
+      }
+      final decoded = jsonDecode(resp.body);
+      final list = decoded is Map ? decoded['models'] : decoded;
+      if (list is! List) throw const FormatException('Invalid catalog');
+      final parsed = <ChatModelOption>[];
+      for (final item in list) {
+        if (item is Map) {
+          final m = ChatModelOption.fromJson(Map<String, dynamic>.from(item));
+          if (m.id.isNotEmpty && m.url.isNotEmpty && m.fileName.isNotEmpty) {
+            parsed.add(m);
+          }
+        }
+      }
+      if (parsed.isEmpty) throw const FormatException('Empty catalog');
+      _models = parsed;
+      _catalogSource = 'live';
+      _lastError = null;
+    } catch (e) {
+      _models = fallbackModels;
+      _catalogSource = 'offline';
+      _lastError = e.toString();
+    }
   }
 
   Future<void> select(String id) async {
@@ -139,13 +273,13 @@ class EdgeChatService {
   /// True when the selected model is installed and usable for chat.
   Future<bool> get chatReady async {
     await ensureLoaded();
+    if (_models.isEmpty) await refreshCatalog();
     final m = selectedModel;
     if (m == null) return false;
     return isInstalled(m);
   }
 
-  /// Downloads a chat model. Prefers the pinned catalog variant (commit + size
-  /// validation); falls back to the explicit pinned URL.
+  /// Downloads a chat model from the URL in the live catalog.
   Future<bool> install(
     ChatModelOption m, {
     void Function(double)? onProgress,
@@ -168,9 +302,19 @@ class EdgeChatService {
           })
           .install();
       _progress[m.id] = 1;
+      await NotificationService.instance.show(
+        title: '${m.displayName} ready',
+        body: 'Download complete. It\'s ready for Ask BuckMe chat.',
+        id: 7000 + m.id.hashCode.abs() % 1000,
+      );
       return true;
     } catch (e) {
       _lastError = e.toString();
+      await NotificationService.instance.show(
+        title: 'Download failed',
+        body: '${m.displayName} could not be downloaded. Open BuckMe to retry.',
+        id: 7000 + m.id.hashCode.abs() % 1000,
+      );
       return false;
     }
   }
@@ -217,4 +361,3 @@ class EdgeChatService {
     }
   }
 }
-

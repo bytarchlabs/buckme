@@ -19,6 +19,7 @@ class _ToolGather {
   final List<ToolResult> results;
   final List<ToolTrace> traces;
   final double? confidence;
+  final bool needsTools;
 }
 
 /// An answer computed locally without a model (keyword match on local data).
@@ -139,8 +140,38 @@ class AiService {
           tools: gathered.traces,
         );
 
-        // Needle 3 did the tool calling. Now the selected local chat LLM
-        // writes the answer, streaming tokens as they are produced.
+        // Needle decided whether data tools are needed.
+        if (!gathered.needsTools) {
+          if (await EdgeChatService.instance.chatReady) {
+            var text = '';
+            await for (final token in EdgeChatService.instance.answer(
+              question,
+              system: 'You are BuckMe, a friendly, concise personal savings '
+                  'coach for a savings app in Belize. Answer in 1-3 short '
+                  'sentences. Be warm and practical. No user data was needed '
+                  'for this message.',
+            )) {
+              text += token;
+              yield AiAnswer(
+                text: text.trimLeft(),
+                onDevice: true,
+                confidence: gathered.confidence,
+                tools: gathered.traces,
+              );
+            }
+            if (text.trim().isNotEmpty) return;
+          }
+          yield AiAnswer(
+            text: 'Hey! I\'m BuckMe. Ask me about your spending, savings or goals.',
+            onDevice: true,
+            confidence: gathered.confidence,
+            tools: gathered.traces,
+          );
+          return;
+        }
+
+        // Needle picked data tools. The local chat LLM writes the answer from
+        // the verified facts, streaming tokens as they are produced.
         if (await EdgeChatService.instance.chatReady) {
           final facts = gathered.results
               .map((r) => '- ${r.name}: ${r.summary}')
@@ -583,14 +614,27 @@ class AiService {
   }
 
   /// Structured result of the Needle 3 tool-calling step.
+  /// [needsTools] is false when the model chose `chat_directly` or refused,
+  /// meaning the chat LLM should answer from general knowledge, no data lookup.
   static Future<_ToolGather?> _gatherWithNeedle(String question, AppData d) async {
-    final tools = LocalTools.schemas();
+    final tools = [
+      ...LocalTools.schemas(),
+      {
+        'name': 'chat_directly',
+        'description': 'Answer from general knowledge when the question does '
+            'NOT need any of the user\'s financial data — e.g. greetings, '
+            'small talk, general savings tips, or "what can you do". Pick this '
+            'when no data tool applies.',
+        'parameters': {'type': 'object', 'properties': {}},
+      },
+    ];
     final env = await ModelManager.instance.completeJson(
-      systemPrompt: 'You are BuckMe. Choose the tool that answers the user\'s '
-          'question about their money. Pick every tool needed, and fill each '
-          'argument from what the user said. If the question asks about '
-          'spending by category or period, pass those. Use afford_check for '
-          '"can I afford N".',
+      systemPrompt: 'You are BuckMe. Decide whether the user\'s message needs '
+          'their local financial data. If it asks about balances, spending, '
+          'budgets, goals, wishlist, bills, commute, pledges or affordability, '
+          'call the matching data tool(s) and fill arguments from the message. '
+          'If it is a greeting, small talk, a general question, or nothing to '
+          'do with their money, call chat_directly instead of a data tool.',
       toolsJson: jsonEncode(tools),
       input: question,
       maxNewTokens: 256,
@@ -601,12 +645,32 @@ class AiService {
         ? (env['confidence'] as num).toDouble()
         : null;
     final calls = _allCalls(env);
+
+    // Needle can also signal "no tool" via an empty call list.
+    final direct = calls.isEmpty ||
+        (calls.length == 1 && calls.first.name == 'chat_directly');
+    if (direct) {
+      return _ToolGather(
+        calls: const [],
+        results: const [],
+        traces: [
+          ToolTrace(
+            name: 'chat_directly',
+            result: calls.isEmpty
+                ? 'No data tool needed (model abstained)'
+                : 'No data lookup needed',
+            note: 'Needle 3 · on-device',
+          ),
+        ],
+        confidence: confidence,
+        needsTools: false,
+      );
+    }
+
     final results = <ToolResult>[];
     final traces = <ToolTrace>[];
 
-    final effective = calls.isEmpty
-        ? [const ToolCall('get_summary', {})]
-        : calls.take(4).toList();
+    final effective = calls.take(4).toList();
     for (final call in effective) {
       final res = await LocalTools.execute(call.name, call.arguments, d);
       results.add(res);
@@ -614,7 +678,7 @@ class AiService {
         name: res.name,
         arguments: res.arguments,
         result: res.summary,
-        note: calls.isEmpty ? 'Local data' : 'Needle 3 · on-device',
+        note: 'Needle 3 · on-device',
       ));
     }
     return _ToolGather(
@@ -622,6 +686,7 @@ class AiService {
       results: results,
       traces: traces,
       confidence: confidence,
+      needsTools: true,
     );
   }
 
