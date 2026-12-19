@@ -105,7 +105,21 @@ class AiService {
           confidence: local.confidence,
           tools: local.tools,
         );
-        yield local;
+        // The on-device answer is computed locally in one shot; reveal it
+        // word-by-word so the chat still fills in progressively.
+        final words = local.text.split(RegExp(r'(?<=\s)'));
+        var shown = '';
+        for (var i = 0; i < words.length; i++) {
+          shown += words[i];
+          if (i == words.length - 1 || shown.trim().isNotEmpty) {
+            yield AiAnswer(
+              text: shown,
+              onDevice: true,
+              confidence: local.confidence,
+              tools: local.tools,
+            );
+          }
+        }
         return;
       }
     }
