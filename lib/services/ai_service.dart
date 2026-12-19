@@ -4,6 +4,51 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
 import 'package:buckme_savings/services/model_manager.dart';
 
+/// One step the assistant took, shown in the chat like an agent trace
+/// (e.g. the tool the on-device model called and the local lookup it ran).
+class ToolTrace {
+  const ToolTrace({
+    required this.name,
+    this.arguments = const {},
+    this.result = '',
+    this.note = '',
+    this.ok = true,
+    this.onDevice = true,
+  });
+
+  final String name;
+  final Map<String, dynamic> arguments;
+  final String result;
+  final String note;
+  final bool ok;
+  final bool onDevice;
+
+  /// Compact one-line preview of the arguments, e.g. `intent: afford, amount: 500`.
+  String get argsPreview {
+    if (arguments.isEmpty) return '';
+    final parts = arguments.entries
+        .where((e) => e.value != null && '${e.value}'.isNotEmpty)
+        .map((e) => '${e.key}: ${e.value}')
+        .toList();
+    return parts.join(', ');
+  }
+}
+
+/// An assistant reply plus the tool-call trace behind it.
+class AiAnswer {
+  const AiAnswer({
+    required this.text,
+    this.tools = const [],
+    this.onDevice = false,
+    this.confidence,
+  });
+
+  final String text;
+  final List<ToolTrace> tools;
+  final bool onDevice;
+  final double? confidence;
+}
+
 /// AI features that run on-device via Cactus (Needle 3 / Mirage / Whistle)
 /// when the relevant model is installed, and fall back to the BytArch cloud
 /// model configured in Settings when a key is set.
@@ -60,12 +105,9 @@ class AiService {
 
   /// Conversational financial coach. Tries the on-device Needle 3 model
   /// first when installed; otherwise falls back to the BytArch cloud model.
-  /// [history] is prior turns with roles 'user'/'assistant'.
-  ///
-  /// Needle 3 is a tool-calling model (it never writes free text), so on
-  /// device we have it classify the request into an intent tool call, then
-  /// answer locally from the user's real data.
-  static Future<String> ask(
+  /// [history] is prior turns with roles 'user'/'assistant'. Returns an
+  /// [AiAnswer] with the text plus the tool-call trace for the chat UI.
+  static Future<AiAnswer> ask(
     String question, {
     List<Map<String, String>> history = const [],
     AppData? data,
@@ -88,16 +130,27 @@ class AiService {
       ...history,
       {'role': 'user', 'content': question},
     ];
-    return BytArchClient.chat(
+    final reply = await BytArchClient.chat(
       apiKey: d.apiKey,
       model: d.apiModel,
       messages: messages,
+    );
+    return AiAnswer(
+      text: reply,
+      tools: [
+        ToolTrace(
+          name: 'cloud_chat',
+          result: 'Sent question to ${d.apiModel}',
+          note: 'BytArch cloud',
+          onDevice: false,
+        ),
+      ],
     );
   }
 
   /// Classifies the question with Needle 3 and answers from [d]. Returns null
   /// if the model refused or the call failed (caller falls back to cloud).
-  static Future<String?> _askOnDevice(String question, AppData d) async {
+  static Future<AiAnswer?> _askOnDevice(String question, AppData d) async {
     final tools = ModelManager.singleToolJson(
       name: 'answer_question',
       description: 'Classify a question about the user\'s money so BuckMe can answer it.',
@@ -128,18 +181,104 @@ class AiService {
       input: question,
       maxNewTokens: 128,
     );
-    final args = ModelManager.firstCallArguments(env);
     if (env == null) return null; // engine call failed: let caller fall back
+
+    final confidence = env['confidence'] is num
+        ? (env['confidence'] as num).toDouble()
+        : null;
+    final args = ModelManager.firstCallArguments(env);
+    final traceName = _firstCallName(env) ?? 'answer_question';
     if (args == null) {
       // Model ran but refused / found no matching intent: still answer from
       // the user's real data rather than erroring.
-      return _answerIntent('general', d);
+      final text = _answerIntent('general', d);
+      return AiAnswer(
+        text: text,
+        onDevice: true,
+        confidence: confidence,
+        tools: [
+          ToolTrace(
+            name: traceName,
+            result: 'No matching intent; using general summary',
+            note: 'Needle 3 · on-device',
+          ),
+          ToolTrace(
+            name: 'local_data.read',
+            result: 'balances, transactions, goal',
+            note: 'SQLite/preferences',
+          ),
+        ],
+      );
     }
     final intent = (args['intent'] ?? '').toString();
     final amount = args['amount'] is num
         ? (args['amount'] as num).toDouble()
         : double.tryParse((args['amount'] ?? '').toString());
-    return _answerIntent(intent, d, amount: amount, question: question);
+    final answer = _answerIntent(intent, d,
+        amount: amount, question: question);
+    return AiAnswer(
+      text: answer,
+      onDevice: true,
+      confidence: confidence,
+      tools: [
+        ToolTrace(
+          name: traceName,
+          arguments: args,
+          result: 'intent=$intent${amount != null ? ', amount=${amount.toStringAsFixed(2)}' : ''}',
+          note: 'Needle 3 · on-device',
+        ),
+        ToolTrace(
+          name: _intentDataTool(intent),
+          result: _intentDataSummary(intent, d),
+          note: 'Local data',
+        ),
+      ],
+    );
+  }
+
+  static String? _firstCallName(Map<String, dynamic>? env) {
+    if (env == null) return null;
+    for (final key in const ['function_calls', 'suppressed_calls']) {
+      final calls = env[key];
+      if (calls is List && calls.isNotEmpty) {
+        final c = calls.first;
+        if (c is Map && c['name'] is String) return c['name'] as String;
+      }
+    }
+    return null;
+  }
+
+  static String _intentDataTool(String intent) {
+    switch (intent) {
+      case 'spending_this_month':
+      case 'cut_back':
+        return 'local_data.transactions';
+      case 'afford':
+        return 'local_data.checking_balance';
+      case 'goal_eta':
+        return 'local_data.savings_goal';
+      case 'balance':
+      case 'savings':
+      default:
+        return 'local_data.summary';
+    }
+  }
+
+  static String _intentDataSummary(String intent, AppData d) {
+    switch (intent) {
+      case 'spending_this_month':
+      case 'cut_back':
+        return '${d.transactions.length} tx, spent this month '
+            '\$${d.spentThisMonth.toStringAsFixed(2)}';
+      case 'afford':
+        return 'checking \$${d.checkingBalance.toStringAsFixed(2)}';
+      case 'goal_eta':
+        return 'goal \$${d.savingsGoal.toStringAsFixed(2)}, saved '
+            '\$${d.totalSaved.toStringAsFixed(2)}';
+      default:
+        return 'checking \$${d.checkingBalance.toStringAsFixed(2)}, savings '
+            '\$${d.savingsBalance.toStringAsFixed(2)}';
+    }
   }
 
   static String _answerIntent(
@@ -224,11 +363,12 @@ class AiService {
 
   /// Generates this week's coaching nudge.
   static Future<String> coach({AppData? data}) async {
-    return ask(
+    final a = await ask(
       'Give me one short weekly savings tip based on my data, with a concrete '
       'action I can take today.',
       data: data,
     );
+    return a.text;
   }
 
   /// Extracts line items from receipt OCR text into structured JSON. Tries

@@ -8,7 +8,15 @@ class _Message {
   final String text;
   final bool fromUser;
   final bool error;
-  const _Message(this.text, this.fromUser, {this.error = false});
+  final List<ToolTrace> tools;
+  final double? confidence;
+  const _Message(
+    this.text,
+    this.fromUser, {
+    this.error = false,
+    this.tools = const [],
+    this.confidence,
+  });
 }
 
 /// Chat with the configured BytArch model about your local savings data.
@@ -17,6 +25,126 @@ class AskBuckScreen extends StatefulWidget {
 
   @override
   State<AskBuckScreen> createState() => _AskBuckScreenState();
+}
+
+/// Renders the tool calls an assistant turn made, like an agent trace.
+class _ToolTraceList extends StatelessWidget {
+  const _ToolTraceList({required this.tools});
+  final List<ToolTrace> tools;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 0),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.account_tree_outlined,
+                  size: 12, color: AppTheme.primary.withValues(alpha: 0.9)),
+              const SizedBox(width: 5),
+              Text(
+                tools.length == 1 ? '1 tool call' : '${tools.length} tool calls',
+                style: TextStyle(
+                  color: AppTheme.primary.withValues(alpha: 0.9),
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.3,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          for (final t in tools) _ToolTraceRow(trace: t),
+        ],
+      ),
+    );
+  }
+}
+
+class _ToolTraceRow extends StatelessWidget {
+  const _ToolTraceRow({required this.trace});
+  final ToolTrace trace;
+
+  @override
+  Widget build(BuildContext context) {
+    final args = trace.argsPreview;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 1),
+            child: Icon(
+              trace.ok ? Icons.check_circle_outline : Icons.error_outline,
+              size: 12,
+              color: trace.ok ? AppTheme.savings : AppTheme.warning,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        trace.name,
+                        style: const TextStyle(
+                          color: AppTheme.textDark,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          fontFamily: 'monospace',
+                        ),
+                      ),
+                    ),
+                    if (trace.note.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: Text(
+                          trace.note,
+                          style: TextStyle(
+                            color: AppTheme.textMuted.withValues(alpha: 0.85),
+                            fontSize: 9,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                if (args.isNotEmpty)
+                  Text(
+                    args,
+                    style: const TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 10,
+                      fontFamily: 'monospace',
+                    ),
+                  ),
+                if (trace.result.isNotEmpty)
+                  Text(
+                    '\u2192 ${trace.result}',
+                    style: TextStyle(
+                      color: AppTheme.savings.withValues(alpha: 0.9),
+                      fontSize: 10,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _AskBuckScreenState extends State<AskBuckScreen> {
@@ -88,9 +216,14 @@ class _AskBuckScreenState extends State<AskBuckScreen> {
       final answer = await AiService.ask(question, history: List.from(_history));
       if (!mounted) return;
       setState(() {
-        _messages.add(_Message(answer, false));
+        _messages.add(_Message(
+          answer.text,
+          false,
+          tools: answer.tools,
+          confidence: answer.confidence,
+        ));
         _history.add({'role': 'user', 'content': question});
-        _history.add({'role': 'assistant', 'content': answer});
+        _history.add({'role': 'assistant', 'content': answer.text});
         _thinking = false;
       });
     } catch (e) {
@@ -173,30 +306,49 @@ class _AskBuckScreenState extends State<AskBuckScreen> {
                     );
                   }
                   final m = _messages[i];
-                  return Align(
-                    alignment: m.fromUser ? Alignment.centerRight : Alignment.centerLeft,
-                    child: Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-                      constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
-                      decoration: BoxDecoration(
-                        color: m.fromUser
-                            ? AppTheme.primary
-                            : m.error
-                                ? const Color(0x33FF5252)
-                                : AppTheme.card,
-                        borderRadius: BorderRadius.only(
-                          topLeft: Radius.circular(m.fromUser ? 16 : 4),
-                          topRight: Radius.circular(m.fromUser ? 4 : 16),
-                          bottomLeft: const Radius.circular(16),
-                          bottomRight: const Radius.circular(16),
-                        ),
-                      ),
-                      child: Text(
-                        m.text,
-                        style: const TextStyle(color: AppTheme.textDark, fontSize: 14, height: 1.4),
+                  final bubble = Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                    constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.82),
+                    decoration: BoxDecoration(
+                      color: m.fromUser
+                          ? AppTheme.primary
+                          : m.error
+                              ? const Color(0x33FF5252)
+                              : AppTheme.card,
+                      borderRadius: BorderRadius.only(
+                        topLeft: Radius.circular(m.fromUser ? 16 : 4),
+                        topRight: Radius.circular(m.fromUser ? 4 : 16),
+                        bottomLeft: const Radius.circular(16),
+                        bottomRight: const Radius.circular(16),
                       ),
                     ),
+                    child: Text(
+                      m.text,
+                      style: const TextStyle(color: AppTheme.textDark, fontSize: 14, height: 1.4),
+                    ),
+                  );
+                  if (m.fromUser) {
+                    return Align(alignment: Alignment.centerRight, child: bubble);
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (m.tools.isNotEmpty) ...[
+                        _ToolTraceList(tools: m.tools),
+                        const SizedBox(height: 6),
+                      ],
+                      Align(alignment: Alignment.centerLeft, child: bubble),
+                      if (m.confidence != null)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Text(
+                            'confidence ${(m.confidence! * 100).toStringAsFixed(0)}%',
+                            style: const TextStyle(
+                              color: AppTheme.textMuted, fontSize: 10),
+                          ),
+                        ),
+                    ],
                   );
                 },
               ),
