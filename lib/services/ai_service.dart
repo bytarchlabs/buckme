@@ -145,20 +145,24 @@ class AiService {
         if (!gathered.needsTools) {
           if (await EdgeChatService.instance.chatReady) {
             var text = '';
-            await for (final token in EdgeChatService.instance.answer(
-              question,
-              system: 'You are BuckMe, a friendly, concise personal savings '
-                  'coach for a savings app in Belize. Answer in 1-3 short '
-                  'sentences. Be warm and practical. No user data was needed '
-                  'for this message.',
-            )) {
-              text += token;
-              yield AiAnswer(
-                text: text.trimLeft(),
-                onDevice: true,
-                confidence: gathered.confidence,
-                tools: gathered.traces,
-              );
+            try {
+              await for (final token in EdgeChatService.instance.answer(
+                question,
+                system: 'You are BuckMe, a friendly, concise personal savings '
+                    'coach for a savings app in Belize. Answer in 1-3 short '
+                    'sentences. Be warm and practical. No user data was needed '
+                    'for this message.',
+              )) {
+                text += token;
+                yield AiAnswer(
+                  text: text.trimLeft(),
+                  onDevice: true,
+                  confidence: gathered.confidence,
+                  tools: gathered.traces,
+                );
+              }
+            } catch (e) {
+              _log('Edge chat model failed: $e');
             }
             if (text.trim().isNotEmpty) return;
           }

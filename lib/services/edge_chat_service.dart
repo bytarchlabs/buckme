@@ -280,7 +280,9 @@ class EdgeChatService {
     if (m == null) return false;
     if (!await isInstalled(m)) return false;
     await _ensureActive(m);
-    return true;
+    // Only report ready when core actually has an active inference model;
+    // otherwise answer() would throw NoActiveModelError.
+    return FlutterEdgeAi.activeModelSpec != null;
   }
 
   /// Re-activates a downloaded model if it isn't the active inference model.
@@ -291,13 +293,18 @@ class EdgeChatService {
         type: ModelManagementType.inference,
       );
       for (final inst in installs) {
-        if (inst.files.contains(m.installName)) {
+        final nameMatch = inst.files.any(
+          (f) => f.endsWith(m.installName) || m.installName.endsWith(f),
+        );
+        final displayMatch = inst.displayName == m.fileName ||
+            inst.displayName == m.displayName;
+        if (nameMatch || displayMatch) {
           await FlutterEdgeAi.activateModel(inst.installationId);
           return;
         }
       }
     } catch (_) {
-      // If activation isn't possible, install() will be needed again.
+      // If activation isn't possible, chatReady will report false.
     }
   }
 

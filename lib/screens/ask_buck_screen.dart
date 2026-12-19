@@ -3,6 +3,8 @@ import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/ai_service.dart';
 import 'package:buckme_savings/services/chat_store.dart';
 import 'package:buckme_savings/services/voice_service.dart';
+import 'package:buckme_savings/services/edge_chat_service.dart';
+import 'package:buckme_savings/widgets/chat_model_picker.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
 class AskBuckScreen extends StatefulWidget {
@@ -84,6 +86,16 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
     await _store.send(question);
   }
 
+  Future<void> _openModelPicker() async {
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const ChatModelPickerSheet(),
+    );
+    if (mounted) setState(() {});
+  }
+
   Future<void> _clearChat() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -151,6 +163,19 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
                         onPressed: _store.busy ? null : _clearChat,
                         icon: const Icon(Icons.delete_sweep_outlined, color: AppTheme.textMuted, size: 20),
                       ),
+                    TextButton.icon(
+                      onPressed: _openModelPicker,
+                      icon: const Icon(Icons.smart_toy_outlined, size: 15),
+                      label: Text(
+                        EdgeChatService.instance.selectedModel?.displayName ?? 'Pick model',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppTheme.primary,
+                        minimumSize: const Size(0, 32),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                      ),
+                    ),
                     IconButton(
                       onPressed: () => Navigator.pushNamed(context, '/settings'),
                       icon: const Icon(Icons.settings_outlined, color: AppTheme.textMuted, size: 20),
