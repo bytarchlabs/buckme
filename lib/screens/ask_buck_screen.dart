@@ -58,7 +58,7 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
   final ChatStore _store = ChatStore.instance;
   final FocusNode _inputFocus = FocusNode();
   bool _recording = false;
-  bool _useTools = true; // toggle: tools on vs pure chat
+  bool _useTools = true; // mirrors EdgeChatService.useTools (persisted)
 
   Future<void> _toggleMic() async {
     if (_store.busy) return;
@@ -100,6 +100,10 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _store.ensureLoaded();
+    EdgeChatService.instance.ensureLoaded().then((_) {
+      if (!mounted) return;
+      setState(() => _useTools = EdgeChatService.instance.useTools);
+    });
     _store.setScreenVisible(true);
     _store.setAppResumed(true);
   }
@@ -239,7 +243,11 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
               ),
               // Tools toggle
               InkWell(
-                onTap: () => setState(() => _useTools = !_useTools),
+                onTap: () async {
+                  final value = !_useTools;
+                  setState(() => _useTools = value);
+                  await EdgeChatService.instance.setUseTools(value);
+                },
                 borderRadius: BorderRadius.circular(20),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
@@ -290,10 +298,13 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
   }
 
   Widget _buildWelcome() {
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 28),
-        child: Column(
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: MediaQuery.of(context).size.height * 0.55,
+        ),
+        child: const Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
@@ -503,12 +514,9 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
         color: AppTheme.bg,
         border: Border(top: BorderSide(color: Color(0x14FFFFFF))),
       ),
-      padding: EdgeInsets.fromLTRB(
-        12,
-        10,
-        12,
-        10 + MediaQuery.of(context).viewInsets.bottom,
-      ),
+      // Scaffold already resizes for the keyboard; adding viewInsets here
+      // double-counts and squeezes the message list to zero height.
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       child: SafeArea(
         top: false,
         child: Column(

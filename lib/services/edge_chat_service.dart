@@ -116,6 +116,7 @@ class EdgeChatService {
   static final EdgeChatService instance = EdgeChatService._();
 
   static const _selectedKey = 'edge_chat_model_id';
+  static const _useToolsKey = 'edge_chat_use_tools';
   static const _initTimeout = Duration(seconds: 20);
   static const _catalogUrl =
       'https://raw.githubusercontent.com/bytarchlabs/buckme/main/config/chat_models.json';
@@ -172,6 +173,7 @@ class EdgeChatService {
   List<ChatModelOption> _models = fallbackModels;
   Future<void>? _initFuture;
   String? _selectedId;
+  bool _useTools = true;
   String? _lastError;
   String? _catalogSource;
   final Map<String, double> _progress = {};
@@ -181,6 +183,7 @@ class EdgeChatService {
   String? get catalogSource => _catalogSource;
   String? get lastError => _lastError;
   String? get selectedId => _selectedId;
+  bool get useTools => _useTools;
   double progressOf(String id) => _progress[id] ?? 0;
 
   ChatModelOption? get selectedModel {
@@ -197,6 +200,7 @@ class EdgeChatService {
     try {
       final prefs = await SharedPreferences.getInstance();
       _selectedId = prefs.getString(_selectedKey);
+      _useTools = prefs.getBool(_useToolsKey) ?? true;
     } catch (_) {}
   }
 
@@ -248,6 +252,15 @@ class EdgeChatService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_selectedKey, id);
+    } catch (_) {}
+  }
+
+  Future<void> setUseTools(bool value) async {
+    await ensureLoaded();
+    _useTools = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_useToolsKey, value);
     } catch (_) {}
   }
 
@@ -306,6 +319,34 @@ class EdgeChatService {
     } catch (_) {
       // If activation isn't possible, chatReady will report false.
     }
+  }
+
+  /// Human-readable state for diagnostics/UI: what's installed, what's active,
+  /// and why chat isn't ready. Logged and shown when a chat fails.
+  Future<String> diagnose() async {
+    await ensureLoaded();
+    final m = selectedModel;
+    if (m == null) return 'No chat model selected';
+    final installed = await isInstalled(m);
+    final active = FlutterEdgeAi.activeModelSpec;
+    final buf = StringBuffer()
+      ..writeln('model=${m.displayName}')
+      ..writeln('file=${m.fileName}')
+      ..writeln('installed=$installed')
+      ..writeln('activeSpec=${active?.name ?? 'null'}');
+    try {
+      final installs = await FlutterEdgeAi.listInstallations(
+        type: ModelManagementType.inference,
+      );
+      buf.writeln('installations=${installs.length}');
+      for (final i in installs) {
+        buf.writeln('  - ${i.displayName} [${i.state.name}] '
+            'active=${i.isActive} files=${i.files}');
+      }
+    } catch (e) {
+      buf.writeln('listInstallations error: $e');
+    }
+    return buf.toString();
   }
 
   /// Downloads a chat model from the URL in the live catalog.

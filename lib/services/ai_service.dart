@@ -924,8 +924,10 @@ class AiService {
     AppData d,
     String sys,
   ) async* {
-    if (await EdgeChatService.instance.chatReady) {
+    final chatReady = await EdgeChatService.instance.chatReady;
+    if (chatReady) {
       var text = '';
+      String? err;
       try {
         await for (final token in EdgeChatService.instance.answer(
           question,
@@ -937,8 +939,23 @@ class AiService {
           text += token;
           yield AiAnswer(text: text.trimLeft(), onDevice: true);
         }
-      } catch (_) {}
+      } catch (e) {
+        err = e.toString();
+        _log('Edge chat model failed: $err');
+        _log(await EdgeChatService.instance.diagnose());
+      }
       if (text.trim().isNotEmpty) return;
+      if (err != null) {
+        yield AiAnswer(
+          text: 'The chat model couldn\'t answer: $err\n\n'
+              'Tap the model chip below to re-download or pick another model.',
+          onDevice: true,
+        );
+        return;
+      }
+    } else {
+      final diag = await EdgeChatService.instance.diagnose();
+      _log('Chat model not ready: $diag');
     }
     if (configured) {
       final reply = await BytArchClient.chat(
@@ -980,11 +997,51 @@ class AiService {
     return a.text;
   }
 
+  /// Runs a one-shot prompt on the selected local chat model. Returns null if
+  /// no model is ready or it fails. Used by cloud-AI features so they also
+  /// work fully offline with the user's chosen local LLM.
+  static Future<String?> _localText(String system, String prompt) async {
+    if (!await EdgeChatService.instance.chatReady) return null;
+    final buf = StringBuffer();
+    try {
+      await for (final token
+          in EdgeChatService.instance.answer(prompt, system: system)) {
+        buf.write(token);
+      }
+    } catch (_) {
+      return null;
+    }
+    final text = buf.toString().trim();
+    return text.isEmpty ? null : text;
+  }
+
+  /// Parses receipt text into structured fields with the selected local model.
+  /// Used by the Scan Receipt screen when a cloud key is configured but a
+  /// local chat model is available (local wins).
+  static Future<Map<String, dynamic>> localReceiptParse(String ocrText) async {
+    const sys = 'You are a receipt parser. Return ONLY a JSON object: '
+        '{"merchant": string|null, "total": number|null, "date": string|null, '
+        '"category": string|null}. Categories: food, groceries, transport, '
+        'bills, shopping, other.';
+    final text = await _localText(sys, ocrText);
+    if (text == null) return {};
+    return _parseJsonObject(text) ?? {};
+  }
+
   /// Extracts line items from receipt OCR text into structured JSON. Tries
-  /// on-device Needle 3 first when installed, then the cloud model.
+  /// on-device Needle 3 first, then the selected local chat LLM, then cloud.
   static Future<Map<String, dynamic>> receiptDetails(String ocrText) async {
     final local = await receiptDetailsFromText(ocrText);
     if (local != null && local['total'] is num) return local;
+    const sys = 'You are a receipt parser. Return ONLY a JSON object: '
+        '{"merchant": string|null, "total": number|null, "date": string|null, '
+        '"category": string|null, "items": [{"name": string, "price": number}]}. '
+        'Categories: food, groceries, transport, bills, shopping, entertainment, health, other.';
+    final localText = await _localText(sys, ocrText);
+    if (localText != null) {
+      final parsed = _parseJsonObject(localText);
+      if (parsed != null) return parsed;
+    }
     return _receiptDetailsCloud(ocrText);
   }
 
@@ -1070,6 +1127,8 @@ class AiService {
         'Given the item and their finances below, reply in 2-3 short sentences '
         'with a concrete weekly savings target and the date they could afford it.\n\n'
         '${context(d)}';
+    final local = await _localText(sys, 'I want this: $itemText');
+    if (local != null) return local;
     _check();
     return BytArchClient.chat(
       apiKey: d.apiKey,

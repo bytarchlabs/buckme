@@ -15,7 +15,7 @@ class OnboardingScreen extends StatefulWidget {
 class _OnboardingScreenState extends State<OnboardingScreen> {
   final _pageCtrl = PageController();
   int _page = 0;
-  final _total = 3;
+  final _total = 4;
 
   final _bankCtrl = TextEditingController();
   String? _selectedBank;
@@ -106,6 +106,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 children: [
                   _WelcomePage(),
                   _BankPage(selectedBank: _selectedBank, banks: _banks, onChanged: (v) => setState(() => _selectedBank = v)),
+                  const _AiFeaturesPage(),
                   _SuccessPage(bank: _selectedBank),
                 ],
               ),
@@ -334,7 +335,124 @@ class _BankPage extends StatelessWidget {
   }
 }
 
-// ---------- Page 3: Success ----------
+// ---------- Page 3: AI features guide ----------
+class _AiFeaturesPage extends StatelessWidget {
+  const _AiFeaturesPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 8),
+          const Text('AI that works for you',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          const Text(
+            'Everything runs on your device. Pick a small chat model in Settings → '
+            'Chat model, or use BytArch cloud if you prefer.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 13, height: 1.45),
+          ),
+          const SizedBox(height: 16),
+          _FeatureRow(
+            icon: Icons.chat_bubble_outline,
+            title: 'Ask BuckMe',
+            body: 'Chat about your money. Toggle "Tools on" to let it read your '
+                'data; "Chat only" for plain conversation.',
+          ),
+          _FeatureRow(
+            icon: Icons.document_scanner_outlined,
+            title: 'Scan Receipt',
+            body: 'Mirage reads the receipt image offline. Tick the line items '
+                'you want, then update your balance.',
+          ),
+          _FeatureRow(
+            icon: Icons.lightbulb_outline,
+            title: 'AI Tools',
+            body: 'Weekly coach, budget snap and receipt parsing — all use your '
+                'chosen local model when available.',
+          ),
+          _FeatureRow(
+            icon: Icons.mic_none,
+            title: 'Voice input',
+            body: 'Tap the mic in Ask BuckMe. Whistle transcribes offline after '
+                'you download it in Settings → On-device models.',
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppTheme.card,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: const Text(
+              'Models are downloaded only when you choose them — nothing heavy '
+              'ships in the app. Downloads keep going in the background with a '
+              'notification.',
+              style: TextStyle(color: AppTheme.textMuted, fontSize: 12, height: 1.4),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FeatureRow extends StatelessWidget {
+  const _FeatureRow({
+    required this.icon,
+    required this.title,
+    required this.body,
+  });
+  final IconData icon;
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: AppTheme.primary.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(icon, color: AppTheme.primary, size: 18),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: const TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600)),
+                const SizedBox(height: 2),
+                Text(body,
+                    style: const TextStyle(
+                        color: AppTheme.textMuted, fontSize: 12, height: 1.35)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------- Page 4: Success ----------
 class _SuccessPage extends StatelessWidget {
   final String? bank;
   const _SuccessPage({required this.bank});
