@@ -270,13 +270,35 @@ class EdgeChatService {
     }
   }
 
-  /// True when the selected model is installed and usable for chat.
+  /// True when the selected model is installed and can be activated for chat.
+  /// An install can survive a reinstall while its "active" identity is lost;
+  /// re-activate it here so getActiveModel() doesn't throw.
   Future<bool> get chatReady async {
     await ensureLoaded();
     if (_models.isEmpty) await refreshCatalog();
     final m = selectedModel;
     if (m == null) return false;
-    return isInstalled(m);
+    if (!await isInstalled(m)) return false;
+    await _ensureActive(m);
+    return true;
+  }
+
+  /// Re-activates a downloaded model if it isn't the active inference model.
+  Future<void> _ensureActive(ChatModelOption m) async {
+    if (FlutterEdgeAi.activeModelSpec != null) return;
+    try {
+      final installs = await FlutterEdgeAi.listInstallations(
+        type: ModelManagementType.inference,
+      );
+      for (final inst in installs) {
+        if (inst.files.contains(m.installName)) {
+          await FlutterEdgeAi.activateModel(inst.installationId);
+          return;
+        }
+      }
+    } catch (_) {
+      // If activation isn't possible, install() will be needed again.
+    }
   }
 
   /// Downloads a chat model from the URL in the live catalog.
