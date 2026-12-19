@@ -304,7 +304,7 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
         constraints: BoxConstraints(
           minHeight: MediaQuery.of(context).size.height * 0.55,
         ),
-        child: const Column(
+        child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Container(
