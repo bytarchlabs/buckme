@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/models/presence.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/story_image.dart';
@@ -14,7 +17,10 @@ import 'package:buckme_savings/widgets/app_toast.dart';
 /// Friends over the peer network, with the stories they share at places
 /// (ATMs, terminals).
 class FriendsScreen extends StatefulWidget {
-  const FriendsScreen({super.key});
+  const FriendsScreen({super.key, this.invite});
+
+  /// Invite from a buckme://add link or QR code, handled on open.
+  final ({String peerId, String name})? invite;
 
   @override
   State<FriendsScreen> createState() => _FriendsScreenState();
@@ -27,10 +33,13 @@ class _FriendsScreenState extends State<FriendsScreen> {
   List<NearbyFriend> _nearby = [];
   List<Story> _stories = [];
   List<Friend> _friends = [];
+  Map<String, FriendPresence> _presence = {};
   StreamSubscription<String>? _statusSub;
   StreamSubscription<List<NearbyFriend>>? _nearbySub;
   StreamSubscription<Story>? _storySub;
   StreamSubscription<Friend>? _friendSub;
+  StreamSubscription<Map<String, FriendPresence>>? _presenceSub;
+  StreamSubscription<String>? _nudgeSub;
 
   @override
   void initState() {
@@ -45,7 +54,20 @@ class _FriendsScreenState extends State<FriendsScreen> {
     });
     _storySub = _svc.incomingStories.listen((_) => _reload());
     _friendSub = _svc.friendUpdates.listen((_) => _reload());
+    _presenceSub = _svc.presenceUpdates.listen((map) {
+      if (mounted) setState(() => _presence = map);
+    });
+    _nudgeSub = _svc.nudges.listen((name) {
+      if (mounted) AppToast.info(context, '$name nudged you 👋');
+    });
     _start();
+    final invite = widget.invite;
+    if (invite != null) {
+      // After the first frame: the screen isn't interactive yet in init.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _confirmInvite(invite.peerId, invite.name);
+      });
+    }
   }
 
   Future<void> _start() async {
@@ -54,7 +76,10 @@ class _FriendsScreenState extends State<FriendsScreen> {
     setState(() {
       _status = _svc.peerId == null ? _status : 'Online as ${_svc.peerId}';
       _nearby = _svc.nearbyNow;
+      _presence = _svc.presenceNow;
     });
+    // Ask every saved friend whether they're online right now.
+    unawaited(_svc.probeFriends());
   }
 
   void _reload() {
@@ -71,6 +96,8 @@ class _FriendsScreenState extends State<FriendsScreen> {
     _nearbySub?.cancel();
     _storySub?.cancel();
     _friendSub?.cancel();
+    _presenceSub?.cancel();
+    _nudgeSub?.cancel();
     _addController.dispose();
     super.dispose();
   }
@@ -82,6 +109,109 @@ class _FriendsScreenState extends State<FriendsScreen> {
     if (mounted) AppToast.success(context, 'Your friend code copied');
   }
 
+  Future<void> _shareInvite() async {
+    final link = _svc.inviteLink();
+    try {
+      await SharePlus.instance.share(ShareParams(
+        text: 'Add me on BuckMe: $link',
+        subject: 'BuckMe friend invite',
+      ));
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: link));
+      if (mounted) AppToast.success(context, 'Invite link copied');
+    }
+  }
+
+  void _showQr() {
+    final link = _svc.inviteLink();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: AppTheme.card,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Scan to add me',
+                style: TextStyle(
+                    color: AppTheme.textDark,
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                  color: Colors.white, borderRadius: BorderRadius.circular(14)),
+              child: QrImageView(
+                data: link,
+                version: QrVersions.auto,
+                size: 220,
+                backgroundColor: Colors.white,
+              ),
+            ),
+            const SizedBox(height: 12),
+            SelectableText(link,
+                textAlign: TextAlign.center,
+                style:
+                    const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: link));
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      AppToast.success(context, 'Invite link copied');
+                    },
+                    icon: const Icon(Icons.copy_all_outlined, size: 16),
+                    label: const Text('Copy link'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _shareInvite();
+                    },
+                    icon: const Icon(Icons.ios_share, size: 16),
+                    label: const Text('Share'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Asks before adding a friend from an invite link.
+  Future<void> _confirmInvite(String peerId, String name) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Add friend?',
+            style: TextStyle(color: AppTheme.textDark)),
+        content: Text('$name wants to be your friend on BuckMe.',
+            style: const TextStyle(color: AppTheme.textMuted)),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Not now')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Add friend')),
+        ],
+      ),
+    );
+    if (ok == true) await _add(peerId, name: name);
+  }
+
   Future<void> _add(String peerId, {String? name}) async {
     final ok = await _svc.addFriend(peerId, name: name);
     if (!mounted) return;
@@ -90,6 +220,16 @@ class _FriendsScreenState extends State<FriendsScreen> {
       _reload();
     } else {
       AppToast.warning(context, 'Could not reach that friend code');
+    }
+  }
+
+  Future<void> _nudge(Friend f) async {
+    final sent = await _svc.nudge(f.peerId);
+    if (!mounted) return;
+    if (sent) {
+      AppToast.success(context, 'Nudged ${f.name}');
+    } else {
+      AppToast.warning(context, '${f.name} isn\'t reachable right now');
     }
   }
 
@@ -120,6 +260,18 @@ class _FriendsScreenState extends State<FriendsScreen> {
     return '${left.inMinutes}m left';
   }
 
+  /// "Online · Walking · 82%", or "Offline", for one friend.
+  String _presenceLine(Friend f) {
+    final p = _presence[f.peerId];
+    if (p == null || !p.online) return 'Offline';
+    final parts = <String>[
+      'Online',
+      if (p.activity != FriendActivity.unknown) FriendPresence.label(p.activity),
+      if (p.battery != null) '${p.battery}%${p.charging ? ' ⚡' : ''}',
+    ];
+    return parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -141,6 +293,18 @@ class _FriendsScreenState extends State<FriendsScreen> {
                         fontWeight: FontWeight.bold,
                         color: AppTheme.textDark)),
                 const Spacer(),
+                IconButton(
+                  tooltip: 'Show my QR code',
+                  onPressed: _showQr,
+                  icon: const Icon(Icons.qr_code_2,
+                      color: AppTheme.textMuted, size: 20),
+                ),
+                IconButton(
+                  tooltip: 'Share my invite link',
+                  onPressed: _shareInvite,
+                  icon: const Icon(Icons.ios_share,
+                      color: AppTheme.textMuted, size: 18),
+                ),
                 if (_svc.peerId != null)
                   IconButton(
                     tooltip: 'Copy my friend code',
@@ -219,17 +383,46 @@ class _FriendsScreenState extends State<FriendsScreen> {
             else
               for (final f in _friends)
                 _row(
-                  leading: Icon(
-                    f.pending ? Icons.hourglass_top : Icons.person,
-                    color: f.pending ? AppTheme.warning : AppTheme.savings,
-                    size: 18,
+                  leading: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(
+                        f.pending ? Icons.hourglass_top : Icons.person,
+                        color: f.pending ? AppTheme.warning : AppTheme.savings,
+                        size: 18,
+                      ),
+                      // Green dot while the friend is online.
+                      if (!f.pending && (_presence[f.peerId]?.online ?? false))
+                        Positioned(
+                          right: -2,
+                          bottom: -2,
+                          child: Container(
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                                color: AppTheme.savings,
+                                shape: BoxShape.circle),
+                          ),
+                        ),
+                    ],
                   ),
                   title: f.name,
-                  subtitle: f.peerId,
-                  trailing: IconButton(
-                    onPressed: () => _remove(f),
-                    icon: const Icon(Icons.person_remove_outlined,
-                        size: 17, color: AppTheme.textMuted),
+                  subtitle: _presenceLine(f),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: 'Nudge (where are you?)',
+                        onPressed: () => _nudge(f),
+                        icon: const Icon(Icons.notifications_active_outlined,
+                            size: 17, color: AppTheme.primary),
+                      ),
+                      IconButton(
+                        onPressed: () => _remove(f),
+                        icon: const Icon(Icons.person_remove_outlined,
+                            size: 17, color: AppTheme.textMuted),
+                      ),
+                    ],
                   ),
                 ),
             const SizedBox(height: 18),

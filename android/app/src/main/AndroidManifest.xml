@@ -14,6 +14,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Friend nudges vibrate the phone. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <application
         android:label="BuckMe"
         android:name="${applicationName}"
@@ -38,6 +40,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <!-- Friend invite links: buckme://add?id=…&name=… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="buckme" android:host="add"/>
             </intent-filter>
         </activity>
         <!-- Android 14+: WorkManager's foreground service needs a dataSync

@@ -13,6 +13,10 @@ dependencies:
   flutter_peer: ^0.0.3
   image: ^4.11.1
   uuid: ^4.2.2
+  qr_flutter: ^4.1.0
+  app_links: ^7.2.2
+  battery_plus: ^7.1.2
+  vibration: ^3.3.0
   cupertino_icons: ^1.0.6
   shared_preferences: ^2.2.3
   provider: ^6.1.2

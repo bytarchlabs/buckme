@@ -14,10 +14,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter_peer/flutter_peer.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
+import 'package:vibration/vibration.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/models/presence.dart';
 import 'package:buckme_savings/models/social.dart';
 
 /// A peer seen on the local network.
@@ -36,6 +40,8 @@ class _Wire {
   static const friendRequest = 'friend_request';
   static const friendAccept = 'friend_accept';
   static const story = 'story';
+  static const presence = 'presence';
+  static const nudge = 'nudge';
 }
 
 class FriendService {
@@ -53,9 +59,11 @@ class FriendService {
 
   final Map<String, DataConnection> _connections = {};
   final Map<String, NearbyFriend> _nearby = {};
+  final Map<String, FriendPresence> _presence = {};
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
+  Timer? _heartbeatTimer;
 
   final _ready = Completer<void>();
   final _statusController = StreamController<String>.broadcast();
@@ -63,8 +71,14 @@ class FriendService {
       StreamController<List<NearbyFriend>>.broadcast();
   final _storyController = StreamController<Story>.broadcast();
   final _friendController = StreamController<Friend>.broadcast();
+  final _presenceController =
+      StreamController<Map<String, FriendPresence>>.broadcast();
+  final _nudgeController = StreamController<String>.broadcast();
   StreamSubscription<Story>? _storySub;
   StreamSubscription<Friend>? _friendSub;
+
+  /// Deep link scheme for invite links (buckme://add?id=…&name=…).
+  static const String inviteScheme = 'buckme';
 
   Future<void> _saveIncomingStory(Story story) async {
     final list = List<Story>.from(AppData.instance.stories)
@@ -90,6 +104,39 @@ class FriendService {
 
   /// Friends that were added/updated by an incoming message.
   Stream<Friend> get friendUpdates => _friendController.stream;
+
+  /// Live presence of every friend we've heard from.
+  Stream<Map<String, FriendPresence>> get presenceUpdates =>
+      _presenceController.stream;
+  Map<String, FriendPresence> get presenceNow => Map.unmodifiable(_presence);
+  FriendPresence? presenceOf(String peerId) => _presence[peerId];
+
+  /// Nudges ("where are you?") received from friends.
+  Stream<String> get nudges => _nudgeController.stream;
+
+  /// A shareable invite link for this user.
+  String inviteLink() {
+    final id = _peerId ?? AppData.instance.peerId;
+    final name = Uri.encodeComponent(_myName);
+    return '$inviteScheme://add?id=${Uri.encodeComponent(id)}&name=$name';
+  }
+
+  /// Parses a buckme://add?id=…&name=… link. Returns null when it isn't one.
+  static ({String peerId, String name})? parseInvite(String link) {
+    try {
+      final uri = Uri.parse(link.trim());
+      if (uri.scheme != inviteScheme || uri.host != 'add') return null;
+      final id = uri.queryParameters['id'] ?? '';
+      if (id.isEmpty) return null;
+      return (peerId: id, name: uri.queryParameters['name'] ?? 'Friend');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Sends a nudge (vibrate/sound) to [peerId].
+  Future<bool> nudge(String peerId) =>
+      sendTo(peerId, {'type': _Wire.nudge, 'name': _myName});
 
   /// Connects to the signaling server and starts listening. Safe to call
   /// more than once. Uses the saved peer id so friends keep reaching us.
@@ -150,6 +197,7 @@ class FriendService {
     });
     unawaited(_startBeacon());
     _startCleanup();
+    _startHeartbeat();
     try {
       await _ready.future.timeout(const Duration(seconds: 20));
     } catch (e) {
@@ -163,6 +211,7 @@ class FriendService {
     conn.onData((data) => _handleMessage(conn, data));
     conn.onOpen(() {
       _connections[conn.peerId] = conn;
+      _markOnline(conn.peerId);
     });
   }
 
@@ -176,6 +225,7 @@ class FriendService {
     final opened = Completer<bool>();
     conn.onOpen(() {
       _connections[peerId] = conn;
+      _markOnline(peerId);
       if (!opened.isCompleted) opened.complete(true);
     });
     conn.onData((data) => _handleMessage(conn, data));
@@ -257,10 +307,32 @@ class FriendService {
                   lastSeen: DateTime.now().millisecondsSinceEpoch));
             }
           }
+        case _Wire.presence:
+          _applyPresence(from, map);
+        case _Wire.nudge:
+          final name =
+              _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
+          _nudgeController.add(name);
+          unawaited(_vibrateNudge());
       }
     } catch (_) {
       // Ignore malformed messages: a peer channel is untrusted input.
     }
+  }
+
+  Future<void> _vibrateNudge() async {
+    try {
+      if (await Vibration.hasVibrator()) {
+        Vibration.vibrate(pattern: [0, 400, 200, 400]);
+      }
+    } catch (_) {}
+  }
+
+  void _markOnline(String peerId) {
+    final p = (presenceOf(peerId) ?? FriendPresence(peerId: peerId))
+        .copyWith(online: true);
+    _presence[peerId] = p;
+    _presenceController.add(presenceNow);
   }
 
   Friend? _friendByPeer(String peerId) {
@@ -279,6 +351,23 @@ class FriendService {
       list.add(friend);
     }
     AppData.instance.setFriends(list);
+  }
+
+  /// Probes every saved friend: a successful connection means they're
+  /// Online right now; a failure marks them Offline. Runs on the Friends
+  /// screen open and can be repeated.
+  Future<void> probeFriends() async {
+    final friends = List<Friend>.from(AppData.instance.friends);
+    for (final f in friends) {
+      if (f.pending) continue;
+      final ok = await connect(f.peerId);
+      if (ok == null) {
+        final p = (presenceOf(f.peerId) ?? FriendPresence(peerId: f.peerId))
+            .copyWith(online: false);
+        _presence[f.peerId] = p;
+        _presenceController.add(presenceNow);
+      }
+    }
   }
 
   /// Adds a friend by peer id and sends the introduction.
@@ -319,6 +408,76 @@ class FriendService {
       if (ok) sent++;
     }
     return sent;
+  }
+
+  // ---- presence ----
+
+  /// Builds this device's presence: automatic activity from GPS speed plus
+  /// battery state.
+  Future<Map<String, dynamic>> _myPresence() async {
+    FriendActivity activity = FriendActivity.unknown;
+    try {
+      final pos = Geolocator.getLastKnownPosition().then((p) => p,
+          onError: (_) => null);
+      final p = await pos;
+      if (p != null) {
+        activity = FriendPresence.activityForSpeed(p.speed);
+      }
+    } catch (_) {}
+    int? battery;
+    bool charging = false;
+    try {
+      battery = await Battery().batteryLevel;
+      charging = (await Battery().batteryState) == BatteryState.charging;
+    } catch (_) {}
+    return {
+      'activity': activity.name,
+      'battery': battery,
+      'charging': charging,
+    };
+  }
+
+  /// Sends our presence to every connected friend every 30 s and marks
+  /// friends we haven't heard from recently as offline.
+  void _startHeartbeat() {
+    _heartbeatTimer ??= Timer.periodic(const Duration(seconds: 30), (_) async {
+      final status = await _myPresence();
+      for (final conn in _connections.values) {
+        if (!conn.isOpen) continue;
+        try {
+          conn.send(jsonEncode({'type': _Wire.presence, ...status}));
+        } catch (_) {}
+      }
+      final stale = <String>[];
+      for (final entry in _presence.entries) {
+        final at = entry.value.updatedAt;
+        if (at != null && DateTime.now().difference(at).inSeconds > 75) {
+          stale.add(entry.key);
+        }
+      }
+      if (stale.isNotEmpty) {
+        for (final id in stale) {
+          _presence[id] = _presence[id]!.copyWith(online: false);
+        }
+        _presenceController.add(presenceNow);
+      }
+    });
+  }
+
+  void _applyPresence(String peerId, Map<String, dynamic> map) {
+    final activity = FriendActivity.values.firstWhere(
+      (a) => a.name == map['activity']?.toString(),
+      orElse: () => FriendActivity.unknown,
+    );
+    _presence[peerId] = (presenceOf(peerId) ??
+            FriendPresence(peerId: peerId))
+        .copyWith(
+      online: true,
+      activity: activity,
+      battery: (map['battery'] as num?)?.toInt(),
+      charging: map['charging'] as bool? ?? false,
+    );
+    _presenceController.add(presenceNow);
   }
 
   // ---- local discovery beacon ----

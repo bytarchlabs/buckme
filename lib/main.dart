@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -47,6 +48,34 @@ import 'package:buckme_savings/services/friend_service.dart';
 /// Lets the background update checker show dialogs on the running app.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
+/// Opens a friend invite link's payload on the Friends screen.
+void _openInvite(String link) {
+  final invite = FriendService.parseInvite(link);
+  if (invite == null) return;
+  appNavigatorKey.currentState?.pushNamed('/friends', arguments: invite);
+}
+
+/// Listens for buckme:// invite links, from launch and while running.
+Future<void> _handleInviteLinks() async {
+  final links = AppLinks();
+  // While running (and after a cold start, see below).
+  links.uriLinkStream.listen((uri) {
+    if (uri.scheme == FriendService.inviteScheme) _openInvite(uri.toString());
+  });
+  // Cold start: the link that launched the app. The navigator only exists
+  // after the first frames, so retry briefly before giving up.
+  final Uri? initial = await links.getInitialLink();
+  if (initial == null || initial.scheme != FriendService.inviteScheme) return;
+  for (var i = 0; i < 40; i++) {
+    final nav = appNavigatorKey.currentState;
+    if (nav != null && nav.widget.observers.isNotEmpty) {
+      _openInvite(initial.toString());
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+  }
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
@@ -71,6 +100,9 @@ Future<void> main() async {
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
   };
+  // Friend invite links (buckme://add?id=…&name=…): from a cold start or
+  // while the app is running, open the Friends screen with the invite.
+  unawaited(_handleInviteLinks());
   unawaited(LiveLocationService.instance.start());
   unawaited(ProximityAlertService.instance.start());
   // Once a day, if enabled: let the local model write a tip and notify it.
@@ -181,7 +213,11 @@ class BuckMeApp extends StatelessWidget {
             page = const TipsScreen();
             break;
           case '/friends':
-            page = const FriendsScreen();
+            page = FriendsScreen(
+              invite: settings.arguments is ({String peerId, String name})
+                  ? settings.arguments as ({String peerId, String name})
+                  : null,
+            );
             break;
           case '/commute':
             page = const CommuteScreen();
