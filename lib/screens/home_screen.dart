@@ -86,28 +86,107 @@ class HomeScreen extends StatelessWidget {
               status: 'Bucked Dry',
               onTap: () => Navigator.pushNamed(context, '/savings'),
             ),
-            const SizedBox(height: 16),
+            const _SectionHeader('Places'),
+            // One entry point for everything on the map: ATMs, bus terminals,
+            // notes and stories.
+            _MapCard(onTap: () => Navigator.pushNamed(context, '/atm')),
+            const SizedBox(height: 10),
+            _BusScheduleCard(onTap: () => Navigator.pushNamed(context, '/bus-schedule')),
+            const SizedBox(height: 10),
+            _CommuteCard(onTap: () => Navigator.pushNamed(context, '/commute')),
+            const _SectionHeader('Money'),
             _InsightsCard(onTap: () => Navigator.pushNamed(context, '/insights')),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
+            _SpendingCard(onTap: () => Navigator.pushNamed(context, '/spending')),
+            const SizedBox(height: 10),
             _GoalsCard(onTap: () => Navigator.pushNamed(context, '/goals-plus')),
-            const SizedBox(height: 16),
+            const _SectionHeader('AI & friends'),
             _AiCard(onTap: () => Navigator.pushNamed(context, '/ask-buck')),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
             _FriendsCard(onTap: () => Navigator.pushNamed(context, '/friends')),
             if (data.kiddoMode) ...[
-              const SizedBox(height: 16),
+              const SizedBox(height: 10),
               _KiddoCard(onTap: () => Navigator.pushNamed(context, '/kiddo')),
             ],
-            const SizedBox(height: 16),
-            _CommuteCard(onTap: () => Navigator.pushNamed(context, '/commute')),
-            const SizedBox(height: 16),
-            _AtmCard(onTap: () => Navigator.pushNamed(context, '/atm')),
-            const SizedBox(height: 16),
-            _BusScheduleCard(onTap: () => Navigator.pushNamed(context, '/bus-schedule')),
-            const SizedBox(height: 16),
-            _SpendingCard(onTap: () => Navigator.pushNamed(context, '/spending')),
-            const SizedBox(height: 16),
+            const SizedBox(height: 10),
             _OfflinePacksCard(onTap: () => Navigator.pushNamed(context, '/offline-packs')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Small header that groups the home cards.
+class _SectionHeader extends StatelessWidget {
+  final String title;
+  const _SectionHeader(this.title);
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 18, 4, 8),
+      child: Text(
+        title.toUpperCase(),
+        style: const TextStyle(
+          color: AppTheme.textMuted,
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.2,
+        ),
+      ),
+    );
+  }
+}
+
+/// The single entry point to the app's map (ATMs, terminals, notes, stories).
+class _MapCard extends StatelessWidget {
+  final VoidCallback onTap;
+  const _MapCard({required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF2A1445), Color(0xFF1A1025)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                  color: AppTheme.primary.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(12)),
+              child: const Icon(Icons.map_outlined, color: AppTheme.accent),
+            ),
+            const SizedBox(width: 12),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Map',
+                      style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                          color: AppTheme.textDark)),
+                  SizedBox(height: 2),
+                  Text('ATMs, bus terminals, notes & stories',
+                      style: TextStyle(
+                          color: AppTheme.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
           ],
         ),
       ),
@@ -584,55 +663,6 @@ class _InsightsCard extends StatelessWidget {
             const Icon(Icons.chevron_right, color: AppTheme.textMuted),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _AtmCard extends StatelessWidget {
-  final VoidCallback onTap;
-  const _AtmCard({required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppTheme.card,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: AppTheme.primary.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: const Icon(Icons.atm, color: AppTheme.primary),
-              ),
-              const SizedBox(width: 10),
-              const Text('ATM Finder', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: onTap,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primary,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-              child: const Text('Set Destination', style: TextStyle(fontWeight: FontWeight.w600)),
-            ),
-          ),
-        ],
       ),
     );
   }

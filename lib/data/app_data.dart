@@ -101,7 +101,12 @@ class AppData extends ChangeNotifier {
   String get appPin => _appPin;
   bool get appLockEnabled => _appPin.isNotEmpty;
   List<Friend> get friends => _friends;
-  List<Story> get stories => _stories;
+
+  /// Stories still public (younger than 24 hours).
+  List<Story> get stories => _stories.where((s) => s.isLive).toList();
+
+  /// Every stored story, expired ones included (for housekeeping only).
+  List<Story> get allStories => _stories;
   String get peerId => _peerId;
 
   // ---- derived helpers (Phase 1 features) ----
@@ -205,8 +210,14 @@ class AppData extends ChangeNotifier {
     _kiddoMode = _prefs!.getBool('kiddo_mode') ?? false;
     _appPin = _prefs!.getString('app_pin') ?? '';
     _friends = Friend.decode(_prefs!.getString('friends') ?? '');
-    _stories = Story.decode(_prefs!.getString('stories') ?? '');
+    final storedStories =
+        Story.decode(_prefs!.getString('stories') ?? '');
+    _stories = storedStories.where((s) => s.isLive).toList();
     _peerId = _prefs!.getString('peer_id') ?? '';
+    // Persist the purge so expired stories don't come back next launch.
+    if (_stories.length != storedStories.length) {
+      _prefs!.setString('stories', Story.encode(_stories));
+    }
 
     notifyListeners();
   }

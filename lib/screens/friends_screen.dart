@@ -112,6 +112,14 @@ class _FriendsScreenState extends State<FriendsScreen> {
     return '${diff.inDays}d ago';
   }
 
+  /// Time left before a story expires (public for 24 hours).
+  String _left(Story s) {
+    final left = s.expiresAt.difference(DateTime.now());
+    if (left.isNegative) return 'expired';
+    if (left.inHours >= 1) return '${left.inHours}h left';
+    return '${left.inMinutes}m left';
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -322,6 +330,10 @@ class _FriendsScreenState extends State<FriendsScreen> {
               Text(_when(s.timestamp),
                   style: const TextStyle(
                       color: AppTheme.textMuted, fontSize: 10)),
+              const SizedBox(width: 6),
+              Text(_left(s),
+                  style: const TextStyle(
+                      color: AppTheme.primary, fontSize: 10)),
               if (s.mine)
                 IconButton(
                   onPressed: () => _deleteStory(s),

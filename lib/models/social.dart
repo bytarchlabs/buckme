@@ -72,6 +72,9 @@ class Friend {
 enum StoryPlace { atm, terminal, other }
 
 /// A short location story shared between friends or kept locally.
+///
+/// Stories are public for 24 hours: after [Story.lifetime] they are removed
+/// from the feed (see `AppData.stories`).
 class Story {
   const Story({
     required this.id,
@@ -87,6 +90,9 @@ class Story {
     this.imageBase64,
     this.mine = false,
   });
+
+  /// How long a story stays visible.
+  static const Duration lifetime = Duration(hours: 24);
 
   final String id;
   final String author;
@@ -106,6 +112,13 @@ class Story {
 
   /// True for stories the user wrote.
   final bool mine;
+
+  /// When the story stops being visible.
+  DateTime get expiresAt =>
+      DateTime.fromMillisecondsSinceEpoch(timestamp).add(lifetime);
+
+  /// True while the story is still within its 24 hours.
+  bool get isLive => DateTime.now().isBefore(expiresAt);
 
   Story copyWith({bool? mine, String? imageBase64}) => Story(
         id: id,
