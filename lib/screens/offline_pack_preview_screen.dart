@@ -3,7 +3,7 @@ import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/offline_pack_service.dart';
-import 'package:buckme_savings/services/tile_cache_provider.dart';
+import 'package:buckme_savings/widgets/buck_map.dart';
 
 /// Reads an offline pack back from disk and shows its tiles on a map, so users
 /// can confirm what they downloaded before leaving the area.
@@ -35,18 +35,12 @@ class _OfflinePackPreviewScreenState extends State<OfflinePackPreviewScreen> {
       body: Stack(
         children: [
           Positioned.fill(
-            child: FlutterMap(
+            child: BuckMap(
               mapController: _mapCtrl,
-              options: MapOptions(
-                initialCenter: LatLng(widget.pack.lat, widget.pack.lng),
-                initialZoom: 14,
-              ),
-              children: [
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: CachedTileProvider.userAgent,
-                  tileProvider: CachedTileProvider(),
-                ),
+              initialCenter: LatLng(widget.pack.lat, widget.pack.lng),
+              initialZoom: 14,
+              showUserMarker: false,
+              layers: [
                 MarkerLayer(
                   markers: [
                     Marker(

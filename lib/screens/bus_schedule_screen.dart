@@ -22,6 +22,7 @@ import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
+import 'package:buckme_savings/widgets/buck_map.dart';
 import 'package:buckme_savings/widgets/story_composer.dart';
 import 'package:buckme_savings/models/social.dart';
 
@@ -723,69 +724,21 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
     return SizedBox.expand(
       child: Stack(
         children: [
-          FlutterMap(
+          BuckMap(
             mapController: _mapCtrl,
-            options: MapOptions(
-              initialCenter: _userLatLng,
-              initialZoom: _position == null ? 7 : 12,
-              onTap: (_, point) {
-                if (_placingNote) {
-                  setState(() => _placingNote = false);
-                  _savePendingNote(point);
-                  return;
-                }
-              },
-            ),
-            children: [
-              TileLayer(
-                urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                userAgentPackageName: CachedTileProvider.userAgent,
-                tileProvider: CachedTileProvider(),
-              ),
-              if (_placingNote)
-                Positioned(
-                  top: 12,
-                  left: 12,
-                  right: 12,
-                  child: SafeArea(
-                    bottom: false,
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xEE1A1025),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppTheme.primary),
-                      ),
-                      child: const Row(
-                        children: [
-                          Icon(Icons.add_location_alt, color: AppTheme.primary, size: 18),
-                          SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Tap the map to drop a note',
-                              style: TextStyle(color: AppTheme.textDark, fontSize: 13, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          Icon(Icons.close, color: AppTheme.textMuted, size: 18),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              if (context.watch<AppData>().mapNotes.isNotEmpty)
-                Positioned(
-                  top: 12,
-                  right: 12,
-                  child: SafeArea(
-                    bottom: false,
-                    child: Chip(
-                      avatar: Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 16),
-                      label: Text('Notes', style: TextStyle(color: AppTheme.textDark, fontSize: 11)),
-                      backgroundColor: const Color(0xAA1A1025),
-                      side: BorderSide(color: Color(0x33FFFFFF)),
-                    ),
-                  ),
-                ),
+            initialCenter: _userLatLng,
+            initialZoom: _position == null ? 7 : 12,
+            userPoint: _userLatLng,
+            placingNote: _placingNote,
+            onCancelPlacing: () => setState(() => _placingNote = false),
+            onNoteTap: _showNote,
+            onMapTap: (point) {
+              if (_placingNote) {
+                setState(() => _placingNote = false);
+                _savePendingNote(point);
+              }
+            },
+            beforeLayers: [
               if (waypointPoints.length > 1 && _roadRoute.length > 1)
                 AnimatedPolylineLayer(
                   points: _roadRoute,
@@ -805,33 +758,11 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
                   color: AppTheme.savings,
                   strokeWidth: 4,
                 ),
+            ],
+            layers: [
               MarkerLayer(
                 markers: [
-                  Marker(
-                    point: _userLatLng,
-                    width: 52,
-                    height: 52,
-                    child: const Center(child: LiveUserMarker()),
-                  ),
                   ...terminalMarkers,
-                  ...context.watch<AppData>().mapNotes.map((note) => Marker(
-                        point: LatLng(note.lat, note.lng),
-                        width: 36,
-                        height: 36,
-                        child: GestureDetector(
-                          onTap: () => _showNote(note),
-                          child: Container(
-                            width: 30,
-                            height: 30,
-                            decoration: BoxDecoration(
-                              color: AppTheme.primary.withValues(alpha: 0.2),
-                              shape: BoxShape.circle,
-                              border: Border.all(color: AppTheme.accent),
-                            ),
-                            child: const Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 16),
-                          ),
-                        ),
-                      )),
                   ...List.generate(_waypoints.length, (i) {
                     final w = _waypoints[i];
                     final last = i == _waypoints.length - 1;

@@ -13,9 +13,11 @@ import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
+import 'package:buckme_savings/services/bus_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/buck_map.dart';
 import 'package:buckme_savings/widgets/story_composer.dart';
 import 'package:buckme_savings/models/social.dart';
 
@@ -40,6 +42,7 @@ class _AtmScreenState extends State<AtmScreen> {
   List<LatLng> _route = [];
   int _routeRequestId = 0;
   bool _placingNote = false;
+  List<BusLocation> _terminals = [];
 
   @override
   void initState() {
@@ -68,6 +71,10 @@ class _AtmScreenState extends State<AtmScreen> {
     });
     if (_position != null) _focusOnUser();
     CachedTileProvider.prefetch(_userLatLng);
+    // Everything lives on this one map: ATMs and bus terminals together.
+    final terminals = await BusLocationService.instance.all();
+    if (!mounted) return;
+    setState(() => _terminals = terminals);
   }
 
   @override
@@ -357,105 +364,60 @@ class _AtmScreenState extends State<AtmScreen> {
   }
 
   Widget _buildMap() {
-    final notes = context.watch<AppData>().mapNotes;
-    final placing = _placingNote;
     return SizedBox.expand(
-      child: FlutterMap(
+      child: BuckMap(
         mapController: _mapCtrl,
-        options: MapOptions(
-          initialCenter: _userLatLng,
-          initialZoom: 13,
-          onTap: (_, point) {
-            if (_placingNote) {
-              setState(() => _placingNote = false);
-              _savePendingNote(point);
-              return;
-            }
-            setState(() {
-              _selected = null;
-              _route = [];
-            });
-          },
-        ),
-        children: [
-          TileLayer(
-            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-            userAgentPackageName: CachedTileProvider.userAgent,
-            tileProvider: CachedTileProvider(),
-          ),
-          if (placing)
-            Positioned(
-              top: 12,
-              left: 12,
-              right: 12,
-              child: SafeArea(
-                bottom: false,
-                child: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xEE1A1025),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.primary),
-                  ),
-                  child: const Row(
-                    children: [
-                      Icon(Icons.add_location_alt, color: AppTheme.primary, size: 18),
-                      SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Tap the map to drop a note',
-                          style: TextStyle(color: AppTheme.textDark, fontSize: 13, fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      Icon(Icons.close, color: AppTheme.textMuted, size: 18),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          if (notes.isNotEmpty)
-            Positioned(
-              top: 12,
-              right: 12,
-              child: SafeArea(
-                bottom: false,
-                child: Chip(
-                  avatar: Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 16),
-                  label: Text('Notes', style: TextStyle(color: AppTheme.textDark, fontSize: 11)),
-                  backgroundColor: const Color(0xAA1A1025),
-                  side: BorderSide(color: Color(0x33FFFFFF)),
-                ),
-              ),
-            ),
+        initialCenter: _userLatLng,
+        initialZoom: 13,
+        userPoint: _userLatLng,
+        placingNote: _placingNote,
+        onCancelPlacing: () => setState(() => _placingNote = false),
+        onNoteTap: _showNote,
+        onMapTap: (point) {
+          if (_placingNote) {
+            setState(() => _placingNote = false);
+            _savePendingNote(point);
+            return;
+          }
+          setState(() {
+            _selected = null;
+            _route = [];
+          });
+        },
+        beforeLayers: [
           if (_route.length > 1)
-            AnimatedPolylineLayer(points: _route, color: AppTheme.primary, strokeWidth: 5, borderColor: Colors.black54),
+            AnimatedPolylineLayer(
+              points: _route,
+              color: AppTheme.primary,
+              strokeWidth: 5,
+              borderColor: Colors.black54,
+            ),
+        ],
+        layers: [
           MarkerLayer(
             markers: [
-              if (notes.isNotEmpty)
-                ...notes.map((note) => Marker(
-                      point: LatLng(note.lat, note.lng),
-                      width: 36,
-                      height: 36,
-                      child: GestureDetector(
-                        onTap: () => _showNote(note),
-                        child: Container(
-                          width: 30,
-                          height: 30,
-                          decoration: BoxDecoration(
-                            color: AppTheme.primary.withValues(alpha: 0.2),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: AppTheme.accent),
-                          ),
-                          child: const Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 16),
-                        ),
+              // Bus terminals share this map with the ATMs.
+              ..._terminals.map((t) => Marker(
+                    point: t.point,
+                    width: 34,
+                    height: 34,
+                    child: GestureDetector(
+                      onTap: () => AppToast.info(
+                          context, '${t.name} · bus terminal'),
+                      onLongPress: () => showStoryComposer(
+                        context,
+                        place: StoryPlace.terminal,
+                        placeName: t.name,
+                        address: t.address ?? 'Bus terminal',
+                        lat: t.lat,
+                        lng: t.lon,
                       ),
-                    )),
-              Marker(
-                point: _userLatLng,
-                width: 52,
-                height: 52,
-                child: const Center(child: LiveUserMarker()),
-              ),
+                      child: Image.asset(
+                        'assets/bus_terminal_default.png',
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  )),
               ...belizeBankAtms.map((a) => Marker(
                     point: LatLng(a.lat, a.lng),
                     width: 44,
@@ -464,9 +426,18 @@ class _AtmScreenState extends State<AtmScreen> {
                       tween: Tween(begin: 0.5, end: 1),
                       duration: const Duration(milliseconds: 380),
                       curve: Curves.easeOutBack,
-                      builder: (ctx, scale, child) => Transform.scale(scale: scale, child: child),
+                      builder: (ctx, scale, child) =>
+                          Transform.scale(scale: scale, child: child),
                       child: GestureDetector(
                         onTap: () => _showRoute(a),
+                        onLongPress: () => showStoryComposer(
+                          context,
+                          place: StoryPlace.atm,
+                          placeName: a.name,
+                          address: a.address,
+                          lat: a.lat,
+                          lng: a.lng,
+                        ),
                         child: AnimatedScale(
                           duration: const Duration(milliseconds: 200),
                           scale: _selected == a ? 1.25 : 1,
@@ -637,6 +608,64 @@ class _AtmScreenState extends State<AtmScreen> {
                     ),
                   );
                 }),
+                if (_terminals.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Icon(Icons.directions_bus, color: AppTheme.warning, size: 18),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text('Bus terminals',
+                            style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 16)),
+                      ),
+                      Text('${_terminals.length}', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  ..._terminals.map((t) => Card(
+                        margin: const EdgeInsets.only(bottom: 8),
+                        color: AppTheme.card,
+                        child: ListTile(
+                          leading: Container(
+                            width: 36,
+                            height: 36,
+                            decoration: BoxDecoration(
+                                color: AppTheme.warning.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(10)),
+                            child: const Icon(Icons.directions_bus,
+                                color: AppTheme.warning, size: 18),
+                          ),
+                          title: Text(t.name,
+                              style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.textDark,
+                                  fontSize: 13)),
+                          subtitle: Text(t.address ?? 'Bus terminal',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  color: AppTheme.textMuted, fontSize: 11)),
+                          trailing: IconButton(
+                            tooltip: 'Share a story here',
+                            icon: const Icon(Icons.auto_stories_outlined,
+                                color: AppTheme.warning, size: 20),
+                            onPressed: () => showStoryComposer(
+                              context,
+                              place: StoryPlace.terminal,
+                              placeName: t.name,
+                              address: t.address ?? 'Bus terminal',
+                              lat: t.lat,
+                              lng: t.lon,
+                            ),
+                          ),
+                          onTap: () {
+                            try {
+                              _mapCtrl.move(t.point, 14);
+                            } catch (_) {}
+                          },
+                        ),
+                      )),
+                ],
               ],
             ],
           ),

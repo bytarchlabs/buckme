@@ -8,10 +8,10 @@ import 'package:buckme_savings/models/bus_route.dart';
 import 'package:buckme_savings/services/bus_location_service.dart';
 import 'package:buckme_savings/services/routing_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
-import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
+import 'package:buckme_savings/widgets/buck_map.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
 
@@ -229,19 +229,13 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
                 clipBehavior: Clip.antiAlias,
                 child: Stack(
                   children: [
-                    FlutterMap(
+                    BuckMap(
                       mapController: _mapCtrl,
-                      options: MapOptions(
-                        initialCenter: _userLatLng,
-                        initialZoom: 9,
-                        onTap: (_, __) => setState(() => _selected = null),
-                      ),
-                      children: [
-                        TileLayer(
-                          urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                          userAgentPackageName: CachedTileProvider.userAgent,
-                          tileProvider: CachedTileProvider(),
-                        ),
+                      initialCenter: _userLatLng,
+                      initialZoom: 9,
+                      userPoint: _userLatLng,
+                      onMapTap: (_) => setState(() => _selected = null),
+                      beforeLayers: [
                         if (waypointPoints.length > 1 && _roadRoute.length > 1)
                           AnimatedPolylineLayer(
                             points: _roadRoute,
@@ -261,14 +255,10 @@ class _BusRouteMapScreenState extends State<BusRouteMapScreen> {
                             color: AppTheme.savings,
                             strokeWidth: 4,
                           ),
+                      ],
+                      layers: [
                         MarkerLayer(
                           markers: [
-                            Marker(
-                              point: _userLatLng,
-                              width: 52,
-                              height: 52,
-                              child: const Center(child: LiveUserMarker()),
-                            ),
                             ...List.generate(_waypoints.length, (i) {
                               final w = _waypoints[i];
                               final last = i == _waypoints.length - 1;
