@@ -159,6 +159,43 @@ class _AtmScreenState extends State<AtmScreen> {
     return list.take(12).toList();
   }
 
+  /// Bus terminals sorted by distance from the user, nearest first. Distance
+  /// is null until the GPS position is known.
+  List<MapEntry<BusLocation, double?>> _nearestTerminals() {
+    final origin = _position;
+    final list = _terminals.map((t) {
+      final d = origin == null
+          ? null
+          : Geolocator.distanceBetween(
+              origin.latitude, origin.longitude, t.lat, t.lon);
+      return MapEntry(t, d);
+    }).toList();
+    list.sort((x, y) {
+      final a = x.value;
+      final b = y.value;
+      if (a == null && b == null) return 0;
+      if (a == null) return 1;
+      if (b == null) return -1;
+      return a.compareTo(b);
+    });
+    return list;
+  }
+
+  /// The closest terminal, or null without terminals.
+  BusLocation? get _nearestTerminal {
+    final sorted = _nearestTerminals();
+    return sorted.isEmpty ? null : sorted.first.key;
+  }
+
+  /// Centers the map on the closest terminal (when the Terminals tab opens).
+  void _focusNearestTerminal() {
+    final t = _nearestTerminal;
+    if (t == null) return;
+    try {
+      _mapCtrl.move(t.point, 13);
+    } catch (_) {}
+  }
+
   LatLng get _userLatLng => _position == null
       ? const LatLng(17.5046, -88.1962)
       : LatLng(_position!.latitude, _position!.longitude);
@@ -983,13 +1020,21 @@ class _AtmScreenState extends State<AtmScreen> {
                 );
               }),
               // Bus terminals share this map with the ATMs.
-              ..._terminals.map((t) => Marker(
+              ...(() {
+                final nearest = _nearestTerminal;
+                return _terminals.map((t) {
+                  final isNearest = nearest != null && nearest.name == t.name;
+                  return Marker(
                     point: t.point,
-                    width: 34,
-                    height: 34,
+                    width: isNearest ? 44 : 34,
+                    height: isNearest ? 44 : 34,
                     child: GestureDetector(
-                      onTap: () => AppToast.info(
-                          context, '${t.name} · bus terminal'),
+                      onTap: () {
+                        try {
+                          _mapCtrl.move(t.point, 14);
+                        } catch (_) {}
+                        AppToast.info(context, '${t.name} · bus terminal');
+                      },
                       onLongPress: () => showStoryComposer(
                         context,
                         place: StoryPlace.terminal,
@@ -998,12 +1043,24 @@ class _AtmScreenState extends State<AtmScreen> {
                         lat: t.lat,
                         lng: t.lon,
                       ),
-                      child: Image.asset(
-                        'assets/bus_terminal_default.png',
-                        fit: BoxFit.contain,
+                      child: Container(
+                        decoration: isNearest
+                            ? BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                    color: AppTheme.savings, width: 2),
+                                color: AppTheme.savings.withValues(alpha: 0.15),
+                              )
+                            : null,
+                        child: Image.asset(
+                          'assets/bus_terminal_default.png',
+                          fit: BoxFit.contain,
+                        ),
                       ),
                     ),
-                  )),
+                  );
+                });
+              })()
               ...belizeBankAtms.map((a) => Marker(
                     point: LatLng(a.lat, a.lng),
                     width: 44,
@@ -1136,7 +1193,10 @@ class _AtmScreenState extends State<AtmScreen> {
   Widget _tabButton(String label, int index, IconData icon) {
     final selected = _tab == index;
     return InkWell(
-      onTap: () => setState(() => _tab = index),
+      onTap: () {
+        setState(() => _tab = index);
+        if (index == 1) _focusNearestTerminal();
+      },
       borderRadius: BorderRadius.circular(9),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
@@ -1762,14 +1822,29 @@ class _AtmScreenState extends State<AtmScreen> {
                     const Icon(Icons.directions_bus, color: AppTheme.warning, size: 18),
                     const SizedBox(width: 8),
                     const Expanded(
-                      child: Text('Bus terminals',
+                      child: Text('Nearby terminals',
                           style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 16)),
                     ),
-                    Text('${_terminals.length}', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                    Text('${_terminals.length} found',
+                        style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
                   ],
                 ),
+                if (_position == null)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text('Waiting for your location…',
+                        style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                  ),
                 const SizedBox(height: 8),
-                ..._terminals.map((t) => Card(
+                ..._nearestTerminals().map((entry) {
+                  final t = entry.key;
+                  final meters = entry.value;
+                  final distLabel = meters == null
+                      ? ''
+                      : (meters < 950
+                          ? '${meters.toStringAsFixed(0)} m away'
+                          : '${(meters / 1000).toStringAsFixed(2)} km away');
+                  return Card(
                       margin: const EdgeInsets.only(bottom: 8),
                       color: AppTheme.card,
                       child: InkWell(
@@ -1815,6 +1890,19 @@ class _AtmScreenState extends State<AtmScreen> {
                                           style: const TextStyle(
                                               color: AppTheme.textMuted, fontSize: 11),
                                         ),
+                                        if (distLabel.isNotEmpty)
+                                          Row(
+                                            children: [
+                                              const Icon(Icons.near_me,
+                                                  size: 11, color: AppTheme.savings),
+                                              const SizedBox(width: 3),
+                                              Text(distLabel,
+                                                  style: const TextStyle(
+                                                      color: AppTheme.savings,
+                                                      fontSize: 11,
+                                                      fontWeight: FontWeight.w600)),
+                                            ],
+                                          ),
                                       ],
                                     ),
                                   ),
@@ -1888,8 +1976,8 @@ class _AtmScreenState extends State<AtmScreen> {
                             ],
                           ),
                         ),
-                      ),
-                    )),
+                      ));
+                }),
               ],
               if (_tab == 2) _buildBusTab(),
             ],
