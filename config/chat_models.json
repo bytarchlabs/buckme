@@ -71,6 +71,20 @@
       "file_type": "gguf",
       "file_name": "LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf",
       "url": "https://huggingface.co/AtomicChat/LFM3-1.7B-Uncensored-GGUF/resolve/3ad712542eb9de349dbd28f2739b69c925cdec7d/LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf"
+    },
+    {
+      "id": "granite_4_0_350m_gguf",
+      "name": "Granite 4.0 350M · GGUF Q8_0",
+      "size_mb": 361,
+      "quantization": "Q8_0 (GGUF)",
+      "ram_required_mb": 800,
+      "space_required_mb": 600,
+      "requirements": "Android arm64, llama.cpp runtime. Q8_0 quantized.",
+      "description": "GGUF via llama.cpp. IBM Granite 4.0 350M, Q8_0 quantization, with native tool calling support.",
+      "model_type": "general",
+      "file_type": "gguf",
+      "file_name": "granite-4.0-350m-Q8_0.gguf",
+      "url": "https://huggingface.co/ibm-granite/granite-4.0-350m-GGUF/resolve/e9eb7109c8415b16669bb0a2207c151babc4d18a/granite-4.0-350m-Q8_0.gguf"
     }
   ]
 }
