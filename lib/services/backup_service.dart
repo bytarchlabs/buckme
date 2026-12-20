@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/commute.dart';
+import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
@@ -38,6 +39,7 @@ class BackupService {
     final stories = data.stories.map((e) => e.toJson()).toList();
     final trails = data.trails.map((e) => e.toJson()).toList();
     final rooms = data.rooms.map((e) => e.toJson()).toList();
+    final deals = data.deals.map((e) => e.toJson()).toList();
     final receiptList = receipts.map((r) => r.toJson()).toList();
 
     final info = await PackageInfo.fromPlatform();
@@ -81,6 +83,7 @@ class BackupService {
       'meetup': data.meetup?.toJson(),
       'trails': trails,
       'rooms': rooms,
+      'deals': deals,
       'receipts': receiptList,
     };
   }
@@ -176,6 +179,9 @@ class BackupService {
         .toList() ?? []);
     await data.setRooms((decoded['rooms'] as List<dynamic>?)
         ?.map((e) => EventRoom.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setDeals((decoded['deals'] as List<dynamic>?)
+        ?.map((e) => DealPin.fromJson(e as Map<String, dynamic>))
         .toList() ?? []);
 
     final receipts = (decoded['receipts'] as List<dynamic>?)

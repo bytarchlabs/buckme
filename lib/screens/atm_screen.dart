@@ -13,6 +13,7 @@ import 'package:buckme_savings/models/atm.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/event_room.dart';
+import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/services/friend_service.dart';
@@ -67,6 +68,10 @@ class _AtmScreenState extends State<AtmScreen> {
   Map<String, Map<String, RoomMember>> _roomMembers = {};
   StreamSubscription<Map<String, Map<String, RoomMember>>>? _roomMembersSub;
   StreamSubscription<EventRoom>? _roomUpdateSub;
+  /// When true, the next map tap pins a deal.
+  bool _placingDeal = false;
+  List<DealPin> _deals = [];
+  StreamSubscription<List<DealPin>>? _dealSub;
   /// A saved trail being replayed on the map.
   List<LatLng> _replayPoints = [];
 
@@ -147,6 +152,10 @@ class _AtmScreenState extends State<AtmScreen> {
               ? 'Room ${room.code} is live'
               : '${room.createdByName} started room ${room.name} · ${room.code}');
     });
+    _deals = FriendService.instance.dealsNow;
+    _dealSub = FriendService.instance.dealUpdates.listen((list) {
+      if (mounted) setState(() => _deals = list);
+    });
     _init();
   }
 
@@ -197,6 +206,7 @@ class _AtmScreenState extends State<AtmScreen> {
     _meetupEventSub?.cancel();
     _roomMembersSub?.cancel();
     _roomUpdateSub?.cancel();
+    _dealSub?.cancel();
     _sheetCtrl.dispose();
     super.dispose();
   }
@@ -1263,7 +1273,13 @@ class _AtmScreenState extends State<AtmScreen> {
             ),
           ),
           IconButton(
-            onPressed: () => setState(() => _placingNote = !_placingNote),
+            onPressed: () => setState(() {
+              _placingNote = !_placingNote;
+              if (_placingNote) {
+                _placingMeetup = false;
+                _placingDeal = false;
+              }
+            }),
             tooltip: 'Map note',
             icon: Icon(_placingNote ? Icons.check_circle : Icons.sticky_note_2,
                 color: _placingNote ? AppTheme.savings : AppTheme.textDark),
@@ -1292,6 +1308,11 @@ class _AtmScreenState extends State<AtmScreen> {
           if (_placingMeetup) {
             setState(() => _placingMeetup = false);
             _saveMeetup(point);
+            return;
+          }
+          if (_placingDeal) {
+            setState(() => _placingDeal = false);
+            _saveDealPin(point);
             return;
           }
           setState(() {
@@ -1373,6 +1394,27 @@ class _AtmScreenState extends State<AtmScreen> {
                     ),
                   ),
                 ),
+              // Deal pins friends shared (and ours).
+              ..._deals.where((d) => d.isLive).map((d) => Marker(
+                    point: LatLng(d.lat, d.lng),
+                    width: 40,
+                    height: 40,
+                    child: GestureDetector(
+                      onTap: () => _showDeal(d),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppTheme.warning,
+                          border: Border.all(color: Colors.white, width: 2),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 4),
+                          ],
+                        ),
+                        child: const Icon(Icons.local_offer,
+                            color: Colors.white, size: 18),
+                      ),
+                    ),
+                  )),
               // Live pins of people in the event rooms we've joined.
               ...(() {
                 final my = _myPeer;
@@ -1647,6 +1689,7 @@ class _AtmScreenState extends State<AtmScreen> {
               setState(() {
                 _placingMeetup = true;
                 _placingNote = false;
+                _placingDeal = false;
               });
               if (_sheetCtrl.isAttached) {
                 _sheetCtrl.animateTo(0.16,
@@ -1807,6 +1850,8 @@ class _AtmScreenState extends State<AtmScreen> {
         ],
         const SizedBox(height: 16),
         ..._buildRoomsSection(),
+        const SizedBox(height: 16),
+        ..._buildDealsSection(),
       ],
     );
   }
@@ -1815,6 +1860,470 @@ class _AtmScreenState extends State<AtmScreen> {
     final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
     final m = t.minute.toString().padLeft(2, '0');
     return '$h:$m ${t.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  // ---- deal pins ----
+
+  double _dealDistance(DealPin d) => const Distance()
+      .as(LengthUnit.Meter, _userLatLng, LatLng(d.lat, d.lng))
+      .toDouble();
+
+  Future<void> _saveDealPin(LatLng point) async {
+    final form = await _askDealDetails();
+    if (form == null || !mounted) return;
+    final deal = DealPin(
+      id: '${DateTime.now().microsecondsSinceEpoch}-${form.title.hashCode}',
+      title: form.title,
+      store: form.store,
+      price: form.price,
+      wasPrice: form.wasPrice,
+      note: form.note,
+      lat: point.latitude,
+      lng: point.longitude,
+      createdBy: FriendService.instance.peerId ?? AppData.instance.peerId,
+      createdByName: AppData.instance.userName,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await FriendService.instance.shareDeal(deal);
+    if (!mounted) return;
+    setState(() => _deals = FriendService.instance.dealsNow);
+    AppToast.success(
+        context, 'Deal shared · \$${deal.price.toStringAsFixed(2)}');
+  }
+
+  Future<({String title, String store, double price, double? wasPrice, String note})?>
+      _askDealDetails() async {
+    final title = TextEditingController();
+    final store = TextEditingController();
+    final price = TextEditingController();
+    final was = TextEditingController();
+    final note = TextEditingController();
+    String? error;
+    final result = await showDialog<
+        ({String title, String store, double price, double? wasPrice, String note})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: AppTheme.card,
+          title: const Text('Share a deal',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Pin a good price you found so friends nearby can grab it '
+                  'too. Deals expire after 24 hours.',
+                  style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: title,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'What\'s the deal?',
+                    hintText: 'e.g. Rice 5 kg',
+                  ),
+                ),
+                TextField(
+                  controller: store,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Store / place',
+                    hintText: 'e.g. Central market',
+                  ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: price,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Price',
+                          prefixText: '\$ ',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: was,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Was (optional)',
+                          prefixText: '\$ ',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                TextField(
+                  controller: note,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Note (optional)',
+                    hintText: 'e.g. only until Sunday',
+                  ),
+                ),
+                if (error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(error!,
+                        style: const TextStyle(
+                            color: AppTheme.warning, fontSize: 12)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final t = title.text.trim();
+                final p = double.tryParse(price.text.trim().replaceAll(',', '.'));
+                if (t.isEmpty) {
+                  setLocal(() => error = 'Give the deal a title');
+                  return;
+                }
+                if (p == null || p <= 0) {
+                  setLocal(() => error = 'Enter the deal price');
+                  return;
+                }
+                double? w;
+                final wasText = was.text.trim();
+                if (wasText.isNotEmpty) {
+                  w = double.tryParse(wasText.replaceAll(',', '.'));
+                  if (w == null || w <= 0) {
+                    setLocal(() => error = 'Was price should be a number');
+                    return;
+                  }
+                }
+                Navigator.pop(ctx, (
+                  title: t,
+                  store: store.text.trim().isEmpty
+                      ? 'Somewhere nearby'
+                      : store.text.trim(),
+                  price: p,
+                  wasPrice: w,
+                  note: note.text.trim(),
+                ));
+              },
+              child: const Text('Share'),
+            ),
+          ],
+        ),
+      ),
+    );
+    title.dispose();
+    store.dispose();
+    price.dispose();
+    was.dispose();
+    note.dispose();
+    return result;
+  }
+
+  void _showDeal(DealPin d) {
+    final mine = d.createdBy == _myPeer;
+    final saving = d.saving;
+    final pct = d.discountPercent;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.card,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: const BoxDecoration(
+                      color: AppTheme.warning, shape: BoxShape.circle),
+                  child: const Icon(Icons.local_offer,
+                      color: Colors.white, size: 17),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(d.title,
+                          style: const TextStyle(
+                              color: AppTheme.textDark,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16)),
+                      Text(d.store,
+                          style: const TextStyle(
+                              color: AppTheme.textMuted, fontSize: 12)),
+                    ],
+                  ),
+                ),
+                Text(d.leftLabel,
+                    style: const TextStyle(
+                        color: AppTheme.warning, fontSize: 11)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text('\$${d.price.toStringAsFixed(2)}',
+                    style: const TextStyle(
+                        color: AppTheme.savings,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 26)),
+                if (d.wasPrice != null && saving != null) ...[
+                  const SizedBox(width: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text('\$${d.wasPrice!.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                            color: AppTheme.textMuted,
+                            fontSize: 13,
+                            decoration: TextDecoration.lineThrough)),
+                  ),
+                  const SizedBox(width: 8),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Text(
+                      'Save \$${saving.toStringAsFixed(2)}'
+                      '${pct == null ? '' : ' · $pct% off'}',
+                      style: const TextStyle(
+                          color: AppTheme.savings,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 12),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (d.note.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(d.note,
+                  style: const TextStyle(
+                      color: AppTheme.textDark, fontSize: 13, height: 1.35)),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              'Shared by ${mine ? 'you' : d.createdByName} · '
+              '${d.lat.toStringAsFixed(4)}, ${d.lng.toStringAsFixed(4)}',
+              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      try {
+                        _mapCtrl.move(LatLng(d.lat, d.lng), 16);
+                      } catch (_) {}
+                    },
+                    icon: const Icon(Icons.my_location, size: 15),
+                    label: const Text('Center on map'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor:
+                          mine ? AppTheme.warning : AppTheme.card,
+                      foregroundColor: mine ? Colors.white : AppTheme.textDark,
+                    ),
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      if (mine) {
+                        await FriendService.instance.removeDeal(d.id);
+                      } else {
+                        await FriendService.instance.dismissDeal(d.id);
+                      }
+                      if (!mounted) return;
+                      setState(() => _deals = FriendService.instance.dealsNow);
+                      AppToast.info(context,
+                          mine ? 'Deal removed' : 'Deal hidden on this phone');
+                    },
+                    icon: Icon(mine ? Icons.delete_outline : Icons.visibility_off,
+                        size: 15),
+                    label: Text(mine ? 'Remove' : 'Hide'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildDealsSection() {
+    final live = _deals.where((d) => d.isLive).toList()
+      ..sort((a, b) => _dealDistance(a).compareTo(_dealDistance(b)));
+    return [
+      Row(
+        children: [
+          const Icon(Icons.local_offer, color: AppTheme.warning, size: 18),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text('Deal pins',
+                style: TextStyle(
+                    color: AppTheme.textDark,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14)),
+          ),
+          TextButton.icon(
+            onPressed: () {
+              setState(() {
+                _placingDeal = true;
+                _placingMeetup = false;
+                _placingNote = false;
+              });
+              if (_sheetCtrl.isAttached) {
+                _sheetCtrl.animateTo(0.16,
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic);
+              }
+              AppToast.info(context, 'Tap the map to pin the deal');
+            },
+            icon: const Icon(Icons.add_location_alt,
+                size: 14, color: AppTheme.warning),
+            label: const Text('Drop deal',
+                style: TextStyle(color: AppTheme.warning, fontSize: 12)),
+          ),
+        ],
+      ),
+      const Text(
+        'Good prices friends found nearby: item, store and how much you save. '
+        'Pins expire after 24 hours.',
+        style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+      ),
+      const SizedBox(height: 8),
+      if (live.isEmpty)
+        const Text('No deals pinned yet. Found a bargain? Drop a pin.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 12))
+      else
+        ...live.map((d) {
+          final mine = d.createdBy == _myPeer;
+          final meters = _dealDistance(d);
+          final saving = d.saving;
+          final pct = d.discountPercent;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppTheme.card,
+              borderRadius: BorderRadius.circular(12),
+              border: mine
+                  ? Border.all(color: AppTheme.warning.withValues(alpha: 0.5))
+                  : null,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.local_offer,
+                        color: AppTheme.warning, size: 16),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(d.title,
+                          style: const TextStyle(
+                              color: AppTheme.textDark,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13)),
+                    ),
+                    Text('\$${d.price.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                            color: AppTheme.savings,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15)),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${d.store}${d.wasPrice != null && saving != null ? ' · was \$${d.wasPrice!.toStringAsFixed(2)}' : ''}'
+                  '${pct == null ? '' : ' · $pct% off'}',
+                  style:
+                      const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                ),
+                if (d.note.isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(d.note,
+                      style: const TextStyle(
+                          color: AppTheme.textDark, fontSize: 12)),
+                ],
+                const SizedBox(height: 3),
+                Text(
+                  '${mine ? 'You' : d.createdByName} · '
+                  '${meters < 950 ? '${meters.toStringAsFixed(0)} m' : '${(meters / 1000).toStringAsFixed(1)} km'}'
+                  ' · ${d.leftLabel}',
+                  style: const TextStyle(
+                      color: AppTheme.textMuted, fontSize: 10),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.my_location,
+                          color: AppTheme.savings, size: 13),
+                      label: const Text('Center',
+                          style: TextStyle(fontSize: 10)),
+                      backgroundColor: AppTheme.savings.withValues(alpha: 0.10),
+                      side: BorderSide.none,
+                      onPressed: () {
+                        try {
+                          _mapCtrl.move(LatLng(d.lat, d.lng), 16);
+                        } catch (_) {}
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    ActionChip(
+                      avatar: Icon(
+                          mine ? Icons.delete_outline : Icons.visibility_off,
+                          color: mine ? AppTheme.warning : AppTheme.textMuted,
+                          size: 13),
+                      label: Text(mine ? 'Remove' : 'Hide',
+                          style: const TextStyle(fontSize: 10)),
+                      backgroundColor: (mine ? AppTheme.warning : AppTheme.textMuted)
+                          .withValues(alpha: 0.10),
+                      side: BorderSide.none,
+                      onPressed: () async {
+                        if (mine) {
+                          await FriendService.instance.removeDeal(d.id);
+                        } else {
+                          await FriendService.instance.dismissDeal(d.id);
+                        }
+                        if (!mounted) return;
+                        setState(
+                            () => _deals = FriendService.instance.dealsNow);
+                        AppToast.info(
+                            context,
+                            mine
+                                ? 'Deal removed'
+                                : 'Deal hidden on this phone');
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }),
+    ];
   }
 
   // ---- event rooms ----

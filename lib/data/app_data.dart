@@ -7,6 +7,7 @@ import 'package:buckme_savings/data/prefs_listener.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/commute.dart';
+import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/event_room.dart';
@@ -70,6 +71,7 @@ class AppData extends ChangeNotifier {
   MeetupPin? _meetup;
   List<Trail> _trails = [];
   List<EventRoom> _rooms = [];
+  List<DealPin> _deals = [];
 
   // ---- getters ----
   String get bank => _bank;
@@ -124,6 +126,9 @@ class AppData extends ChangeNotifier {
 
   /// Temporary event rooms (live ones only).
   List<EventRoom> get rooms => _rooms;
+
+  /// Deal pins shared by friends (live ones only).
+  List<DealPin> get deals => _deals;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -237,6 +242,7 @@ class AppData extends ChangeNotifier {
     }
     _trails = Trail.decode(_prefs!.getString('trails') ?? '');
     _rooms = EventRoom.decode(_prefs!.getString('rooms') ?? '');
+    _deals = DealPin.decode(_prefs!.getString('deals') ?? '');
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -482,6 +488,12 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setDeals(List<DealPin> v) async {
+    _deals = v.where((d) => d.isLive).toList();
+    await _prefs!.setString('deals', DealPin.encode(_deals));
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -650,6 +662,7 @@ class AppData extends ChangeNotifier {
     _meetup = null;
     _trails = [];
     _rooms = [];
+    _deals = [];
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();

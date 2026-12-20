@@ -22,6 +22,7 @@ import 'package:uuid/uuid.dart';
 import 'package:vibration/vibration.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/presence.dart';
@@ -57,6 +58,8 @@ class _Wire {
   static const room = 'room';
   static const roomPin = 'room_pin';
   static const roomLeave = 'room_leave';
+  static const deal = 'deal';
+  static const dealRemove = 'deal_remove';
 }
 
 class FriendService {
@@ -88,6 +91,9 @@ class FriendService {
   final Map<String, Map<String, RoomMember>> _roomMembers = {};
   final _roomController = StreamController<Map<String, Map<String, RoomMember>>>.broadcast();
   final _roomUpdateController = StreamController<EventRoom>.broadcast();
+  /// Deal ids removed or dismissed on this phone; ignored if they come back.
+  final Set<String> _dealsRemoved = {};
+  final _dealController = StreamController<List<DealPin>>.broadcast();
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -533,6 +539,10 @@ class FriendService {
           final code = map['code']?.toString() ?? '';
           _roomMembers[code]?.remove(from);
           _roomController.add(roomMembersNow);
+        case _Wire.deal:
+          _applyDeal(map);
+        case _Wire.dealRemove:
+          _applyDealRemove(map['id']?.toString() ?? '');
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -771,6 +781,85 @@ class FriendService {
     _roomController.add(roomMembersNow);
   }
 
+  // ---- deal pins ----
+
+  /// Live deal pins (ours and friends'), newest first.
+  List<DealPin> get dealsNow {
+    final live = AppData.instance.deals.where((d) => d.isLive).toList();
+    live.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return live;
+  }
+
+  /// Emits the live deal list whenever a pin is added, removed or received.
+  Stream<List<DealPin>> get dealUpdates => _dealController.stream;
+
+  /// Shares a deal pin with every friend and gossips it for offline ones.
+  Future<void> shareDeal(DealPin deal) async {
+    _dealsRemoved.remove(deal.id);
+    await _saveDeal(deal);
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.deal, ...deal.toJson()}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'deal', ...deal.toJson()});
+    _dealController.add(dealsNow);
+  }
+
+  /// Removes one of our own deals everywhere it reached.
+  Future<void> removeDeal(String id) async {
+    _dealsRemoved.add(id);
+    final deals = List<DealPin>.from(AppData.instance.deals)
+      ..removeWhere((d) => d.id == id);
+    await AppData.instance.setDeals(deals);
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.dealRemove, 'id': id}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'deal_remove', 'id': id});
+    _dealController.add(dealsNow);
+  }
+
+  /// Hides a friend's deal on this phone without telling anyone else.
+  Future<void> dismissDeal(String id) async {
+    _dealsRemoved.add(id);
+    final deals = List<DealPin>.from(AppData.instance.deals)
+      ..removeWhere((d) => d.id == id);
+    await AppData.instance.setDeals(deals);
+    _dealController.add(dealsNow);
+  }
+
+  Future<void> _saveDeal(DealPin deal) async {
+    final deals = List<DealPin>.from(AppData.instance.deals)
+      ..removeWhere((d) => d.id == deal.id)
+      ..insert(0, deal);
+    await AppData.instance.setDeals(deals);
+  }
+
+  void _applyDeal(Map<String, dynamic> map) {
+    final deal = DealPin.fromJson(map);
+    if (deal.id.isEmpty || !deal.isLive) return;
+    if (_dealsRemoved.contains(deal.id)) return;
+    final deals = List<DealPin>.from(AppData.instance.deals)
+      ..removeWhere((d) => d.id == deal.id)
+      ..insert(0, deal);
+    unawaited(AppData.instance.setDeals(deals));
+    _dealController.add(dealsNow);
+  }
+
+  void _applyDealRemove(String id) {
+    if (id.isEmpty) return;
+    _dealsRemoved.add(id);
+    if (!AppData.instance.deals.any((d) => d.id == id)) return;
+    final deals = List<DealPin>.from(AppData.instance.deals)
+      ..removeWhere((d) => d.id == id);
+    unawaited(AppData.instance.setDeals(deals));
+    _dealController.add(dealsNow);
+  }
+
   // ---- gossip relay ----
 
   /// Ids keep being remembered for [RelayEnvelope.lifetime], then drop off.
@@ -855,6 +944,10 @@ class FriendService {
         }
       case 'room':
         _applyRoom(payload);
+      case 'deal':
+        _applyDeal(payload);
+      case 'deal_remove':
+        _applyDealRemove(payload['id']?.toString() ?? '');
     }
   }
 
