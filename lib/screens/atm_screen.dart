@@ -14,6 +14,7 @@ import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/deal.dart';
+import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/services/friend_service.dart';
@@ -72,6 +73,9 @@ class _AtmScreenState extends State<AtmScreen> {
   bool _placingDeal = false;
   List<DealPin> _deals = [];
   StreamSubscription<List<DealPin>>? _dealSub;
+  /// Errand pings from friends and this phone.
+  List<Errand> _errands = [];
+  StreamSubscription<List<Errand>>? _errandSub;
   /// A saved trail being replayed on the map.
   List<LatLng> _replayPoints = [];
 
@@ -156,6 +160,10 @@ class _AtmScreenState extends State<AtmScreen> {
     _dealSub = FriendService.instance.dealUpdates.listen((list) {
       if (mounted) setState(() => _deals = list);
     });
+    _errands = FriendService.instance.errandsNow;
+    _errandSub = FriendService.instance.errandUpdates.listen((list) {
+      if (mounted) setState(() => _errands = list);
+    });
     _init();
   }
 
@@ -207,6 +215,7 @@ class _AtmScreenState extends State<AtmScreen> {
     _roomMembersSub?.cancel();
     _roomUpdateSub?.cancel();
     _dealSub?.cancel();
+    _errandSub?.cancel();
     _sheetCtrl.dispose();
     super.dispose();
   }
@@ -1415,6 +1424,34 @@ class _AtmScreenState extends State<AtmScreen> {
                       ),
                     ),
                   )),
+              // Errand pings pinned to a place.
+              ..._errands.where((e) => e.isLive && e.hasPin).map((e) {
+                final color = e.status == ErrandStatus.open
+                    ? AppTheme.savings
+                    : e.status == ErrandStatus.accepted
+                        ? AppTheme.warning
+                        : AppTheme.textMuted;
+                return Marker(
+                  point: LatLng(e.lat!, e.lng!),
+                  width: 40,
+                  height: 40,
+                  child: GestureDetector(
+                    onTap: () => _showErrand(e),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: color,
+                        border: Border.all(color: Colors.white, width: 2),
+                        boxShadow: const [
+                          BoxShadow(color: Colors.black38, blurRadius: 4),
+                        ],
+                      ),
+                      child: const Icon(Icons.assignment,
+                          color: Colors.white, size: 18),
+                    ),
+                  ),
+                );
+              }),
               // Live pins of people in the event rooms we've joined.
               ...(() {
                 final my = _myPeer;
@@ -1852,6 +1889,8 @@ class _AtmScreenState extends State<AtmScreen> {
         ..._buildRoomsSection(),
         const SizedBox(height: 16),
         ..._buildDealsSection(),
+        const SizedBox(height: 16),
+        ..._buildErrandsSection(),
       ],
     );
   }
@@ -2320,6 +2359,427 @@ class _AtmScreenState extends State<AtmScreen> {
                   ],
                 ),
               ],
+            ),
+          );
+        }),
+    ];
+  }
+
+  // ---- errand pings ----
+
+  void _refreshErrands() {
+    if (mounted) setState(() => _errands = FriendService.instance.errandsNow);
+  }
+
+  double? _errandDistance(Errand e) {
+    if (!e.hasPin) return null;
+    return const Distance()
+        .as(LengthUnit.Meter, _userLatLng, LatLng(e.lat!, e.lng!))
+        .toDouble();
+  }
+
+  Future<void> _errandAccept(Errand e) async {
+    final ok = await FriendService.instance.acceptErrand(e.id);
+    if (!mounted) return;
+    _refreshErrands();
+    if (ok) AppToast.success(context, 'You\'re on it: ${e.title}');
+  }
+
+  Future<void> _errandComplete(Errand e) async {
+    final ok = await FriendService.instance.completeErrand(e.id);
+    if (!mounted) return;
+    _refreshErrands();
+    if (ok) AppToast.success(context, 'Marked done: ${e.title}');
+  }
+
+  Future<void> _errandReopen(Errand e) async {
+    final ok = await FriendService.instance.reopenErrand(e.id);
+    if (!mounted) return;
+    _refreshErrands();
+    if (ok) AppToast.info(context, 'Released: ${e.title}');
+  }
+
+  Future<void> _errandRemove(Errand e) async {
+    await FriendService.instance.removeErrand(e.id);
+    if (!mounted) return;
+    _refreshErrands();
+    AppToast.info(context, 'Errand removed');
+  }
+
+  Future<void> _errandHide(Errand e) async {
+    await FriendService.instance.dismissErrand(e.id);
+    if (!mounted) return;
+    _refreshErrands();
+    AppToast.info(context, 'Errand hidden on this phone');
+  }
+
+  Future<void> _openErrands() async {
+    await Navigator.pushNamed(context, '/errands');
+    _refreshErrands();
+  }
+
+  void _showErrand(Errand e) {
+    final mine = e.createdBy == _myPeer;
+    final runner = e.acceptedBy == _myPeer;
+    final statusColor = e.status == ErrandStatus.open
+        ? AppTheme.savings
+        : e.status == ErrandStatus.accepted
+            ? AppTheme.warning
+            : AppTheme.textMuted;
+    final statusLabel = e.status == ErrandStatus.open
+        ? 'Open'
+        : e.status == ErrandStatus.accepted
+            ? 'On it'
+            : 'Done';
+    final runnerName = runner ? 'You' : (e.acceptedByName ?? 'A friend');
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.card,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                      color: statusColor, shape: BoxShape.circle),
+                  child: Icon(
+                      e.status == ErrandStatus.open
+                          ? Icons.assignment
+                          : e.status == ErrandStatus.accepted
+                              ? Icons.directions_run
+                              : Icons.task_alt,
+                      color: Colors.white,
+                      size: 17),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(e.title,
+                          style: const TextStyle(
+                              color: AppTheme.textDark,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16)),
+                      Text(
+                        '${e.place.isEmpty ? 'Anywhere' : e.place} · '
+                        'asked by ${mine ? 'you' : e.createdByName} · '
+                        '${e.leftLabel}',
+                        style: const TextStyle(
+                            color: AppTheme.textMuted, fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(statusLabel,
+                      style: TextStyle(
+                          color: statusColor,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
+            if (e.reward > 0) ...[
+              const SizedBox(height: 10),
+              Text('\$${e.reward.toStringAsFixed(2)} thank-you offered',
+                  style: const TextStyle(
+                      color: AppTheme.savings,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 12.5)),
+            ],
+            if (e.note.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(e.note,
+                  style: const TextStyle(
+                      color: AppTheme.textDark, fontSize: 13, height: 1.35)),
+            ],
+            if (e.acceptedBy != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                e.status == ErrandStatus.done
+                    ? 'Done by $runnerName'
+                    : '$runnerName ${runner ? 'are' : 'is'} on it',
+                style: const TextStyle(
+                    color: AppTheme.textDark,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12.5),
+              ),
+            ],
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (e.hasPin)
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      try {
+                        _mapCtrl.move(LatLng(e.lat!, e.lng!), 16);
+                      } catch (_) {}
+                    },
+                    icon: const Icon(Icons.my_location, size: 15),
+                    label: const Text('Center'),
+                  ),
+                if (e.status == ErrandStatus.open && !mine)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.savings,
+                        foregroundColor: Colors.white),
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await _errandAccept(e);
+                    },
+                    icon: const Icon(Icons.pan_tool_alt, size: 15),
+                    label: const Text('I\'ll do it'),
+                  ),
+                if (e.status == ErrandStatus.accepted && (mine || runner))
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.savings,
+                        foregroundColor: Colors.white),
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await _errandComplete(e);
+                    },
+                    icon: const Icon(Icons.check_circle, size: 15),
+                    label: const Text('Mark done'),
+                  ),
+                if (e.status == ErrandStatus.accepted && runner)
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await _errandReopen(e);
+                    },
+                    icon: const Icon(Icons.undo, size: 15),
+                    label: const Text('Release'),
+                  ),
+                if (mine)
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await _errandRemove(e);
+                    },
+                    icon: const Icon(Icons.delete_outline, size: 15),
+                    label: const Text('Remove'),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await _errandHide(e);
+                    },
+                    icon: const Icon(Icons.visibility_off, size: 15),
+                    label: const Text('Hide'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildErrandsSection() {
+    final live = _errands.where((e) => e.isLive).toList()
+      ..sort((a, b) {
+        final byStatus = a.status.index.compareTo(b.status.index);
+        if (byStatus != 0) return byStatus;
+        final da = _errandDistance(a);
+        final db = _errandDistance(b);
+        if (da != null && db != null) return da.compareTo(db);
+        return b.updatedAt.compareTo(a.updatedAt);
+      });
+    return [
+      Row(
+        children: [
+          const Icon(Icons.assignment_outlined,
+              color: AppTheme.savings, size: 18),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text('Errand pings',
+                style: TextStyle(
+                    color: AppTheme.textDark,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14)),
+          ),
+          TextButton.icon(
+            onPressed: _openErrands,
+            icon: const Icon(Icons.open_in_new, size: 14,
+                color: AppTheme.savings),
+            label: const Text('Open',
+                style: TextStyle(color: AppTheme.savings, fontSize: 12)),
+          ),
+        ],
+      ),
+      const Text(
+        'Small favors friends can do for each other: pick something up, drop '
+        'a parcel. Pings expire after 24 hours.',
+        style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+      ),
+      const SizedBox(height: 8),
+      if (live.isEmpty)
+        const Text(
+            'No errand pings right now. Ask for a hand from the Errands screen.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 12))
+      else
+        ...live.map((e) {
+          final mine = e.createdBy == _myPeer;
+          final runner = e.acceptedBy == _myPeer;
+          final statusColor = e.status == ErrandStatus.open
+              ? AppTheme.savings
+              : e.status == ErrandStatus.accepted
+                  ? AppTheme.warning
+                  : AppTheme.textMuted;
+          final statusLabel = e.status == ErrandStatus.open
+              ? 'Open'
+              : e.status == ErrandStatus.accepted
+                  ? 'On it'
+                  : 'Done';
+          final distance = _errandDistance(e);
+          return InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _showErrand(e),
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12),
+                border: e.status == ErrandStatus.open
+                    ? Border.all(
+                        color: AppTheme.savings.withValues(alpha: 0.35))
+                    : null,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                          e.status == ErrandStatus.open
+                              ? Icons.assignment_outlined
+                              : e.status == ErrandStatus.accepted
+                                  ? Icons.directions_run
+                                  : Icons.task_alt,
+                          color: statusColor,
+                          size: 16),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(e.title,
+                            style: const TextStyle(
+                                color: AppTheme.textDark,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13)),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(statusLabel,
+                            style: TextStyle(
+                                color: statusColor,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${e.place.isEmpty ? 'Anywhere' : e.place} · '
+                    '${mine ? 'You' : e.createdByName}'
+                    '${e.reward > 0 ? ' · \$${e.reward.toStringAsFixed(2)} thank-you' : ''}'
+                    '${distance == null ? '' : distance < 950 ? ' · ${distance.toStringAsFixed(0)} m' : ' · ${(distance / 1000).toStringAsFixed(1)} km'}'
+                    ' · ${e.leftLabel}',
+                    style:
+                        const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                  ),
+                  if (e.note.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(e.note,
+                        style: const TextStyle(
+                            color: AppTheme.textDark, fontSize: 12)),
+                  ],
+                  if (e.acceptedBy != null) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      e.status == ErrandStatus.done
+                          ? 'Done by ${runner ? 'you' : (e.acceptedByName ?? 'a friend')}'
+                          : '${runner ? 'You' : (e.acceptedByName ?? 'A friend')} '
+                              '${runner ? 'are' : 'is'} on it',
+                      style: const TextStyle(
+                          color: AppTheme.textDark,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      if (e.hasPin)
+                        ActionChip(
+                          avatar: const Icon(Icons.my_location,
+                              color: AppTheme.savings, size: 13),
+                          label: const Text('Center',
+                              style: TextStyle(fontSize: 10)),
+                          backgroundColor:
+                              AppTheme.savings.withValues(alpha: 0.10),
+                          side: BorderSide.none,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            try {
+                              _mapCtrl.move(LatLng(e.lat!, e.lng!), 16);
+                            } catch (_) {}
+                          },
+                        ),
+                      if (e.hasPin) const SizedBox(width: 6),
+                      if (e.status == ErrandStatus.open && !mine)
+                        ActionChip(
+                          avatar: const Icon(Icons.pan_tool_alt,
+                              color: AppTheme.savings, size: 13),
+                          label: const Text('I\'ll do it',
+                              style: TextStyle(fontSize: 10)),
+                          backgroundColor:
+                              AppTheme.savings.withValues(alpha: 0.10),
+                          side: BorderSide.none,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _errandAccept(e),
+                        ),
+                      if (e.status == ErrandStatus.accepted &&
+                          (mine || runner))
+                        ActionChip(
+                          avatar: const Icon(Icons.check_circle,
+                              color: AppTheme.savings, size: 13),
+                          label: const Text('Mark done',
+                              style: TextStyle(fontSize: 10)),
+                          backgroundColor:
+                              AppTheme.savings.withValues(alpha: 0.10),
+                          side: BorderSide.none,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _errandComplete(e),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           );
         }),

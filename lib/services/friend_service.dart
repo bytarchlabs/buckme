@@ -24,6 +24,7 @@ import 'package:vibration/vibration.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/event_room.dart';
+import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/presence.dart';
@@ -63,6 +64,8 @@ class _Wire {
   static const dealRemove = 'deal_remove';
   static const price = 'price';
   static const priceRemove = 'price_remove';
+  static const errand = 'errand';
+  static const errandRemove = 'errand_remove';
 }
 
 class FriendService {
@@ -100,6 +103,9 @@ class FriendService {
   /// Price entries removed or dismissed on this phone.
   final Set<String> _pricesRemoved = {};
   final _priceController = StreamController<List<PriceEntry>>.broadcast();
+  /// Errand ids removed or dismissed on this phone.
+  final Set<String> _errandsRemoved = {};
+  final _errandController = StreamController<List<Errand>>.broadcast();
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -553,6 +559,10 @@ class FriendService {
           _applyPrice(map);
         case _Wire.priceRemove:
           _applyPriceRemove(map['id']?.toString() ?? '');
+        case _Wire.errand:
+          _applyErrand(map);
+        case _Wire.errandRemove:
+          _applyErrandRemove(map['id']?.toString() ?? '');
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -954,6 +964,219 @@ class FriendService {
     _priceController.add(pricesNow);
   }
 
+  // ---- errand pings ----
+
+  String get _myPeerId => _peerId ?? AppData.instance.peerId;
+
+  /// Live errands (ours and friends'), open first, then accepted, then done.
+  List<Errand> get errandsNow {
+    final list = AppData.instance.errands
+        .where((e) => e.isLive && !_errandsRemoved.contains(e.id))
+        .toList();
+    list.sort((a, b) {
+      final byStatus = a.status.index.compareTo(b.status.index);
+      if (byStatus != 0) return byStatus;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return list;
+  }
+
+  /// Emits the live errand list whenever a ping is posted, updated or removed.
+  Stream<List<Errand>> get errandUpdates => _errandController.stream;
+
+  /// Posts an errand ping, sends it to every friend and gossips it for the
+  /// friends who are offline right now.
+  Future<Errand> postErrand({
+    required String title,
+    String place = '',
+    double? lat,
+    double? lng,
+    double reward = 0,
+    String note = '',
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final errand = Errand(
+      id: 'errand-$now-${title.hashCode}',
+      title: title.trim(),
+      place: place.trim(),
+      lat: lat,
+      lng: lng,
+      reward: reward < 0 ? 0 : reward,
+      note: note.trim(),
+      createdBy: _myPeerId,
+      createdByName: _myName,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _errandsRemoved.remove(errand.id);
+    await _saveErrand(errand);
+    await _broadcastErrand(errand);
+    _errandController.add(errandsNow);
+    return errand;
+  }
+
+  /// Takes an open errand so the group sees who's on it.
+  Future<bool> acceptErrand(String id) async {
+    final current = _errandById(id);
+    if (current == null || !current.isOpen) return false;
+    final updated = current.copyWith(
+      status: ErrandStatus.accepted,
+      acceptedBy: _myPeerId,
+      acceptedByName: _myName,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+      clearDone: true,
+    );
+    await _saveErrand(updated);
+    await _broadcastErrand(updated);
+    _errandController.add(errandsNow);
+    return true;
+  }
+
+  /// Marks an errand finished (the runner or whoever asked can do this).
+  Future<bool> completeErrand(String id) async {
+    final current = _errandById(id);
+    if (current == null || current.status == ErrandStatus.done) return false;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updated = current.copyWith(
+      status: ErrandStatus.done,
+      updatedAt: now,
+      doneAt: now,
+    );
+    await _saveErrand(updated);
+    await _broadcastErrand(updated);
+    _errandController.add(errandsNow);
+    return true;
+  }
+
+  /// Puts an accepted errand back up for grabs.
+  Future<bool> reopenErrand(String id) async {
+    final current = _errandById(id);
+    if (current == null || current.isOpen) return false;
+    final updated = current.copyWith(
+      status: ErrandStatus.open,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+      clearAccepted: true,
+      clearDone: true,
+    );
+    await _saveErrand(updated);
+    await _broadcastErrand(updated);
+    _errandController.add(errandsNow);
+    return true;
+  }
+
+  /// Removes one of our own errands everywhere it reached.
+  Future<void> removeErrand(String id) async {
+    _errandsRemoved.add(id);
+    final list = List<Errand>.from(AppData.instance.errands)
+      ..removeWhere((e) => e.id == id);
+    await AppData.instance.setErrands(list);
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.errandRemove, 'id': id}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'errand_remove', 'id': id});
+    _errandController.add(errandsNow);
+  }
+
+  /// Hides a friend's errand on this phone without telling anyone else.
+  Future<void> dismissErrand(String id) async {
+    _errandsRemoved.add(id);
+    final list = List<Errand>.from(AppData.instance.errands)
+      ..removeWhere((e) => e.id == id);
+    await AppData.instance.setErrands(list);
+    _errandController.add(errandsNow);
+  }
+
+  Errand? _errandById(String id) {
+    for (final e in AppData.instance.errands) {
+      if (e.id == id) return e;
+    }
+    return null;
+  }
+
+  Future<void> _saveErrand(Errand errand) async {
+    final list = List<Errand>.from(AppData.instance.errands)
+      ..removeWhere((e) => e.id == errand.id)
+      ..insert(0, errand);
+    await AppData.instance.setErrands(list);
+  }
+
+  Future<void> _broadcastErrand(Errand errand) async {
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.errand, ...errand.toJson()}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'errand', ...errand.toJson()});
+  }
+
+  void _applyErrand(Map<String, dynamic> map) {
+    final errand = Errand.fromJson(map);
+    if (errand.id.isEmpty || errand.title.trim().isEmpty) return;
+    if (_errandsRemoved.contains(errand.id)) return;
+    final existing = _errandById(errand.id);
+    if (!errand.isLive) {
+      if (existing != null) {
+        final list = List<Errand>.from(AppData.instance.errands)
+          ..removeWhere((e) => e.id == errand.id);
+        unawaited(AppData.instance.setErrands(list));
+        _errandController.add(errandsNow);
+      }
+      return;
+    }
+    if (existing != null && existing.updatedAt >= errand.updatedAt) return;
+    final list = List<Errand>.from(AppData.instance.errands)
+      ..removeWhere((e) => e.id == errand.id)
+      ..insert(0, errand);
+    unawaited(AppData.instance.setErrands(list));
+    _errandController.add(errandsNow);
+    final mine = errand.createdBy == _myPeerId;
+    final notifId = errand.id.hashCode.remainder(100000);
+    if (existing == null && !mine) {
+      final bits = <String>[
+        errand.title,
+        if (errand.place.isNotEmpty) errand.place,
+        if (errand.reward > 0)
+          '\$${errand.reward.toStringAsFixed(2)} thank-you',
+      ];
+      unawaited(NotificationService.instance.show(
+        title: '${errand.createdByName} needs a hand',
+        body: bits.join(' · '),
+        id: notifId,
+      ));
+    } else if (existing != null &&
+        mine &&
+        existing.status != errand.status) {
+      if (errand.status == ErrandStatus.accepted) {
+        unawaited(NotificationService.instance.show(
+          title: '${errand.acceptedByName ?? 'A friend'} is on it',
+          body: errand.title,
+          id: notifId,
+        ));
+      } else if (errand.status == ErrandStatus.done) {
+        unawaited(NotificationService.instance.show(
+          title: 'Errand done',
+          body: '${errand.acceptedByName ?? 'A friend'} finished: '
+              '${errand.title}',
+          id: notifId,
+        ));
+      }
+    }
+  }
+
+  void _applyErrandRemove(String id) {
+    if (id.isEmpty) return;
+    _errandsRemoved.add(id);
+    if (!AppData.instance.errands.any((e) => e.id == id)) return;
+    final list = List<Errand>.from(AppData.instance.errands)
+      ..removeWhere((e) => e.id == id);
+    unawaited(AppData.instance.setErrands(list));
+    _errandController.add(errandsNow);
+  }
+
   // ---- gossip relay ----
 
   /// Ids keep being remembered for [RelayEnvelope.lifetime], then drop off.
@@ -1046,6 +1269,10 @@ class FriendService {
         _applyPrice(payload);
       case 'price_remove':
         _applyPriceRemove(payload['id']?.toString() ?? '');
+      case 'errand':
+        _applyErrand(payload);
+      case 'errand_remove':
+        _applyErrandRemove(payload['id']?.toString() ?? '');
     }
   }
 

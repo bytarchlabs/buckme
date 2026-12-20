@@ -265,6 +265,9 @@ class _FriendsScreenState extends State<FriendsScreen> {
 
   int get _priceCount => FriendService.instance.pricesNow.length;
 
+  int get _openErrandCount =>
+      FriendService.instance.errandsNow.where((e) => e.isOpen).length;
+
   /// "Online · Walking · 82%", or "Offline", for one friend.
   String _presenceLine(Friend f) {
     final p = _presence[f.peerId];
@@ -458,6 +461,38 @@ class _FriendsScreenState extends State<FriendsScreen> {
               )
             else
               for (final s in _stories) _storyCard(s),
+            const SizedBox(height: 18),
+            _section('Errands'),
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.assignment_outlined,
+                    color: AppTheme.savings, size: 20),
+                title: const Text('Errand pings',
+                    style: TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  _openErrandCount == 0
+                      ? 'Ask friends for a small hand'
+                      : '$_openErrandCount open errand'
+                          '${_openErrandCount == 1 ? '' : 's'} waiting for a hand',
+                  style:
+                      const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                ),
+                trailing: const Icon(Icons.chevron_right,
+                    color: AppTheme.textMuted, size: 18),
+                onTap: () async {
+                  await Navigator.pushNamed(context, '/errands');
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
             const SizedBox(height: 18),
             _section('Price compare'),
             Container(

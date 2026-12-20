@@ -8,6 +8,7 @@ import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/commute.dart';
 import 'package:buckme_savings/models/deal.dart';
+import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/event_room.dart';
@@ -74,6 +75,7 @@ class AppData extends ChangeNotifier {
   List<EventRoom> _rooms = [];
   List<DealPin> _deals = [];
   List<PriceEntry> _prices = [];
+  List<Errand> _errands = [];
 
   // ---- getters ----
   String get bank => _bank;
@@ -134,6 +136,9 @@ class AppData extends ChangeNotifier {
 
   /// Price book entries from this phone and friends (newest first).
   List<PriceEntry> get prices => _prices;
+
+  /// Errand pings from this phone and friends (live ones only).
+  List<Errand> get errands => _errands;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -249,6 +254,7 @@ class AppData extends ChangeNotifier {
     _rooms = EventRoom.decode(_prefs!.getString('rooms') ?? '');
     _deals = DealPin.decode(_prefs!.getString('deals') ?? '');
     _prices = PriceEntry.decode(_prefs!.getString('prices') ?? '');
+    _errands = Errand.decode(_prefs!.getString('errands') ?? '');
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -506,6 +512,12 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setErrands(List<Errand> v) async {
+    _errands = v.where((e) => e.isLive).toList();
+    await _prefs!.setString('errands', Errand.encode(_errands));
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -676,6 +688,7 @@ class AppData extends ChangeNotifier {
     _rooms = [];
     _deals = [];
     _prices = [];
+    _errands = [];
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();
