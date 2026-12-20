@@ -10,6 +10,9 @@ dependencies:
   flutter:
     sdk: flutter
   llamadart: ^0.33.0
+  flutter_peer: ^0.0.3
+  image: ^4.11.1
+  uuid: ^4.2.2
   cupertino_icons: ^1.0.6
   shared_preferences: ^2.2.3
   provider: ^6.1.2

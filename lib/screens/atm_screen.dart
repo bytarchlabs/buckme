@@ -16,6 +16,8 @@ import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/story_composer.dart';
+import 'package:buckme_savings/models/social.dart';
 
 class AtmScreen extends StatefulWidget {
   const AtmScreen({super.key});
@@ -608,9 +610,28 @@ class _AtmScreenState extends State<AtmScreen> {
                       subtitle: Text('${atm.address}\n${distKm.toStringAsFixed(2)} km away',
                           style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
                       isThreeLine: true,
-                      trailing: IconButton(
-                        icon: const Icon(Icons.route, color: AppTheme.primary, size: 20),
-                        onPressed: () => _showRoute(atm),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            tooltip: 'Share a story here',
+                            icon: const Icon(Icons.auto_stories_outlined,
+                                color: AppTheme.warning, size: 20),
+                            onPressed: () => showStoryComposer(
+                              context,
+                              place: StoryPlace.atm,
+                              placeName: atm.name,
+                              address: atm.address,
+                              lat: atm.lat,
+                              lng: atm.lng,
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.route,
+                                color: AppTheme.primary, size: 20),
+                            onPressed: () => _showRoute(atm),
+                          ),
+                        ],
                       ),
                       onTap: () => _showRoute(atm),
                     ),

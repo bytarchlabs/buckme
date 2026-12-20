@@ -7,6 +7,7 @@ import 'package:buckme_savings/data/prefs_listener.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/commute.dart';
+import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 
 /// Central reactive store for all app data.
@@ -58,6 +59,11 @@ class AppData extends ChangeNotifier {
   double _commuteTotalCost = 0;
   double _commuteTotalMinutes = 0;
 
+  // ---- friends & stories ----
+  List<Friend> _friends = [];
+  List<Story> _stories = [];
+  String _peerId = '';
+
   // ---- getters ----
   String get bank => _bank;
   String get userName => _userName;
@@ -94,6 +100,9 @@ class AppData extends ChangeNotifier {
   bool get kiddoMode => _kiddoMode;
   String get appPin => _appPin;
   bool get appLockEnabled => _appPin.isNotEmpty;
+  List<Friend> get friends => _friends;
+  List<Story> get stories => _stories;
+  String get peerId => _peerId;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -195,6 +204,9 @@ class AppData extends ChangeNotifier {
     _commuteTotalMinutes = _prefs!.getDouble('commute_total_minutes') ?? 0;
     _kiddoMode = _prefs!.getBool('kiddo_mode') ?? false;
     _appPin = _prefs!.getString('app_pin') ?? '';
+    _friends = Friend.decode(_prefs!.getString('friends') ?? '');
+    _stories = Story.decode(_prefs!.getString('stories') ?? '');
+    _peerId = _prefs!.getString('peer_id') ?? '';
 
     notifyListeners();
   }
@@ -394,6 +406,25 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setFriends(List<Friend> v) async {
+    _friends = v;
+    await _prefs!.setString('friends', Friend.encode(v));
+    notifyListeners();
+  }
+
+  Future<void> setStories(List<Story> v) async {
+    _stories = v;
+    await _prefs!.setString('stories', Story.encode(v));
+    notifyListeners();
+  }
+
+  /// Saves this device's peer id once, so friends can always reach it.
+  Future<void> setPeerId(String id) async {
+    _peerId = id;
+    await _prefs!.setString('peer_id', id);
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -556,6 +587,9 @@ class AppData extends ChangeNotifier {
     _commuteTotalMinutes = 0;
     _kiddoMode = false;
     _appPin = '';
+    _friends = [];
+    _stories = [];
+    _peerId = '';
     await _prefs!.clear();
     notifyListeners();
   }

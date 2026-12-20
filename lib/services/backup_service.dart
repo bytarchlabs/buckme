@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/commute.dart';
 import 'package:buckme_savings/models/extras.dart';
+import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/services/receipt_store.dart';
 
@@ -30,6 +31,8 @@ class BackupService {
     final challenges = data.challenges.map((e) => e.toJson()).toList();
     final notes = data.mapNotes.map((e) => e.toJson()).toList();
     final commute = data.commuteTrips.map((e) => e.toJson()).toList();
+    final friends = data.friends.map((e) => e.toJson()).toList();
+    final stories = data.stories.map((e) => e.toJson()).toList();
     final receiptList = receipts.map((r) => r.toJson()).toList();
 
     final info = await PackageInfo.fromPlatform();
@@ -68,6 +71,8 @@ class BackupService {
       'commute': commute,
       'commuteTotalCost': data.commuteTotalCost,
       'commuteTotalMinutes': data.commuteTotalMinutes,
+      'friends': friends,
+      'stories': stories,
       'receipts': receiptList,
     };
   }
@@ -147,6 +152,13 @@ class BackupService {
       totalCost: (decoded['commuteTotalCost'] as num?)?.toDouble(),
       totalMinutes: (decoded['commuteTotalMinutes'] as num?)?.toDouble(),
     );
+
+    await data.setFriends((decoded['friends'] as List<dynamic>?)
+        ?.map((e) => Friend.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setStories((decoded['stories'] as List<dynamic>?)
+        ?.map((e) => Story.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
 
     final receipts = (decoded['receipts'] as List<dynamic>?)
         ?.map((e) => Receipt.fromJson(e as Map<String, dynamic>))

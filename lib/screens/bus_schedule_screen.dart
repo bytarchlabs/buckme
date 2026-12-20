@@ -22,6 +22,8 @@ import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
+import 'package:buckme_savings/widgets/story_composer.dart';
+import 'package:buckme_savings/models/social.dart';
 
 class BusScheduleScreen extends StatefulWidget {
   const BusScheduleScreen({super.key});
@@ -702,6 +704,14 @@ class _BusScheduleScreenState extends State<BusScheduleScreen>
             height: 40,
             child: GestureDetector(
               onTap: () => _setWaypoints([t.name]),
+              onLongPress: () => showStoryComposer(
+                context,
+                place: StoryPlace.terminal,
+                placeName: t.name,
+                address: 'Bus terminal',
+                lat: t.lat,
+                lng: t.lon,
+              ),
               child: Image.asset(
                 'assets/bus_terminal_default.png',
                 fit: BoxFit.contain,

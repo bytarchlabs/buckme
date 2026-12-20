@@ -35,12 +35,14 @@ import 'package:buckme_savings/screens/ai_tools_screen.dart';
 import 'package:buckme_savings/screens/model_management_screen.dart';
 import 'package:buckme_savings/screens/chat_model_screen.dart';
 import 'package:buckme_savings/screens/tips_screen.dart';
+import 'package:buckme_savings/screens/friends_screen.dart';
 import 'package:buckme_savings/screens/commute_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
 import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
 import 'package:buckme_savings/widgets/app_gate.dart';
 import 'package:buckme_savings/services/update_service.dart';
 import 'package:buckme_savings/services/tip_service.dart';
+import 'package:buckme_savings/services/friend_service.dart';
 
 /// Lets the background update checker show dialogs on the running app.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -74,6 +76,9 @@ Future<void> main() async {
   // Once a day, if enabled: let the local model write a tip and notify it.
   // Runs only when a chat model is ready, so it never blocks startup.
   unawaited(TipService.instance.maybeAutoTip());
+  // Stay reachable to friends (incoming friend requests and stories) for
+  // as long as the app runs.
+  unawaited(FriendService.instance.start(name: AppData.instance.userName));
   runApp(const BuckMeApp());
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(UpdateService.instance.autoCheckAndInstall(appNavigatorKey));
@@ -174,6 +179,9 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/tips':
             page = const TipsScreen();
+            break;
+          case '/friends':
+            page = const FriendsScreen();
             break;
           case '/commute':
             page = const CommuteScreen();

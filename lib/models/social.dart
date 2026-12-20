@@ -1,0 +1,171 @@
+// Friends and location stories for the peer-to-peer social feature.
+//
+// A friend is another BuckMe user identified by their peer id (WebRTC data
+// connection over flutter_peer). A story is a short post tied to a place the
+// user wants to share: an ATM/terminal on the map, or any lat/lng.
+
+import 'dart:convert';
+
+/// Someone the user is connected with over the peer network.
+class Friend {
+  const Friend({
+    required this.id,
+    required this.name,
+    required this.peerId,
+    this.lastSeen,
+    this.pending = false,
+  });
+
+  /// Stable local id (uuid or the peer id itself).
+  final String id;
+  final String name;
+
+  /// The friend's peer id on the signaling network.
+  final String peerId;
+
+  /// Last time a connection to this friend succeeded.
+  final int? lastSeen;
+
+  /// True when the friend hasn't accepted / connected yet.
+  final bool pending;
+
+  Friend copyWith({String? name, int? lastSeen, bool? pending}) => Friend(
+        id: id,
+        name: name ?? this.name,
+        peerId: peerId,
+        lastSeen: lastSeen ?? this.lastSeen,
+        pending: pending ?? this.pending,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'peer_id': peerId,
+        'last_seen': lastSeen,
+        'pending': pending,
+      };
+
+  factory Friend.fromJson(Map<String, dynamic> j) => Friend(
+        id: j['id']?.toString() ?? '',
+        name: j['name']?.toString() ?? '',
+        peerId: j['peer_id']?.toString() ?? '',
+        lastSeen: (j['last_seen'] as num?)?.toInt(),
+        pending: j['pending'] as bool? ?? false,
+      );
+
+  static String encode(List<Friend> items) =>
+      jsonEncode(items.map((e) => e.toJson()).toList());
+
+  static List<Friend> decode(String raw) {
+    if (raw.isEmpty) return [];
+    try {
+      return (jsonDecode(raw) as List<dynamic>)
+          .map((e) => Friend.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+}
+
+/// What a story is attached to.
+enum StoryPlace { atm, terminal, other }
+
+/// A short location story shared between friends or kept locally.
+class Story {
+  const Story({
+    required this.id,
+    required this.author,
+    required this.authorPeerId,
+    required this.place,
+    required this.placeName,
+    required this.address,
+    required this.lat,
+    required this.lng,
+    required this.caption,
+    required this.timestamp,
+    this.imageBase64,
+    this.mine = false,
+  });
+
+  final String id;
+  final String author;
+  final String authorPeerId;
+  final StoryPlace place;
+
+  /// Name of the ATM/terminal/place.
+  final String placeName;
+  final String address;
+  final double lat;
+  final double lng;
+  final String caption;
+  final int timestamp;
+
+  /// Small (degraded) JPEG, base64 encoded, so it fits over the data channel.
+  final String? imageBase64;
+
+  /// True for stories the user wrote.
+  final bool mine;
+
+  Story copyWith({bool? mine, String? imageBase64}) => Story(
+        id: id,
+        author: author,
+        authorPeerId: authorPeerId,
+        place: place,
+        placeName: placeName,
+        address: address,
+        lat: lat,
+        lng: lng,
+        caption: caption,
+        timestamp: timestamp,
+        imageBase64: imageBase64 ?? this.imageBase64,
+        mine: mine ?? this.mine,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'author': author,
+        'author_peer_id': authorPeerId,
+        'place': place.name,
+        'place_name': placeName,
+        'address': address,
+        'lat': lat,
+        'lng': lng,
+        'caption': caption,
+        'timestamp': timestamp,
+        'image': imageBase64,
+      };
+
+  factory Story.fromJson(Map<String, dynamic> j) => Story(
+        id: j['id']?.toString() ?? '',
+        author: j['author']?.toString() ?? '',
+        authorPeerId: j['author_peer_id']?.toString() ?? '',
+        place: StoryPlace.values.firstWhere(
+          (p) => p.name == j['place']?.toString(),
+          orElse: () => StoryPlace.other,
+        ),
+        placeName: j['place_name']?.toString() ?? '',
+        address: j['address']?.toString() ?? '',
+        lat: (j['lat'] as num?)?.toDouble() ?? 0,
+        lng: (j['lng'] as num?)?.toDouble() ?? 0,
+        caption: j['caption']?.toString() ?? '',
+        timestamp: (j['timestamp'] as num?)?.toInt() ??
+            DateTime.now().millisecondsSinceEpoch,
+        imageBase64: j['image']?.toString(),
+        mine: j['mine'] as bool? ?? false,
+      );
+
+  static String encode(List<Story> items) =>
+      jsonEncode(items.map((e) => e.toJson()).toList());
+
+  static List<Story> decode(String raw) {
+    if (raw.isEmpty) return [];
+    try {
+      return (jsonDecode(raw) as List<dynamic>)
+          .map((e) => Story.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+}
