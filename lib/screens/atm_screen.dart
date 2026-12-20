@@ -14,6 +14,10 @@ import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/services/bus_location_service.dart';
+import 'package:buckme_savings/services/bus_schedule_service.dart';
+import 'package:buckme_savings/services/bus_recommender.dart';
+import 'package:buckme_savings/services/routing_service.dart';
+import 'package:buckme_savings/models/bus_route.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
@@ -44,6 +48,37 @@ class _AtmScreenState extends State<AtmScreen> {
   bool _placingNote = false;
   List<BusLocation> _terminals = [];
 
+  // ---- bus routes tab ----
+  /// Sheet tab: 0 = ATMs, 1 = Terminals, 2 = Bus routes.
+  int _tab = 0;
+  /// Routes sub-tab: 0 = Suggested, 1 = Popular / search results.
+  int _busTab = 0;
+  final BusScheduleService _busService = BusScheduleService();
+  bool _busLoading = true;
+  bool _busOffline = false;
+  List<String> _locations = [];
+  List<String> _companies = [];
+  List<BusRoute> _popular = [];
+  List<BusRoute> _results = [];
+  bool _hasSearched = false;
+  String _resultTitle = '';
+  String? _busError;
+  String? _from;
+  String? _to;
+  String? _company;
+  TimeOfDay? _depTime;
+  List<BusRecommendation> _suggestions = [];
+  List<BusRoute> _snapshotRoutes = [];
+  List<BusLocation> _allLocations = [];
+  BusRoute? _activeRoute;
+  List<BusLocation> _waypoints = [];
+  List<LatLng> _userRoute = [];
+  List<LatLng> _roadRoute = [];
+  Timer? _suggestionTimer;
+  DateTime? _suggestionsAt;
+  LatLng? _suggestionsFrom;
+  DateTime _now = DateTime.now();
+
   @override
   void initState() {
     super.initState();
@@ -62,6 +97,14 @@ class _AtmScreenState extends State<AtmScreen> {
       if (!mounted) return;
       setState(() => _position = p);
       if (_selected != null && _online) _showRoute(_selected!);
+      _refreshSuggestions();
+    });
+    // Keep "Leave in…" labels live and re-rank suggestions every 30 s.
+    _suggestionTimer =
+        Timer.periodic(const Duration(seconds: 30), (_) {
+      if (!mounted) return;
+      setState(() => _now = DateTime.now());
+      _refreshSuggestions(force: true);
     });
     await _location.start();
     if (!mounted) return;
@@ -74,13 +117,16 @@ class _AtmScreenState extends State<AtmScreen> {
     // Everything lives on this one map: ATMs and bus terminals together.
     final terminals = await BusLocationService.instance.all();
     if (!mounted) return;
-    setState(() => _terminals = terminals);
+    setState(() =>
+        _terminals = terminals.where((l) => l.kind == 'terminal').toList());
+    unawaited(_loadBus());
   }
 
   @override
   void dispose() {
     _posSub?.cancel();
     _connSub?.cancel();
+    _suggestionTimer?.cancel();
     _sheetCtrl.dispose();
     super.dispose();
   }
@@ -271,6 +317,11 @@ class _AtmScreenState extends State<AtmScreen> {
     setState(() {
       _selected = atm;
       _route = [];
+      // One route on the map at a time: drop any bus route.
+      _activeRoute = null;
+      _waypoints = [];
+      _userRoute = [];
+      _roadRoute = [];
     });
     final target = LatLng(atm.lat, atm.lng);
     final route = await RouteCacheService.instance.route(_userLatLng, target);
@@ -280,6 +331,507 @@ class _AtmScreenState extends State<AtmScreen> {
     if (_sheetCtrl.isAttached) {
       _sheetCtrl.animateTo(0.24, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
     }
+  }
+
+  // ---- bus routes ----
+
+  Future<void> _loadBus() async {
+    if (mounted) setState(() => _busLoading = true);
+    final r = await Future.wait<dynamic>([
+      _busService.getLocations(),
+      _busService.getCompanies(),
+      _busService.getInitialRoutes(limit: 12),
+    ]);
+    if (!mounted) return;
+    final loc = r[0] as BusListResult<List<String>>;
+    final comp = r[1] as BusListResult<List<String>>;
+    final init = r[2] as BusListResult<List<BusRoute>>;
+    final all = await BusLocationService.instance.all();
+    if (!mounted) return;
+    setState(() {
+      _locations = loc.data;
+      _companies = comp.data;
+      _popular = init.data;
+      _busOffline = loc.offline || comp.offline || init.offline;
+      _terminals = all.where((l) => l.kind == 'terminal').toList();
+      _allLocations = all;
+      _busLoading = false;
+    });
+    _refreshSuggestions(force: true);
+  }
+
+  /// Ranks upcoming buses near the user by walk time plus wait time,
+  /// widening the search until something matches.
+  Future<void> _refreshSuggestions({bool force = false}) async {
+    if (_position == null || _allLocations.isEmpty) return;
+    final now = DateTime.now();
+    _now = now;
+    final at = _suggestionsAt;
+    final from = _suggestionsFrom;
+    if (!force && at != null && from != null) {
+      final seconds = now.difference(at).inSeconds;
+      final moved = Geolocator.distanceBetween(
+          from.latitude, from.longitude, _userLatLng.latitude, _userLatLng.longitude);
+      if (seconds < 12 && moved < 30) return;
+    }
+    _suggestionsAt = now;
+    _suggestionsFrom = _userLatLng;
+    if (_snapshotRoutes.isEmpty) {
+      _snapshotRoutes = await _busService.getSnapshotRoutes();
+      if (!mounted) return;
+    }
+    final routes = <BusRoute>[..._popular, ..._results, ..._snapshotRoutes];
+    const attempts = [(180, 8.0), (360, 8.0), (720, 20.0)];
+    List<BusRecommendation> recs = [];
+    for (final (window, radius) in attempts) {
+      recs = BusRecommender.instance.recommend(
+        from: _userLatLng,
+        routes: routes,
+        locations: _allLocations,
+        now: now,
+        windowMinutes: window,
+        maxDistanceKm: radius,
+      );
+      if (recs.isNotEmpty) break;
+    }
+    if (!mounted) return;
+    setState(() => _suggestions = recs);
+  }
+
+  double _zoomFor(List<LatLng> points) {
+    if (points.length < 2) return 12;
+    var minLat = points.first.latitude, maxLat = points.first.latitude;
+    var minLng = points.first.longitude, maxLng = points.first.longitude;
+    for (final p in points) {
+      if (p.latitude < minLat) minLat = p.latitude;
+      if (p.latitude > maxLat) maxLat = p.latitude;
+      if (p.longitude < minLng) minLng = p.longitude;
+      if (p.longitude > maxLng) maxLng = p.longitude;
+    }
+    final span = (maxLat - minLat) > (maxLng - minLng)
+        ? maxLat - minLat
+        : maxLng - minLng;
+    if (span > 8) return 5;
+    if (span > 4) return 6;
+    if (span > 2) return 6.8;
+    if (span > 1) return 7.5;
+    if (span > 0.5) return 8.5;
+    if (span > 0.2) return 9.5;
+    if (span > 0.08) return 10.5;
+    return 12;
+  }
+
+  void _focusMap(List<LatLng> points) {
+    if (points.isEmpty) return;
+    final all = [...points];
+    if (_position != null) all.add(_userLatLng);
+    double lat = 0, lng = 0;
+    for (final p in points) {
+      lat += p.latitude;
+      lng += p.longitude;
+    }
+    final center = points.length == 1
+        ? points.first
+        : LatLng(lat / points.length, lng / points.length);
+    try {
+      _mapCtrl.move(center, _zoomFor(all));
+    } catch (_) {}
+  }
+
+  Future<void> _setWaypoints(List<String> names, {BusRoute? route}) async {
+    final service = BusLocationService.instance;
+    var points = await service.findAll(names);
+    if (points.isEmpty && route != null) {
+      points = await service.findAll([route.origin, route.destination]);
+    }
+    if (!mounted) return;
+    final requestId = ++_routeRequestId;
+    setState(() {
+      _activeRoute = route;
+      _waypoints = points;
+      _userRoute = [];
+      _roadRoute = [];
+      // One route on the map at a time: drop any ATM route.
+      _route = [];
+    });
+    if (points.isEmpty) return;
+    final targets = points.map((e) => e.point).toList();
+    _focusMap(targets);
+    RouteCacheService.instance.routeVia(targets).then((path) {
+      if (!mounted || requestId != _routeRequestId) return;
+      if (path.length > 1) {
+        setState(() => _roadRoute = path);
+        _focusMap(path);
+      }
+    });
+    if (_position != null) {
+      final target = points.first.point;
+      final path = await RoutingService.getRoute(_userLatLng, target);
+      if (mounted && requestId == _routeRequestId && path.isNotEmpty) {
+        setState(() => _userRoute = path);
+      }
+    }
+  }
+
+  void _showRouteWaypoints(BusRoute route, {bool collapseSheet = true}) {
+    final names = route.stops.isNotEmpty
+        ? route.stops.map((s) => s.location).toList()
+        : [route.origin, route.destination];
+    _setWaypoints(names, route: route);
+    if (collapseSheet && _sheetCtrl.isAttached) {
+      _sheetCtrl.animateTo(0.16,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic);
+    }
+  }
+
+  void _syncMapFromSelection() {
+    final from = _from;
+    final to = _to;
+    if (from != null || to != null) {
+      _setWaypoints([if (from != null) from, if (to != null) to]);
+    } else {
+      setState(() {
+        _activeRoute = null;
+        _waypoints = [];
+        _userRoute = [];
+        _roadRoute = [];
+      });
+      try {
+        _mapCtrl.move(_userLatLng, 8);
+      } catch (_) {}
+    }
+  }
+
+  bool _validateSearch() {
+    final from = _from;
+    final to = _to;
+    final company = _company;
+    final hasRoute = from != null && to != null;
+    if (!hasRoute && (company == null || company.isEmpty)) {
+      AppToast.warning(context, 'Choose a departure and destination');
+      return false;
+    }
+    if ((from == null) != (to == null)) {
+      AppToast.warning(context, 'Choose both departure and destination');
+      return false;
+    }
+    if (from == to) {
+      AppToast.warning(context, 'Departure and destination must differ');
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _search() async {
+    final from = _from;
+    final to = _to;
+    final company = _company;
+    final hasRoute = from != null && to != null;
+    setState(() {
+      _busLoading = true;
+      _busError = null;
+    });
+    BusSearchResult res;
+    if (hasRoute) {
+      res = await _busService.searchRoutes(
+        from: from,
+        to: to,
+        company: company,
+        departureTime: _depTime == null
+            ? null
+            : formatBusTime(_depTime!.hour, _depTime!.minute),
+      );
+    } else {
+      res = await _busService.getCompanySchedules(company!);
+    }
+    if (!mounted) return;
+    setState(() {
+      _busLoading = false;
+      _hasSearched = true;
+      _results = res.routes;
+      _busOffline = res.offline;
+      _busError = res.error;
+      _resultTitle =
+          hasRoute ? 'Buses from $from to $to' : '$company schedules';
+      // Search results live in the Popular sub-tab.
+      _busTab = 1;
+    });
+    if (_sheetCtrl.isAttached) {
+      _sheetCtrl.animateTo(0.72,
+          duration: const Duration(milliseconds: 280),
+          curve: Curves.easeOutCubic);
+    }
+    _refreshSuggestions(force: true);
+    if (res.routes.isNotEmpty) {
+      final first = res.routes.first;
+      final names = first.stops.isNotEmpty
+          ? first.stops.map((s) => s.location).toList()
+          : [first.origin, first.destination];
+      _setWaypoints(names, route: first);
+    } else {
+      _syncMapFromSelection();
+    }
+    if (res.offline) {
+      AppToast.info(context, 'Offline — showing saved schedule data');
+    }
+    if (res.error != null) {
+      AppToast.error(context, res.error!);
+    } else if (res.routes.isEmpty) {
+      AppToast.warning(context, 'No buses found for that search');
+    }
+  }
+
+  Future<void> _showFindBusSheet(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          void rebuild(VoidCallback fn) {
+            fn();
+            if (mounted) setState(() {});
+            setSheetState(() {});
+          }
+
+          return Padding(
+            padding:
+                EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+            child: Container(
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.9),
+              decoration: const BoxDecoration(
+                color: AppTheme.bg,
+                borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                            color: AppTheme.locked,
+                            borderRadius: BorderRadius.circular(2)),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                              color: AppTheme.primary
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10)),
+                          child: const Icon(Icons.directions_bus,
+                              color: AppTheme.primary, size: 19),
+                        ),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Text('Find a Bus',
+                              style: TextStyle(
+                                  color: AppTheme.textDark,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 17)),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(sheetCtx),
+                          tooltip: 'Close',
+                          icon: const Icon(Icons.close,
+                              color: AppTheme.textMuted),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    _busDropdown(
+                      label: 'From',
+                      icon: Icons.trip_origin,
+                      value: _from,
+                      items: _locations,
+                      onChanged: (v) {
+                        _from = v;
+                        _syncMapFromSelection();
+                        setSheetState(() {});
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.center,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () {
+                          rebuild(() {
+                            final tmp = _from;
+                            _from = _to;
+                            _to = tmp;
+                          });
+                          _syncMapFromSelection();
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                              color: AppTheme.primary
+                                  .withValues(alpha: 0.15),
+                              shape: BoxShape.circle),
+                          child: const Icon(Icons.swap_vert,
+                              color: AppTheme.primary, size: 18),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    _busDropdown(
+                      label: 'To',
+                      icon: Icons.place_outlined,
+                      value: _to,
+                      items: _locations,
+                      onChanged: (v) {
+                        _to = v;
+                        _syncMapFromSelection();
+                        setSheetState(() {});
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    _busDropdown(
+                      label: 'Bus company (optional)',
+                      icon: Icons.business_outlined,
+                      value: _company,
+                      items: _companies,
+                      allowAny: true,
+                      onChanged: (v) => rebuild(
+                          () => _company =
+                              (v == null || v.isEmpty) ? null : v),
+                    ),
+                    const SizedBox(height: 8),
+                    InkWell(
+                      onTap: () async {
+                        final t = await showTimePicker(
+                          context: ctx,
+                          initialTime: _depTime ?? TimeOfDay.now(),
+                          helpText: 'Departure time',
+                        );
+                        if (t != null) {
+                          _depTime = t;
+                          setSheetState(() {});
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 14),
+                        decoration: BoxDecoration(
+                            color: const Color(0xFF120B1C),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.white10)),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.schedule,
+                                color: AppTheme.primary, size: 20),
+                            const SizedBox(width: 12),
+                            Text(
+                              _depTime == null
+                                  ? 'Departure time (optional)'
+                                  : 'After ${_depTime!.format(ctx)}',
+                              style: TextStyle(
+                                  color: _depTime == null
+                                      ? AppTheme.textMuted
+                                      : AppTheme.textDark,
+                                  fontSize: 14),
+                            ),
+                            const Spacer(),
+                            if (_depTime != null)
+                              GestureDetector(
+                                onTap: () => setSheetState(
+                                    () => _depTime = null),
+                                child: const Icon(Icons.close,
+                                    color: AppTheme.textMuted, size: 16),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: () {
+                          FocusScope.of(ctx).unfocus();
+                          if (_validateSearch()) {
+                            Navigator.pop(sheetCtx);
+                            _search();
+                          }
+                        },
+                        icon: const Icon(Icons.search),
+                        label: const Text('Search buses',
+                            style: TextStyle(fontWeight: FontWeight.w600)),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.primary,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 14),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _busDropdown({
+    required String label,
+    required IconData icon,
+    required String? value,
+    required List<String> items,
+    required ValueChanged<String?> onChanged,
+    bool allowAny = false,
+  }) {
+    return DropdownButtonFormField<String>(
+      value: value ?? (allowAny ? '' : null),
+      isExpanded: true,
+      dropdownColor: AppTheme.card,
+      icon: const Icon(Icons.expand_more, color: AppTheme.textMuted),
+      style: const TextStyle(color: AppTheme.textDark, fontSize: 14),
+      decoration: InputDecoration(
+        labelText: label,
+        labelStyle: const TextStyle(color: AppTheme.textMuted, fontSize: 13),
+        prefixIcon: Icon(icon, color: AppTheme.primary, size: 20),
+        filled: true,
+        fillColor: const Color(0xFF120B1C),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: BorderSide.none),
+        enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: Colors.white10)),
+        focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: AppTheme.primary)),
+      ),
+      items: [
+        if (allowAny)
+          const DropdownMenuItem(
+              value: '',
+              child: Text('Any company',
+                  style: TextStyle(color: AppTheme.textMuted))),
+        ...items.map((e) =>
+            DropdownMenuItem(value: e, child: Text(e, overflow: TextOverflow.ellipsis))),
+      ],
+      onChanged: onChanged,
+    );
   }
 
   @override
@@ -392,10 +944,44 @@ class _AtmScreenState extends State<AtmScreen> {
               strokeWidth: 5,
               borderColor: Colors.black54,
             ),
+          if (_waypoints.isNotEmpty && _roadRoute.length > 1)
+            AnimatedPolylineLayer(
+              points: _roadRoute,
+              color: AppTheme.primary,
+              strokeWidth: 5,
+              borderColor: Colors.black54,
+            )
+          else if (_waypoints.length > 1 && _roadRoute.isEmpty)
+            AnimatedPolylineLayer(
+              points: _waypoints.map((e) => e.point).toList(),
+              color: AppTheme.primary.withValues(alpha: 0.55),
+              strokeWidth: 3,
+            ),
+          if (_userRoute.length > 1)
+            AnimatedPolylineLayer(
+              points: _userRoute,
+              color: AppTheme.savings,
+              strokeWidth: 4,
+            ),
         ],
         layers: [
           MarkerLayer(
             markers: [
+              // Bus route stops, numbered like the bus page.
+              ...List.generate(_waypoints.length, (i) {
+                final w = _waypoints[i];
+                final last = i == _waypoints.length - 1;
+                return Marker(
+                  point: w.point,
+                  width: 38,
+                  height: 38,
+                  child: WaypointMarker(
+                    number: i + 1,
+                    color: last ? AppTheme.savings : AppTheme.primary,
+                    onTap: () => _setWaypoints([w.name]),
+                  ),
+                );
+              }),
               // Bus terminals share this map with the ATMs.
               ..._terminals.map((t) => Marker(
                     point: t.point,
@@ -456,6 +1042,563 @@ class _AtmScreenState extends State<AtmScreen> {
     );
   }
 
+  /// Shows the routes that start, end or stop at [terminal].
+  void _routesThroughTerminal(BusLocation terminal) {
+    final name = terminal.name.toLowerCase();
+    bool matches(BusRoute r) {
+      if (r.origin.toLowerCase() == name ||
+          r.destination.toLowerCase() == name) {
+        return true;
+      }
+      return r.stops.any((s) => s.location.toLowerCase() == name);
+    }
+
+    final list = [..._popular, ..._results, ..._snapshotRoutes, ..._suggestions.map((s) => s.route)];
+    final seen = <String>{};
+    final found = <BusRoute>[];
+    for (final r in list) {
+      final key = '${r.company}|${r.route}|${r.departureTime}';
+      if (seen.add(key) && matches(r)) found.add(r);
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+        decoration: const BoxDecoration(
+          color: AppTheme.bg,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                    color: AppTheme.locked,
+                    borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text('Routes at ${terminal.name}',
+                style: const TextStyle(
+                    color: AppTheme.textDark,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16)),
+            const SizedBox(height: 8),
+            if (found.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 20),
+                child: Text('No routes found for this terminal right now.',
+                    style:
+                        TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+              )
+            else
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final r in found)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: _busRouteCard(r),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTabs() {
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppTheme.card,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Expanded(child: _tabButton('ATMs', 0, Icons.atm)),
+          Expanded(child: _tabButton('Terminals', 1, Icons.directions_bus)),
+          Expanded(child: _tabButton('Bus routes', 2, Icons.route)),
+        ],
+      ),
+    );
+  }
+
+  Widget _tabButton(String label, int index, IconData icon) {
+    final selected = _tab == index;
+    return InkWell(
+      onTap: () => setState(() => _tab = index),
+      borderRadius: BorderRadius.circular(9),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? AppTheme.primary : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon,
+                size: 14,
+                color: selected ? Colors.white : AppTheme.textMuted),
+            const SizedBox(width: 5),
+            Text(label,
+                style: TextStyle(
+                    color: selected ? Colors.white : AppTheme.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBusTab() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(child: _busSubTab('Suggested', 0, Icons.auto_awesome)),
+            const SizedBox(width: 6),
+            Expanded(
+                child: _busSubTab('Popular', 1, Icons.local_fire_department)),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: () => Navigator.pushNamed(context, '/reminders'),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: AppTheme.locked),
+                ),
+                child: const Icon(Icons.alarm,
+                    size: 15, color: AppTheme.textMuted),
+              ),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: _busLoading ? null : _loadBus,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: AppTheme.locked),
+                ),
+                child: const Icon(Icons.refresh,
+                    size: 15, color: AppTheme.textMuted),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_activeRoute != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppTheme.card,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.polyline, color: AppTheme.savings, size: 14),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'On map: ${_activeRoute!.company} · '
+                    '${_activeRoute!.origin} → ${_activeRoute!.destination}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: AppTheme.textMuted, fontSize: 10),
+                  ),
+                ),
+                GestureDetector(
+                  onTap: () => setState(() {
+                    _activeRoute = null;
+                    _waypoints = [];
+                    _userRoute = [];
+                    _roadRoute = [];
+                  }),
+                  child: const Icon(Icons.close,
+                      color: AppTheme.textMuted, size: 14),
+                ),
+              ],
+            ),
+          ),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            onPressed: () => _showFindBusSheet(context),
+            icon: const Icon(Icons.search, size: 20),
+            label: const Text('Find a Bus',
+                style: TextStyle(fontWeight: FontWeight.w600)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primary,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 13),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (_busTab == 0)
+          if (_suggestions.isNotEmpty)
+            ..._busSuggestions()
+          else
+            _busEmpty(
+                'No buses near you right now. Check the Popular tab for routes.'),
+        if (_busTab == 1) ...[
+          Text(
+            _hasSearched ? _resultTitle : 'Popular Routes',
+            style: const TextStyle(
+                color: AppTheme.textDark,
+                fontWeight: FontWeight.bold,
+                fontSize: 14),
+          ),
+          if (_busError != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(_busError!,
+                  style: const TextStyle(
+                      color: AppTheme.warning, fontSize: 11)),
+            ),
+          if (_busOffline)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Offline — showing saved routes',
+                  style: TextStyle(color: AppTheme.warning, fontSize: 11)),
+            ),
+          const SizedBox(height: 8),
+          if (_busLoading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 36),
+              child: Center(
+                  child: CircularProgressIndicator(color: AppTheme.primary)),
+            )
+          else if ((_hasSearched ? _results : _popular).isEmpty)
+            _busEmpty('No routes found.')
+          else
+            ...(_hasSearched ? _results : _popular).map((r) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: _busRouteCard(r),
+                )),
+        ],
+      ],
+    );
+  }
+
+  Widget _busSubTab(String label, int index, IconData icon) {
+    final selected = _busTab == index;
+    return InkWell(
+      onTap: () => setState(() => _busTab = index),
+      borderRadius: BorderRadius.circular(9),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: selected
+              ? AppTheme.primary.withValues(alpha: 0.15)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: selected ? AppTheme.primary : AppTheme.locked,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon,
+                size: 13,
+                color: selected ? AppTheme.primary : AppTheme.textMuted),
+            const SizedBox(width: 4),
+            Text(label,
+                style: TextStyle(
+                    color: selected ? AppTheme.primary : AppTheme.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _busEmpty(String text) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 24),
+        child: Center(
+          child: Text(text,
+              textAlign: TextAlign.center,
+              style:
+                  const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+        ),
+      );
+
+  List<Widget> _busSuggestions() {
+    return [
+      Row(
+        children: [
+          const Icon(Icons.near_me, color: AppTheme.savings, size: 16),
+          const SizedBox(width: 6),
+          const Expanded(
+            child: Text('Suggested for you',
+                style: TextStyle(
+                    color: AppTheme.textDark,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14)),
+          ),
+          Text('${_suggestions.length}',
+              style:
+                  const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+        ],
+      ),
+      const SizedBox(height: 6),
+      ..._suggestions.map((rec) {
+        final dep = rec.boardingTime;
+        final leaveNow = rec.leavingNowAt(_now);
+        final label = rec.leaveLabelAt(_now);
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () {
+              _showRouteWaypoints(rec.route, collapseSheet: false);
+              _showRouteDetails(rec.route);
+            },
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                    color: AppTheme.savings.withValues(alpha: 0.3)),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: AppTheme.savings.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(Icons.directions_bus,
+                        color: AppTheme.savings, size: 20),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('${rec.route.company} · $dep',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                color: AppTheme.textDark,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13)),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Board at ${rec.boarding.name} · '
+                          '${(rec.distanceMeters / 1000).toStringAsFixed(1)} km · '
+                          '${rec.walkMinutes} min walk',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: AppTheme.textMuted, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: leaveNow
+                          ? AppTheme.warning.withValues(alpha: 0.16)
+                          : AppTheme.savings.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        color:
+                            leaveNow ? AppTheme.warning : AppTheme.savings,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }),
+    ];
+  }
+
+  Widget _busRouteCard(BusRoute route) {
+    final dep = route.effectiveDeparture ?? '';
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () {
+        _showRouteWaypoints(route, collapseSheet: false);
+        _showRouteDetails(route);
+      },
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: AppTheme.card,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(Icons.directions_bus,
+                      color: AppTheme.primary, size: 18),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text('${route.company} · $dep',
+                      style: const TextStyle(
+                          color: AppTheme.textDark,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13)),
+                ),
+                IconButton(
+                  tooltip: 'Show on map',
+                  onPressed: () => _showRouteWaypoints(route),
+                  icon: const Icon(Icons.map_outlined,
+                      color: AppTheme.primary, size: 18),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text('${route.origin} → ${route.destination}',
+                style: const TextStyle(
+                    color: AppTheme.textDark, fontSize: 12)),
+            if (route.notes != null && route.notes!.isNotEmpty)
+              Text(route.notes!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: AppTheme.textMuted, fontSize: 11)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showRouteDetails(BusRoute route) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        decoration: const BoxDecoration(
+          color: AppTheme.bg,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                    color: AppTheme.locked,
+                    borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Icon(Icons.directions_bus, color: AppTheme.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                      '${route.company} · ${route.effectiveDeparture ?? ''}',
+                      style: const TextStyle(
+                          color: AppTheme.textDark,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text('${route.origin} → ${route.destination}',
+                style:
+                    const TextStyle(color: AppTheme.textDark, fontSize: 13)),
+            if (route.notes != null && route.notes!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(route.notes!,
+                    style: const TextStyle(
+                        color: AppTheme.textMuted, fontSize: 12)),
+              ),
+            if (route.phoneNumber != null && route.phoneNumber!.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('Phone: ${route.phoneNumber}',
+                    style: const TextStyle(
+                        color: AppTheme.savings, fontSize: 12)),
+              ),
+            if (route.daysOfOperation.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text('Runs: ${route.daysOfOperation}',
+                    style: const TextStyle(
+                        color: AppTheme.textMuted, fontSize: 11)),
+              ),
+            if (route.stops.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              const Text('Stops',
+                  style: TextStyle(
+                      color: AppTheme.textDark,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13)),
+              const SizedBox(height: 4),
+              ...route.stops.map((s) => Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      '${s.depart ?? s.arrive ?? ''}  ${s.location}',
+                      style: const TextStyle(
+                          color: AppTheme.textMuted, fontSize: 11),
+                    ),
+                  )),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAtmSheet() {
     final nearest = _nearest();
     final notes = context.watch<AppData>().mapNotes;
@@ -484,51 +1627,55 @@ class _AtmScreenState extends State<AtmScreen> {
                   decoration: BoxDecoration(color: AppTheme.locked, borderRadius: BorderRadius.circular(2)),
                 ),
               ),
-              const SizedBox(height: 12),
-              if (notes.isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(12)),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 18),
-                          const SizedBox(width: 8),
-                          const Expanded(
-                            child: Text('Your notes',
-                                style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14)),
-                          ),
-                          TextButton(
-                            onPressed: () => setState(() => _placingNote = true),
-                            child: const Text('New', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
-                          ),
-                        ],
-                      ),
-                      ...notes.map((n) => ListTile(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            leading: const Icon(Icons.place, color: AppTheme.accent, size: 18),
-                            title: Text(n.title, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: AppTheme.textDark, fontSize: 13)),
-                            subtitle: Text(n.note, maxLines: 1, overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-                            onTap: () => _showNote(n),
-                          )),
-                    ],
+              const SizedBox(height: 10),
+              _buildTabs(),
+              const SizedBox(height: 10),
+              if (_tab != 2) ...[
+                if (notes.isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(12)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.sticky_note_2, color: AppTheme.accent, size: 18),
+                            const SizedBox(width: 8),
+                            const Expanded(
+                              child: Text('Your notes',
+                                  style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14)),
+                            ),
+                            TextButton(
+                              onPressed: () => setState(() => _placingNote = true),
+                              child: const Text('New', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
+                            ),
+                          ],
+                        ),
+                        ...notes.map((n) => ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.place, color: AppTheme.accent, size: 18),
+                              title: Text(n.title, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: AppTheme.textDark, fontSize: 13)),
+                              subtitle: Text(n.note, maxLines: 1, overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                              onTap: () => _showNote(n),
+                            )),
+                      ],
+                    ),
+                  )
+                else
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => setState(() => _placingNote = true),
+                      icon: const Icon(Icons.add_location_alt, color: AppTheme.accent, size: 16),
+                      label: const Text('Drop a map note', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
+                    ),
                   ),
-                )
-              else
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => setState(() => _placingNote = true),
-                    icon: const Icon(Icons.add_location_alt, color: AppTheme.accent, size: 16),
-                    label: const Text('Drop a map note', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
-                  ),
-                ),
-              if (_selected != null)
+              ],
+              if (_selected != null && _tab == 0)
                 _DetailCard(
                   atm: _selected!,
                   distance: _position == null
@@ -541,7 +1688,7 @@ class _AtmScreenState extends State<AtmScreen> {
                     _route = [];
                   }),
                 )
-              else ...[
+              else if (_tab == 0) ...[
                 Row(
                   children: [
                     const Icon(Icons.account_balance, color: AppTheme.primary, size: 18),
@@ -608,65 +1755,143 @@ class _AtmScreenState extends State<AtmScreen> {
                     ),
                   );
                 }),
-                if (_terminals.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  Row(
-                    children: [
-                      const Icon(Icons.directions_bus, color: AppTheme.warning, size: 18),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text('Bus terminals',
-                            style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 16)),
-                      ),
-                      Text('${_terminals.length}', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  ..._terminals.map((t) => Card(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        color: AppTheme.card,
-                        child: ListTile(
-                          leading: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: BoxDecoration(
-                                color: AppTheme.warning.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(10)),
-                            child: const Icon(Icons.directions_bus,
-                                color: AppTheme.warning, size: 18),
-                          ),
-                          title: Text(t.name,
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  color: AppTheme.textDark,
-                                  fontSize: 13)),
-                          subtitle: Text(t.address ?? 'Bus terminal',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  color: AppTheme.textMuted, fontSize: 11)),
-                          trailing: IconButton(
-                            tooltip: 'Share a story here',
-                            icon: const Icon(Icons.auto_stories_outlined,
-                                color: AppTheme.warning, size: 20),
-                            onPressed: () => showStoryComposer(
-                              context,
-                              place: StoryPlace.terminal,
-                              placeName: t.name,
-                              address: t.address ?? 'Bus terminal',
-                              lat: t.lat,
-                              lng: t.lon,
-                            ),
-                          ),
-                          onTap: () {
-                            try {
-                              _mapCtrl.move(t.point, 14);
-                            } catch (_) {}
-                          },
-                        ),
-                      )),
-                ],
               ],
+              if (_tab == 1) ...[
+                Row(
+                  children: [
+                    const Icon(Icons.directions_bus, color: AppTheme.warning, size: 18),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text('Bus terminals',
+                          style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 16)),
+                    ),
+                    Text('${_terminals.length}', style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ..._terminals.map((t) => Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      color: AppTheme.card,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {
+                          try {
+                            _mapCtrl.move(t.point, 14);
+                          } catch (_) {}
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    width: 36,
+                                    height: 36,
+                                    decoration: BoxDecoration(
+                                        color: AppTheme.warning.withValues(alpha: 0.12),
+                                        borderRadius: BorderRadius.circular(10)),
+                                    child: const Icon(Icons.directions_bus,
+                                        color: AppTheme.warning, size: 18),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(t.name,
+                                            style: const TextStyle(
+                                                fontWeight: FontWeight.bold,
+                                                color: AppTheme.textDark,
+                                                fontSize: 13)),
+                                        Text(
+                                          [
+                                            if (t.address != null && t.address!.isNotEmpty) t.address,
+                                            if (t.corridor.isNotEmpty) t.corridor,
+                                          ].join(' · '),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              color: AppTheme.textMuted, fontSize: 11),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Share a story here',
+                                    icon: const Icon(Icons.auto_stories_outlined,
+                                        color: AppTheme.warning, size: 20),
+                                    onPressed: () => showStoryComposer(
+                                      context,
+                                      place: StoryPlace.terminal,
+                                      placeName: t.name,
+                                      address: t.address ?? 'Bus terminal',
+                                      lat: t.lat,
+                                      lng: t.lon,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (t.phone != null && t.phone!.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 4),
+                                  child: Text('Phone: ${t.phone}',
+                                      style: const TextStyle(
+                                          color: AppTheme.textMuted, fontSize: 10)),
+                                ),
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  ActionChip(
+                                    avatar: const Icon(Icons.search,
+                                        color: AppTheme.primary, size: 13),
+                                    label: const Text('Routes here',
+                                        style: TextStyle(fontSize: 10)),
+                                    backgroundColor: AppTheme.primary.withValues(alpha: 0.10),
+                                    side: BorderSide.none,
+                                    onPressed: () => _routesThroughTerminal(t),
+                                  ),
+                                  ActionChip(
+                                    avatar: const Icon(Icons.trip_origin,
+                                        color: AppTheme.savings, size: 13),
+                                    label: const Text('Plan from here',
+                                        style: TextStyle(fontSize: 10)),
+                                    backgroundColor: AppTheme.savings.withValues(alpha: 0.10),
+                                    side: BorderSide.none,
+                                    onPressed: () {
+                                      setState(() {
+                                        _from = t.name;
+                                        _busTab = 1;
+                                      });
+                                      _syncMapFromSelection();
+                                      _showFindBusSheet(context);
+                                    },
+                                  ),
+                                  ActionChip(
+                                    avatar: const Icon(Icons.place_outlined,
+                                        color: AppTheme.accent, size: 13),
+                                    label: const Text('Center',
+                                        style: TextStyle(fontSize: 10)),
+                                    backgroundColor: AppTheme.accent.withValues(alpha: 0.10),
+                                    side: BorderSide.none,
+                                    onPressed: () {
+                                      try {
+                                        _mapCtrl.move(t.point, 14);
+                                      } catch (_) {}
+                                    },
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    )),
+              ],
+              if (_tab == 2) _buildBusTab(),
             ],
           ),
         );
