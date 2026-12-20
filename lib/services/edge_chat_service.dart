@@ -639,6 +639,16 @@ class EdgeChatService {
     });
   }
 
+  /// Forgets the current conversation in the model session (used when the
+  /// user clears the chat). The loaded model stays in memory; only its
+  /// history is dropped.
+  Future<void> resetConversation() async {
+    await ensureLoaded();
+    await _serialized(() async {
+      _session?.reset();
+    });
+  }
+
   /// Runs [fn] after every earlier engine operation finished (one turn at a
   /// time on the shared engine).
   Future<T> _serialized<T>(Future<T> Function() fn) async {

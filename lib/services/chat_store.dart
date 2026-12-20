@@ -185,7 +185,8 @@ class ChatStore extends ChangeNotifier {
   }
 
   /// Clears the conversation (keeps the greeting). Also invalidates any
-  /// in-flight answer so its late snapshots are discarded.
+  /// in-flight answer so its late snapshots are discarded, and resets the
+  /// model session so the LLM forgets the cleared turns too.
   Future<void> clear() async {
     _runId++;
     _busy = false;
@@ -200,6 +201,11 @@ class ChatStore extends ChangeNotifier {
     await _persist();
     try {
       await NotificationService.instance.cancel(_notificationId);
+    } catch (_) {}
+    // Reset the model's own history as well; otherwise the next reply still
+    // remembers the conversation the user just cleared.
+    try {
+      await EdgeChatService.instance.resetConversation();
     } catch (_) {}
   }
 
