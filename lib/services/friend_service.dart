@@ -110,29 +110,37 @@ class FriendService {
     final id = saved.isNotEmpty
         ? saved
         : 'buckme-${const Uuid().v4().replaceAll('-', '').substring(0, 16)}';
-    final peer = Peer(
-      id: id,
-      host: peerHost,
-      port: peerPort,
-      secure: true,
-    );
-    _peer = peer;
-    peer.onOpen((openedId) {
-      _peerId = openedId;
+    // flutter_peer's signaling socket can fail asynchronously (e.g. no DNS)
+    // in a future it never observes; a guarded zone turns that into a status
+    // line instead of an unhandled exception.
+    runZonedGuarded(() {
+      final peer = Peer(
+        id: id,
+        host: peerHost,
+        port: peerPort,
+        secure: true,
+      );
+      _peer = peer;
+      peer.onOpen((openedId) {
+        _peerId = openedId;
+        if (!_ready.isCompleted) _ready.complete();
+        _statusController.add('Online as $openedId');
+        AppData.instance.setPeerId(openedId);
+      });
+      peer.onError((error) {
+        _statusController.add('Network error: $error');
+        // Don't poison the ready future: a later open still works, and the
+        // caller gets null now instead of a permanent error.
+        if (!_ready.isCompleted) _ready.complete();
+      });
+      peer.onDisconnected(() {
+        _statusController.add('Disconnected');
+      });
+      peer.onConnection(_handleIncoming);
+    }, (error, stack) {
+      _statusController.add('Network unavailable: $error');
       if (!_ready.isCompleted) _ready.complete();
-      _statusController.add('Online as $openedId');
-      AppData.instance.setPeerId(openedId);
     });
-    peer.onError((error) {
-      _statusController.add('Network error: $error');
-      // Don't poison the ready future: a later open still works, and the
-      // caller gets null now instead of a permanent error.
-      if (!_ready.isCompleted) _ready.complete();
-    });
-    peer.onDisconnected(() {
-      _statusController.add('Disconnected');
-    });
-    peer.onConnection(_handleIncoming);
     // Save stories friends send as they arrive.
     _storySub ??= _storyController.stream.listen((story) {
       unawaited(_saveIncomingStory(story));
