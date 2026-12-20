@@ -422,9 +422,14 @@ class EdgeChatService {
 
   /// Streams a chat answer from the selected model. [system] should contain
   /// only verified local data (the tool results) so the model can't invent.
+  ///
+  /// [history] is prior turns (`role`: 'user'/'assistant', `content`). They
+  /// are replayed as chat messages before the new question, so the local
+  /// model keeps conversational context across turns and restarts.
   Stream<String> answer(
     String question, {
     required String system,
+    List<Map<String, String>> history = const [],
   }) async* {
     await ensureLoaded();
     final m = selectedModel;
@@ -438,6 +443,22 @@ class EdgeChatService {
     ).timeout(_initTimeout);
     final chat = await model.openChat(systemInstruction: system);
     try {
+      // Replay prior turns so the model has conversation context. The package
+      // documents clearHistory(replayHistory:) for restoring a saved history
+      // (see "Saving a conversation"); each replayed message keeps its isUser
+      // flag so user/assistant roles are preserved. Cap to the most recent
+      // turns so we don't blow the 2048-token context.
+      final recent = history.length > 8 ? history.sublist(history.length - 8) : history;
+      final replay = <Message>[];
+      for (final turn in recent) {
+        final content = (turn['content'] ?? '').toString().trim();
+        if (content.isEmpty) continue;
+        final isUser = turn['role'] == 'user';
+        replay.add(Message.text(text: content, isUser: isUser));
+      }
+      if (replay.isNotEmpty) {
+        await chat.clearHistory(replayHistory: replay);
+      }
       await chat.addQueryChunk(Message.text(text: question, isUser: true));
       await for (final r in chat.generateChatResponseAsync()) {
         if (r is TextResponse && r.token.isNotEmpty) yield r.token;

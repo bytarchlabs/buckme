@@ -126,7 +126,7 @@ class AiService {
     // Tools OFF: skip Needle 3 entirely, pure chat with the local LLM (or
     // cloud if configured). No data lookup, no tool trace.
     if (!useTools) {
-      yield* _streamChatOnly(question, d, sys);
+      yield* _streamChatOnly(question, d, sys, history: history);
       return;
     }
 
@@ -164,6 +164,7 @@ class AiService {
                     'coach for a savings app in Belize. Answer in 1-3 short '
                     'sentences. Be warm and practical. No user data was needed '
                     'for this message.',
+                history: history,
               )) {
                 text += token;
                 yield AiAnswer(
@@ -219,6 +220,7 @@ class AiService {
             await for (final token in EdgeChatService.instance.answer(
               question,
               system: system,
+              history: history,
             )) {
               text += token;
               yield AiAnswer(
@@ -283,6 +285,7 @@ class AiService {
         await for (final token in EdgeChatService.instance.answer(
           question,
           system: system,
+          history: history,
         )) {
           text += token;
           yield AiAnswer(
@@ -941,8 +944,9 @@ class AiService {
   static Stream<AiAnswer> _streamChatOnly(
     String question,
     AppData d,
-    String sys,
-  ) async* {
+    String sys, {
+    List<Map<String, String>> history = const [],
+  }) async* {
     final chatReady = await EdgeChatService.instance.chatReady;
     if (chatReady) {
       var text = '';
@@ -954,6 +958,7 @@ class AiService {
               'for a savings app in Belize. Answer in 1-3 short sentences. '
               'Be warm and practical. You have no access to the user\'s '
               'financial data in this mode, so don\'t claim any numbers.',
+          history: history,
         )) {
           text += token;
           yield AiAnswer(text: text.trimLeft(), onDevice: true);
