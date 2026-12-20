@@ -24,6 +24,7 @@ import 'package:vibration/vibration.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/event_room.dart';
+import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/presence.dart';
 import 'package:buckme_savings/models/relay.dart';
@@ -60,6 +61,8 @@ class _Wire {
   static const roomLeave = 'room_leave';
   static const deal = 'deal';
   static const dealRemove = 'deal_remove';
+  static const price = 'price';
+  static const priceRemove = 'price_remove';
 }
 
 class FriendService {
@@ -94,6 +97,9 @@ class FriendService {
   /// Deal ids removed or dismissed on this phone; ignored if they come back.
   final Set<String> _dealsRemoved = {};
   final _dealController = StreamController<List<DealPin>>.broadcast();
+  /// Price entries removed or dismissed on this phone.
+  final Set<String> _pricesRemoved = {};
+  final _priceController = StreamController<List<PriceEntry>>.broadcast();
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -543,6 +549,10 @@ class FriendService {
           _applyDeal(map);
         case _Wire.dealRemove:
           _applyDealRemove(map['id']?.toString() ?? '');
+        case _Wire.price:
+          _applyPrice(map);
+        case _Wire.priceRemove:
+          _applyPriceRemove(map['id']?.toString() ?? '');
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -860,6 +870,90 @@ class FriendService {
     _dealController.add(dealsNow);
   }
 
+  // ---- price book ----
+
+  /// Price entries from this phone and friends, newest first.
+  List<PriceEntry> get pricesNow {
+    final list = List<PriceEntry>.from(AppData.instance.prices);
+    list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return list;
+  }
+
+  /// Emits the price book whenever an entry is added, removed or received.
+  Stream<List<PriceEntry>> get priceUpdates => _priceController.stream;
+
+  /// Saves a price and shares it with every friend (gossiped for offline ones).
+  Future<void> sharePrice(PriceEntry entry) async {
+    _pricesRemoved.remove(entry.id);
+    await _savePrice(entry);
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.price, ...entry.toJson()}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'price', ...entry.toJson()});
+    _priceController.add(pricesNow);
+  }
+
+  /// Removes one of our own prices everywhere it reached.
+  Future<void> removePrice(String id) async {
+    _pricesRemoved.add(id);
+    final list = List<PriceEntry>.from(AppData.instance.prices)
+      ..removeWhere((p) => p.id == id);
+    await AppData.instance.setPrices(list);
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.priceRemove, 'id': id}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'price_remove', 'id': id});
+    _priceController.add(pricesNow);
+  }
+
+  /// Hides a friend's price on this phone without telling anyone else.
+  Future<void> dismissPrice(String id) async {
+    _pricesRemoved.add(id);
+    final list = List<PriceEntry>.from(AppData.instance.prices)
+      ..removeWhere((p) => p.id == id);
+    await AppData.instance.setPrices(list);
+    _priceController.add(pricesNow);
+  }
+
+  Future<void> _savePrice(PriceEntry entry) async {
+    final list = List<PriceEntry>.from(AppData.instance.prices)
+      ..removeWhere((p) => p.id == entry.id)
+      ..insert(0, entry);
+    await AppData.instance.setPrices(list);
+  }
+
+  void _applyPrice(Map<String, dynamic> map) {
+    final entry = PriceEntry.fromJson(map);
+    if (entry.id.isEmpty ||
+        entry.item.trim().isEmpty ||
+        entry.store.trim().isEmpty ||
+        entry.price <= 0) {
+      return;
+    }
+    if (_pricesRemoved.contains(entry.id)) return;
+    final list = List<PriceEntry>.from(AppData.instance.prices)
+      ..removeWhere((p) => p.id == entry.id)
+      ..insert(0, entry);
+    unawaited(AppData.instance.setPrices(list));
+    _priceController.add(pricesNow);
+  }
+
+  void _applyPriceRemove(String id) {
+    if (id.isEmpty) return;
+    _pricesRemoved.add(id);
+    if (!AppData.instance.prices.any((p) => p.id == id)) return;
+    final list = List<PriceEntry>.from(AppData.instance.prices)
+      ..removeWhere((p) => p.id == id);
+    unawaited(AppData.instance.setPrices(list));
+    _priceController.add(pricesNow);
+  }
+
   // ---- gossip relay ----
 
   /// Ids keep being remembered for [RelayEnvelope.lifetime], then drop off.
@@ -948,6 +1042,10 @@ class FriendService {
         _applyDeal(payload);
       case 'deal_remove':
         _applyDealRemove(payload['id']?.toString() ?? '');
+      case 'price':
+        _applyPrice(payload);
+      case 'price_remove':
+        _applyPriceRemove(payload['id']?.toString() ?? '');
     }
   }
 

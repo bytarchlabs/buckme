@@ -11,6 +11,7 @@ import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
+import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:buckme_savings/models/transaction.dart';
@@ -40,6 +41,7 @@ class BackupService {
     final trails = data.trails.map((e) => e.toJson()).toList();
     final rooms = data.rooms.map((e) => e.toJson()).toList();
     final deals = data.deals.map((e) => e.toJson()).toList();
+    final prices = data.prices.map((e) => e.toJson()).toList();
     final receiptList = receipts.map((r) => r.toJson()).toList();
 
     final info = await PackageInfo.fromPlatform();
@@ -84,6 +86,7 @@ class BackupService {
       'trails': trails,
       'rooms': rooms,
       'deals': deals,
+      'prices': prices,
       'receipts': receiptList,
     };
   }
@@ -182,6 +185,9 @@ class BackupService {
         .toList() ?? []);
     await data.setDeals((decoded['deals'] as List<dynamic>?)
         ?.map((e) => DealPin.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setPrices((decoded['prices'] as List<dynamic>?)
+        ?.map((e) => PriceEntry.fromJson(e as Map<String, dynamic>))
         .toList() ?? []);
 
     final receipts = (decoded['receipts'] as List<dynamic>?)

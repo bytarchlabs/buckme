@@ -263,6 +263,8 @@ class _FriendsScreenState extends State<FriendsScreen> {
     return '${left.inMinutes}m left';
   }
 
+  int get _priceCount => FriendService.instance.pricesNow.length;
+
   /// "Online · Walking · 82%", or "Offline", for one friend.
   String _presenceLine(Friend f) {
     final p = _presence[f.peerId];
@@ -456,6 +458,38 @@ class _FriendsScreenState extends State<FriendsScreen> {
               )
             else
               for (final s in _stories) _storyCard(s),
+            const SizedBox(height: 18),
+            _section('Price compare'),
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.compare_arrows,
+                    color: AppTheme.accent, size: 20),
+                title: const Text('What friends pay',
+                    style: TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  _priceCount == 0
+                      ? 'Add prices and compare stores together'
+                      : '$_priceCount price${_priceCount == 1 ? '' : 's'} from '
+                          'you and friends',
+                  style:
+                      const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                ),
+                trailing: const Icon(Icons.chevron_right,
+                    color: AppTheme.textMuted, size: 18),
+                onTap: () async {
+                  await Navigator.pushNamed(context, '/price-compare');
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
           ],
         ),
       ),

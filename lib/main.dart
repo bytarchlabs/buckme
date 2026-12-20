@@ -37,6 +37,7 @@ import 'package:buckme_savings/screens/model_management_screen.dart';
 import 'package:buckme_savings/screens/chat_model_screen.dart';
 import 'package:buckme_savings/screens/tips_screen.dart';
 import 'package:buckme_savings/screens/friends_screen.dart';
+import 'package:buckme_savings/screens/price_compare_screen.dart';
 import 'package:buckme_savings/screens/commute_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
 import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
@@ -218,6 +219,9 @@ class BuckMeApp extends StatelessWidget {
                   ? settings.arguments as ({String peerId, String name})
                   : null,
             );
+            break;
+          case '/price-compare':
+            page = const PriceCompareScreen();
             break;
           case '/commute':
             page = const CommuteScreen();

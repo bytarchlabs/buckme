@@ -11,6 +11,7 @@ import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/event_room.dart';
+import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/relay_store.dart';
@@ -72,6 +73,7 @@ class AppData extends ChangeNotifier {
   List<Trail> _trails = [];
   List<EventRoom> _rooms = [];
   List<DealPin> _deals = [];
+  List<PriceEntry> _prices = [];
 
   // ---- getters ----
   String get bank => _bank;
@@ -129,6 +131,9 @@ class AppData extends ChangeNotifier {
 
   /// Deal pins shared by friends (live ones only).
   List<DealPin> get deals => _deals;
+
+  /// Price book entries from this phone and friends (newest first).
+  List<PriceEntry> get prices => _prices;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -243,6 +248,7 @@ class AppData extends ChangeNotifier {
     _trails = Trail.decode(_prefs!.getString('trails') ?? '');
     _rooms = EventRoom.decode(_prefs!.getString('rooms') ?? '');
     _deals = DealPin.decode(_prefs!.getString('deals') ?? '');
+    _prices = PriceEntry.decode(_prefs!.getString('prices') ?? '');
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -494,6 +500,12 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setPrices(List<PriceEntry> v) async {
+    _prices = List<PriceEntry>.from(v);
+    await _prefs!.setString('prices', PriceEntry.encode(_prices));
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -663,6 +675,7 @@ class AppData extends ChangeNotifier {
     _trails = [];
     _rooms = [];
     _deals = [];
+    _prices = [];
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();
