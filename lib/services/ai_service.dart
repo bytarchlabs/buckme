@@ -144,7 +144,7 @@ class AiService {
           ),
         ],
       );
-      final gathered = await _gatherWithNeedle(question, d);
+      final gathered = await _gatherWithNeedle(question, d, history: history);
       if (gathered != null) {
         yield AiAnswer(
           text: '',
@@ -651,7 +651,14 @@ class AiService {
   /// Structured result of the Needle 3 tool-calling step.
   /// [needsTools] is false when the model chose `chat_directly` or refused,
   /// meaning the chat LLM should answer from general knowledge, no data lookup.
-  static Future<_ToolGather?> _gatherWithNeedle(String question, AppData d) async {
+  ///
+  /// [history] is the recent conversation, so follow-ups ("and last month?")
+  /// resolve against what was said before.
+  static Future<_ToolGather?> _gatherWithNeedle(
+    String question,
+    AppData d, {
+    List<Map<String, String>> history = const [],
+  }) async {
     final tools = [
       ...LocalTools.schemas(),
       {
@@ -663,13 +670,21 @@ class AiService {
         'parameters': {'type': 'object', 'properties': {}},
       },
     ];
+    // Recent turns only: Needle 3 has a small context.
+    final recent =
+        history.length > 6 ? history.sublist(history.length - 6) : history;
+    final conversation = recent.isEmpty
+        ? ''
+        : '\n\nConversation so far:\n'
+            '${recent.map((m) => '${m['role']}: ${m['content']}').join('\n')}';
     final env = await ModelManager.instance.completeJson(
       systemPrompt: 'You are BuckMe. Decide whether the user\'s message needs '
           'their local financial data. If it asks about balances, spending, '
           'budgets, goals, wishlist, bills, commute, pledges or affordability, '
           'call the matching data tool(s) and fill arguments from the message. '
           'If it is a greeting, small talk, a general question, or nothing to '
-          'do with their money, call chat_directly instead of a data tool.',
+          'do with their money, call chat_directly instead of a data tool.'
+          '$conversation',
       toolsJson: jsonEncode(tools),
       input: question,
       maxNewTokens: 256,

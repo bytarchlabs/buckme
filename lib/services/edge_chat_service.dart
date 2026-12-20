@@ -487,8 +487,12 @@ class EdgeChatService {
       // documents clearHistory(replayHistory:) for restoring a saved history
       // (see "Saving a conversation"); each replayed message keeps its isUser
       // flag so user/assistant roles are preserved. Cap to the most recent
-      // turns so we don't blow the 2048-token context.
-      final recent = history.length > 8 ? history.sublist(history.length - 8) : history;
+      // turns so we don't blow the 2048-token context (the engine also drops
+      // the oldest turns when the rendered prompt is too long).
+      const maxHistory = 12;
+      final recent = history.length > maxHistory
+          ? history.sublist(history.length - maxHistory)
+          : history;
       final replay = <Message>[];
       for (final turn in recent) {
         final content = (turn['content'] ?? '').toString().trim();
