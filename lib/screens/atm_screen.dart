@@ -1060,7 +1060,7 @@ class _AtmScreenState extends State<AtmScreen> {
                     ),
                   );
                 });
-              })()
+              })(),
               ...belizeBankAtms.map((a) => Marker(
                     point: LatLng(a.lat, a.lng),
                     width: 44,
