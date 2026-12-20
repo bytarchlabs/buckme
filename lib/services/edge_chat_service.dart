@@ -1,4 +1,4 @@
-// On-device chat LLM service (flutter_edge_ai / LiteRT-LM).
+// On-device chat LLM service (flutter_edge_ai / llama.cpp GGUF).
 //
 // Needle 3 stays the tool-calling model (structured intent + arguments).
 // This service is the *chat* model: it turns retrieved local data into a
@@ -32,7 +32,7 @@ class ChatModelOption {
     required this.modelType,
     required this.fileName,
     required this.url,
-    this.fileType = ModelFileType.litertlm,
+    this.fileType = ModelFileType.gguf,
   });
 
   /// Stable key stored in preferences when the user picks this model.
@@ -48,7 +48,7 @@ class ChatModelOption {
   final String fileName;
   final String url;
 
-  /// Engine selector: litertlm (.litertlm) or gguf (.gguf via llama.cpp).
+  /// Engine selector: gguf (.gguf via llama.cpp).
   final ModelFileType fileType;
 
   /// Literal catalog id used to check installation without loading the model.
@@ -64,7 +64,7 @@ class ChatModelOption {
       case 'binary':
         return ModelFileType.binary;
       default:
-        return ModelFileType.litertlm;
+        return ModelFileType.gguf;
     }
   }
 
@@ -112,7 +112,7 @@ class ChatModelOption {
       fileName: j['file_name']?.toString() ?? j['fileName']?.toString() ?? '',
       url: j['url']?.toString() ?? '',
       fileType: parseFileType(j['file_type']?.toString() ??
-          j['fileType']?.toString() ?? 'litertlm'),
+          j['fileType']?.toString() ?? 'gguf'),
     );
   }
 
@@ -145,51 +145,6 @@ class EdgeChatService {
 
   /// Offline fallback catalog, used only when the live fetch fails.
   static const List<ChatModelOption> fallbackModels = [
-    ChatModelOption(
-      id: 'qwen3_0_6b',
-      displayName: 'Qwen3 0.6B',
-      description: 'Best all-round small chat model. Multilingual, supports tools and thinking.',
-      sizeMb: 345,
-      quantization: 'dynamic INT4',
-      ramRequiredMb: 900,
-      spaceRequiredMb: 700,
-      requirements: 'Android 11+ (API 30), arm64-v8a, LiteRT-LM runtime.',
-      modelType: ModelType.qwen3,
-      fileName: 'Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm',
-      url: 'https://huggingface.co/litert-community/Qwen3-0.6B/resolve/'
-          'e6687177e00897731e7716267eebd4eba0dde7c2/'
-          'Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm',
-    ),
-    ChatModelOption(
-      id: 'lfm2_5_230m',
-      displayName: 'LFM2.5 230M',
-      description: 'Smallest option. Fast replies, multilingual.',
-      sizeMb: 177,
-      quantization: 'INT4',
-      ramRequiredMb: 600,
-      spaceRequiredMb: 450,
-      requirements: 'Android 11+ (API 30), arm64-v8a, LiteRT-LM runtime.',
-      modelType: ModelType.general,
-      fileName: 'LFM2.5-230M_int4.litertlm',
-      url: 'https://huggingface.co/litert-community/LFM2.5-230M/resolve/'
-          '58f0603b4576964013c87bbd75124a358d48cd44/'
-          'LFM2.5-230M_int4.litertlm',
-    ),
-    ChatModelOption(
-      id: 'functiongemma_270m',
-      displayName: 'FunctionGemma 270M',
-      description: 'Good at structured answers. Verified on Android.',
-      sizeMb: 284,
-      quantization: 'INT4 (generic)',
-      ramRequiredMb: 700,
-      spaceRequiredMb: 600,
-      requirements: 'Android 11+ (API 30), arm64-v8a, LiteRT-LM runtime.',
-      modelType: ModelType.functionGemma,
-      fileName: 'functiongemma-270M-it.litertlm',
-      url: 'https://huggingface.co/sasha-denisov/function-gemma-270M-it/resolve/'
-          '5576af584d75618cdf0cd07b5e79c6fd9ac0ace5/'
-          'functiongemma-270M-it.litertlm',
-    ),
     ChatModelOption(
       id: 'lfm2_5_230m_gguf',
       displayName: 'LFM2.5 230M · GGUF Q4_K_M',

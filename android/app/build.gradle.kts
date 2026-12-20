@@ -25,7 +25,7 @@ android {
         applicationId = "com.bytarch.buckme_savings"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 30  // LiteRT-LM requires API 30+ (arm64-v8a)
+        minSdk = 30  // llama.cpp (llamadart) requires API 30+ (arm64-v8a)
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
