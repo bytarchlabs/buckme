@@ -22,6 +22,7 @@ import 'package:uuid/uuid.dart';
 import 'package:vibration/vibration.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/presence.dart';
 import 'package:buckme_savings/models/relay.dart';
@@ -53,6 +54,9 @@ class _Wire {
   static const meetupEta = 'meetup_eta';
   static const meetupEvent = 'meetup_event';
   static const relay = 'relay';
+  static const room = 'room';
+  static const roomPin = 'room_pin';
+  static const roomLeave = 'room_leave';
 }
 
 class FriendService {
@@ -80,6 +84,10 @@ class FriendService {
   Map<String, int> _relaySeen = {};
   int _relayCounter = 0;
   bool _relayLoaded = false;
+  /// Event room members by room code, then peer id.
+  final Map<String, Map<String, RoomMember>> _roomMembers = {};
+  final _roomController = StreamController<Map<String, Map<String, RoomMember>>>.broadcast();
+  final _roomUpdateController = StreamController<EventRoom>.broadcast();
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -392,7 +400,10 @@ class FriendService {
         unawaited(publishMyEta());
       }
       // Deliver gossip they missed while offline.
-      unawaited(_ensureRelayLoaded().then((_) => _forwardRelay()));      if (!opened.isCompleted) opened.complete(true);
+      unawaited(_ensureRelayLoaded().then((_) => _forwardRelay()));
+      // Catch a newly reachable friend up on the rooms we're in.
+      unawaited(publishRoomPins());
+      if (!opened.isCompleted) opened.complete(true);
     });
     conn.onData((data) => _handleMessage(conn, data));
     try {
@@ -514,6 +525,14 @@ class FriendService {
           _applyPresence(from, map);
         case _Wire.relay:
           unawaited(_handleRelay(map));
+        case _Wire.room:
+          _applyRoom(map);
+        case _Wire.roomPin:
+          _applyRoomPin(map);
+        case _Wire.roomLeave:
+          final code = map['code']?.toString() ?? '';
+          _roomMembers[code]?.remove(from);
+          _roomController.add(roomMembersNow);
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -617,6 +636,141 @@ class FriendService {
     return sent;
   }
 
+  // ---- event rooms ----
+
+  /// Live pins per room code, then peer id.
+  Stream<Map<String, Map<String, RoomMember>>> get roomMembers =>
+      _roomController.stream;
+  Map<String, Map<String, RoomMember>> get roomMembersNow =>
+      Map.unmodifiable(_roomMembers);
+
+  /// Rooms created/joined/received while the app runs.
+  Stream<EventRoom> get roomUpdates => _roomUpdateController.stream;
+
+  /// Creates a room, joins it, and tells every friend.
+  Future<EventRoom> createRoom(String name) async {
+    final room = EventRoom(
+      code: EventRoom.makeCode(name),
+      name: name.trim().isEmpty ? 'Event' : name.trim(),
+      createdBy: _peerId ?? AppData.instance.peerId,
+      createdByName: _myName,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+      joined: true,
+    );
+    await _saveRoom(room);
+    await _broadcastRoom(room);
+    _roomUpdateController.add(room);
+    unawaited(publishRoomPins());
+    return room;
+  }
+
+  /// Joins a room (by code from a friend or typed in).
+  Future<bool> joinRoom(String code) async {
+    final trimmed = code.trim().toUpperCase();
+    final rooms = List<EventRoom>.from(AppData.instance.rooms);
+    final i = rooms.indexWhere((r) => r.code.toUpperCase() == trimmed);
+    if (i < 0) return false;
+    rooms[i] = rooms[i].copyWith(joined: true);
+    await AppData.instance.setRooms(rooms);
+    await _broadcastRoom(rooms[i]);
+    _roomUpdateController.add(rooms[i]);
+    unawaited(publishRoomPins());
+    return true;
+  }
+
+  /// Leaves a room: friends drop our pin.
+  Future<void> leaveRoom(String code) async {
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.roomLeave, 'code': code}));
+      } catch (_) {}
+    }
+    _roomMembers[code]?.remove(_peerId ?? AppData.instance.peerId);
+    _roomController.add(roomMembersNow);
+    final rooms = List<EventRoom>.from(AppData.instance.rooms)
+      ..removeWhere((r) => r.code == code);
+    await AppData.instance.setRooms(rooms);
+  }
+
+  Future<void> _saveRoom(EventRoom room) async {
+    final rooms = List<EventRoom>.from(AppData.instance.rooms)
+      ..removeWhere((r) => r.code == room.code)
+      ..insert(0, room);
+    await AppData.instance.setRooms(rooms);
+  }
+
+  /// Sends a room to every connected friend (and gossips it for offline ones).
+  Future<void> _broadcastRoom(EventRoom room) async {
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.room, ...room.toJson()}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'room', ...room.toJson()});
+  }
+
+  /// Shares our live pin with every room we're in.
+  Future<void> publishRoomPins() async {
+    final rooms = AppData.instance.rooms.where((r) => r.joined).toList();
+    if (rooms.isEmpty) return;
+    Position? p;
+    try {
+      p = await Geolocator.getLastKnownPosition();
+    } catch (_) {}
+    if (p == null) return;
+    final activity = FriendPresence.activityForSpeed(p.speed).name;
+    for (final room in rooms) {
+      final member = RoomMember(
+        peerId: _peerId ?? AppData.instance.peerId,
+        name: _myName,
+        lat: p.latitude,
+        lng: p.longitude,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+        activity: activity,
+        battery: _presence[_peerId]?.battery,
+      );
+      _roomMembers.putIfAbsent(room.code, () => {})[member.peerId] = member;
+      for (final conn in _connections.values) {
+        if (!conn.isOpen) continue;
+        try {
+          conn.send(jsonEncode(
+              {'type': _Wire.roomPin, 'code': room.code, ...member.toJson()}));
+        } catch (_) {}
+      }
+    }
+    _roomController.add(roomMembersNow);
+  }
+
+  void _applyRoom(Map<String, dynamic> map) {
+    final room = EventRoom.fromJson(map);
+    if (room.code.isEmpty || !room.isLive) return;
+    final rooms = List<EventRoom>.from(AppData.instance.rooms);
+    final i = rooms.indexWhere((r) => r.code == room.code);
+    // Never overwrite our own joined state with the sender's.
+    final local = i >= 0 ? rooms[i] : null;
+    final merged = room.copyWith(joined: local?.joined ?? false);
+    if (i >= 0) {
+      rooms[i] = merged;
+    } else {
+      rooms.insert(0, merged);
+    }
+    unawaited(AppData.instance.setRooms(rooms));
+    _roomUpdateController.add(merged);
+    if (merged.joined) unawaited(publishRoomPins());
+  }
+
+  void _applyRoomPin(Map<String, dynamic> map) {
+    final code = map['code']?.toString() ?? '';
+    if (code.isEmpty) return;
+    if (!AppData.instance.rooms.any((r) => r.code == code)) return;
+    final member = RoomMember.fromJson(map);
+    if (member.peerId.isEmpty) return;
+    _roomMembers.putIfAbsent(code, () => {})[member.peerId] = member;
+    _roomController.add(roomMembersNow);
+  }
+
   // ---- gossip relay ----
 
   /// Ids keep being remembered for [RelayEnvelope.lifetime], then drop off.
@@ -699,6 +853,8 @@ class FriendService {
         if (pin != null && event.pinId == pin.id) {
           _meetupEventController.add(event);
         }
+      case 'room':
+        _applyRoom(payload);
     }
   }
 
@@ -760,6 +916,8 @@ class FriendService {
       }
       // Keep the group's meetup ETAs fresh while a pin is active.
       unawaited(publishMyEta());
+      // Same for event rooms: share our live pin every 30 s.
+      unawaited(publishRoomPins());
       final stale = <String>[];
       for (final entry in _presence.entries) {
         final at = entry.value.updatedAt;

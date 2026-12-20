@@ -9,6 +9,7 @@ import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/commute.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
+import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/relay_store.dart';
@@ -68,6 +69,7 @@ class AppData extends ChangeNotifier {
   String _peerId = '';
   MeetupPin? _meetup;
   List<Trail> _trails = [];
+  List<EventRoom> _rooms = [];
 
   // ---- getters ----
   String get bank => _bank;
@@ -119,6 +121,9 @@ class AppData extends ChangeNotifier {
 
   /// Recorded breadcrumb trails, newest first.
   List<Trail> get trails => _trails;
+
+  /// Temporary event rooms (live ones only).
+  List<EventRoom> get rooms => _rooms;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -231,6 +236,7 @@ class AppData extends ChangeNotifier {
       _prefs!.remove('meetup');
     }
     _trails = Trail.decode(_prefs!.getString('trails') ?? '');
+    _rooms = EventRoom.decode(_prefs!.getString('rooms') ?? '');
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -470,6 +476,12 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setRooms(List<EventRoom> v) async {
+    _rooms = v.where((r) => r.isLive).toList();
+    await _prefs!.setString('rooms', EventRoom.encode(_rooms));
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -637,6 +649,7 @@ class AppData extends ChangeNotifier {
     _peerId = '';
     _meetup = null;
     _trails = [];
+    _rooms = [];
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();

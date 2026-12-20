@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/commute.dart';
+import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/social.dart';
@@ -36,6 +37,7 @@ class BackupService {
     final friends = data.friends.map((e) => e.toJson()).toList();
     final stories = data.stories.map((e) => e.toJson()).toList();
     final trails = data.trails.map((e) => e.toJson()).toList();
+    final rooms = data.rooms.map((e) => e.toJson()).toList();
     final receiptList = receipts.map((r) => r.toJson()).toList();
 
     final info = await PackageInfo.fromPlatform();
@@ -78,6 +80,7 @@ class BackupService {
       'stories': stories,
       'meetup': data.meetup?.toJson(),
       'trails': trails,
+      'rooms': rooms,
       'receipts': receiptList,
     };
   }
@@ -170,6 +173,9 @@ class BackupService {
         : null);
     await data.setTrails((decoded['trails'] as List<dynamic>?)
         ?.map((e) => Trail.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setRooms((decoded['rooms'] as List<dynamic>?)
+        ?.map((e) => EventRoom.fromJson(e as Map<String, dynamic>))
         .toList() ?? []);
 
     final receipts = (decoded['receipts'] as List<dynamic>?)

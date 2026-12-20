@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
@@ -11,7 +12,9 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/atm.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
+import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/trail.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/services/trail_service.dart';
@@ -59,6 +62,11 @@ class _AtmScreenState extends State<AtmScreen> {
   StreamSubscription<MeetupPin?>? _meetupSub;
   StreamSubscription<Map<String, MeetupEta>>? _meetupEtaSub;
   StreamSubscription<MeetupEvent>? _meetupEventSub;
+  /// Temporary event rooms and live member pins per room code.
+  List<EventRoom> _rooms = [];
+  Map<String, Map<String, RoomMember>> _roomMembers = {};
+  StreamSubscription<Map<String, Map<String, RoomMember>>>? _roomMembersSub;
+  StreamSubscription<EventRoom>? _roomUpdateSub;
   /// A saved trail being replayed on the map.
   List<LatLng> _replayPoints = [];
 
@@ -122,6 +130,23 @@ class _AtmScreenState extends State<AtmScreen> {
               ? '${event.name} arrived at the meetup'
               : '${event.name} left the meetup');
     });
+    _rooms = AppData.instance.rooms.where((r) => r.isLive).toList();
+    _roomMembers = FriendService.instance.roomMembersNow;
+    _roomMembersSub = FriendService.instance.roomMembers.listen((members) {
+      if (mounted) setState(() => _roomMembers = members);
+    });
+    _roomUpdateSub = FriendService.instance.roomUpdates.listen((room) {
+      if (!mounted) return;
+      setState(() {
+        _rooms = AppData.instance.rooms.where((r) => r.isLive).toList();
+      });
+      AppToast.info(
+          context,
+          room.createdBy ==
+                  (FriendService.instance.peerId ?? AppData.instance.peerId)
+              ? 'Room ${room.code} is live'
+              : '${room.createdByName} started room ${room.name} · ${room.code}');
+    });
     _init();
   }
 
@@ -170,6 +195,8 @@ class _AtmScreenState extends State<AtmScreen> {
     _meetupSub?.cancel();
     _meetupEtaSub?.cancel();
     _meetupEventSub?.cancel();
+    _roomMembersSub?.cancel();
+    _roomUpdateSub?.cancel();
     _sheetCtrl.dispose();
     super.dispose();
   }
@@ -1346,6 +1373,62 @@ class _AtmScreenState extends State<AtmScreen> {
                     ),
                   ),
                 ),
+              // Live pins of people in the event rooms we've joined.
+              ...(() {
+                final my = _myPeer;
+                final joinedCodes = _rooms
+                    .where((r) => r.joined)
+                    .map((r) => r.code)
+                    .toSet();
+                final seen = <String>{};
+                final out = <Marker>[];
+                for (final entry in _roomMembers.entries) {
+                  if (!joinedCodes.contains(entry.key)) continue;
+                  for (final m in entry.value.values) {
+                    if (m.peerId == my || !m.isFresh) continue;
+                    if (!seen.add(m.peerId)) continue;
+                    out.add(Marker(
+                      point: LatLng(m.lat, m.lng),
+                      width: 40,
+                      height: 40,
+                      child: GestureDetector(
+                        onTap: () {
+                          try {
+                            _mapCtrl.move(LatLng(m.lat, m.lng), 15);
+                          } catch (_) {}
+                          final act = _activityText(m.activity);
+                          AppToast.info(
+                            context,
+                            '${m.name}${act.isEmpty ? '' : ' · $act'}'
+                            '${m.battery == null ? '' : ' · ${m.battery}% battery'}',
+                          );
+                        },
+                        child: Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: AppTheme.primary,
+                            border: Border.all(color: Colors.white, width: 2),
+                            boxShadow: const [
+                              BoxShadow(color: Colors.black38, blurRadius: 4),
+                            ],
+                          ),
+                          alignment: Alignment.center,
+                          child: Text(
+                            m.name.trim().isEmpty
+                                ? '?'
+                                : m.name.trim()[0].toUpperCase(),
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 14),
+                          ),
+                        ),
+                      ),
+                    ));
+                  }
+                }
+                return out;
+              })(),
               // Bus route stops, numbered like the bus page.
               ...List.generate(_waypoints.length, (i) {
                 final w = _waypoints[i];
@@ -1722,6 +1805,8 @@ class _AtmScreenState extends State<AtmScreen> {
                 )),
           ],
         ],
+        const SizedBox(height: 16),
+        ..._buildRoomsSection(),
       ],
     );
   }
@@ -1730,6 +1815,351 @@ class _AtmScreenState extends State<AtmScreen> {
     final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
     final m = t.minute.toString().padLeft(2, '0');
     return '$h:$m ${t.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  // ---- event rooms ----
+
+  String get _myPeer =>
+      FriendService.instance.peerId ?? AppData.instance.peerId;
+
+  String _activityText(String raw) {
+    if (raw.isEmpty || raw == 'unknown') return '';
+    return raw[0].toUpperCase() + raw.substring(1);
+  }
+
+  Future<void> _createRoom() async {
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('New event room',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'A temporary group for a concert, hike or road trip. It expires '
+              'after 24 hours and friends in the room see each other\'s live '
+              'pin.',
+              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(
+                labelText: 'Room name',
+                hintText: 'e.g. Friday hike',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Create'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (name == null || !mounted) return;
+    final room = await FriendService.instance.createRoom(name);
+    if (!mounted) return;
+    await _showRoomCode(room);
+  }
+
+  Future<void> _showRoomCode(EventRoom room) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: Text(room.name,
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Share this code with friends:',
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+            const SizedBox(height: 10),
+            SelectableText(
+              room.code,
+              style: const TextStyle(
+                color: AppTheme.accent,
+                fontSize: 26,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 2,
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Friends who received the room tap Join, or enter the code in '
+              'Rooms → Join.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton.icon(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: room.code));
+              AppToast.success(ctx, 'Room code copied');
+            },
+            icon: const Icon(Icons.copy, size: 15),
+            label: const Text('Copy'),
+          ),
+          TextButton.icon(
+            onPressed: () => unawaited(SharePlus.instance.share(ShareParams(
+                text: 'Join my BuckMe room "${room.name}" with code '
+                    '${room.code}'))),
+            icon: const Icon(Icons.share, size: 15),
+            label: const Text('Share'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _joinRoom() async {
+    final ctrl = TextEditingController();
+    final code = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Join an event room',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          textCapitalization: TextCapitalization.characters,
+          decoration: const InputDecoration(
+            labelText: 'Room code',
+            hintText: 'HIKE-4821',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Join'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (code == null || code.isEmpty || !mounted) return;
+    final ok = await FriendService.instance.joinRoom(code);
+    if (!mounted) return;
+    if (ok) {
+      AppToast.success(context, 'Joined room ${code.toUpperCase()}');
+    } else {
+      AppToast.warning(context,
+          'No room with that code yet — it arrives from a friend first');
+    }
+  }
+
+  Future<void> _leaveRoom(EventRoom room) async {
+    await FriendService.instance.leaveRoom(room.code);
+    if (!mounted) return;
+    setState(() {
+      _rooms = AppData.instance.rooms.where((r) => r.isLive).toList();
+    });
+    AppToast.info(context, 'Left ${room.name}');
+  }
+
+  void _focusRoom(EventRoom room) {
+    final members = _roomMembers[room.code]?.values
+            .where((m) => m.isFresh && m.peerId != _myPeer) ??
+        const <RoomMember>[];
+    if (members.isEmpty) return;
+    final m = members.first;
+    try {
+      _mapCtrl.move(LatLng(m.lat, m.lng), 15);
+    } catch (_) {}
+  }
+
+  List<Widget> _buildRoomsSection() {
+    final live = _rooms.where((r) => r.isLive).toList()
+      ..sort((a, b) => (b.joined ? 1 : 0).compareTo(a.joined ? 1 : 0));
+    return [
+      Row(
+        children: [
+          const Icon(Icons.group, color: AppTheme.accent, size: 18),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text('Event rooms',
+                style: TextStyle(
+                    color: AppTheme.textDark,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14)),
+          ),
+          TextButton.icon(
+            onPressed: _joinRoom,
+            icon: const Icon(Icons.login, size: 14, color: AppTheme.primary),
+            label: const Text('Join',
+                style: TextStyle(color: AppTheme.primary, fontSize: 12)),
+          ),
+          TextButton.icon(
+            onPressed: _createRoom,
+            icon: const Icon(Icons.add, size: 14, color: AppTheme.accent),
+            label: const Text('Create',
+                style: TextStyle(color: AppTheme.accent, fontSize: 12)),
+          ),
+        ],
+      ),
+      const Text(
+        'Temporary groups for a concert, hike or road trip. Each room shows '
+        'everyone\'s live pin and expires after 24 hours.',
+        style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+      ),
+      const SizedBox(height: 8),
+      if (live.isEmpty)
+        const Text('No rooms yet. Create one and share the code.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 12))
+      else
+        ...live.map((room) {
+          final online = _roomMembers[room.code]?.values
+                  .where((m) => m.isFresh)
+                  .length ??
+              0;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppTheme.card,
+              borderRadius: BorderRadius.circular(12),
+              border: room.joined
+                  ? Border.all(color: AppTheme.accent.withValues(alpha: 0.5))
+                  : null,
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(room.joined ? Icons.groups : Icons.group_outlined,
+                        color: room.joined
+                            ? AppTheme.accent
+                            : AppTheme.textMuted,
+                        size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(room.name,
+                          style: const TextStyle(
+                              color: AppTheme.textDark,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13)),
+                    ),
+                    Text(room.leftLabel,
+                        style: const TextStyle(
+                            color: AppTheme.textMuted, fontSize: 10)),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    InkWell(
+                      onTap: () {
+                        Clipboard.setData(ClipboardData(text: room.code));
+                        AppToast.success(context, 'Room code copied');
+                      },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(room.code,
+                              style: const TextStyle(
+                                  color: AppTheme.accent,
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                  letterSpacing: 1)),
+                          const SizedBox(width: 4),
+                          const Icon(Icons.copy,
+                              color: AppTheme.accent, size: 12),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'by ${room.createdBy == _myPeer ? 'You' : room.createdByName}',
+                        style: const TextStyle(
+                            color: AppTheme.textMuted, fontSize: 10),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    if (room.joined) ...[
+                      ActionChip(
+                        avatar: const Icon(Icons.my_location,
+                            color: AppTheme.savings, size: 13),
+                        label: const Text('Center',
+                            style: TextStyle(fontSize: 10)),
+                        backgroundColor:
+                            AppTheme.savings.withValues(alpha: 0.10),
+                        side: BorderSide.none,
+                        onPressed: () => _focusRoom(room),
+                      ),
+                      const SizedBox(width: 6),
+                      ActionChip(
+                        avatar: const Icon(Icons.logout,
+                            color: AppTheme.warning, size: 13),
+                        label: const Text('Leave',
+                            style: TextStyle(fontSize: 10)),
+                        backgroundColor:
+                            AppTheme.warning.withValues(alpha: 0.10),
+                        side: BorderSide.none,
+                        onPressed: () => _leaveRoom(room),
+                      ),
+                    ] else ...[
+                      ActionChip(
+                        avatar: const Icon(Icons.login,
+                            color: AppTheme.accent, size: 13),
+                        label: const Text('Join room',
+                            style: TextStyle(fontSize: 10)),
+                        backgroundColor:
+                            AppTheme.accent.withValues(alpha: 0.10),
+                        side: BorderSide.none,
+                        onPressed: () async {
+                          final ok = await FriendService.instance
+                              .joinRoom(room.code);
+                          if (!mounted) return;
+                          if (ok) {
+                            AppToast.success(context, 'Joined ${room.name}');
+                          }
+                        },
+                      ),
+                    ],
+                    const Spacer(),
+                    if (online > 0)
+                      Text('$online live pin${online == 1 ? '' : 's'}',
+                          style: const TextStyle(
+                              color: AppTheme.textMuted, fontSize: 10)),
+                  ],
+                ),
+              ],
+            ),
+          );
+        }),
+    ];
   }
 
   Widget _buildTabs() {
