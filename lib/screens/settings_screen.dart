@@ -174,6 +174,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
               trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
               onTap: () => Navigator.pushNamed(context, '/chat-model'),
             ),
+            _Tile(
+              icon: Icons.lightbulb_outline,
+              title: 'AI tips',
+              subtitle: 'Daily money tips written by your local model',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/tips'),
+            ),
             const SizedBox(height: 8),
             _Section(title: 'AI features'),
             _Tile(

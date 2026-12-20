@@ -299,12 +299,15 @@ class EdgeChatService {
   Future<String> _pathOf(ChatModelOption m) async =>
       '${await _modelsDir()}${Platform.pathSeparator}${m.fileName}';
 
-  /// Where the Android DownloadManager writes files before we move them.
+  /// Where the Android DownloadManager writes files before we move them:
+  /// `getExternalFilesDir(DIRECTORY_DOWNLOADS)/models` (see MainActivity.kt).
+  /// path_provider's external storage dir is `getExternalFilesDir(null)`, so
+  /// the "Download" segment is appended here.
   Future<String?> _externalDownloadPath(ChatModelOption m) async {
     if (Platform.isAndroid) {
       final dir = await getExternalStorageDirectory();
       if (dir != null) {
-        return '${dir.path}${Platform.pathSeparator}Downloads'
+        return '${dir.path}${Platform.pathSeparator}Download'
             '${Platform.pathSeparator}models'
             '${Platform.pathSeparator}${m.fileName}';
       }
@@ -524,7 +527,6 @@ class EdgeChatService {
   Future<llama.ChatSession> _ensureSession(String system) async {
     final m = selectedModel;
     if (m == null) throw StateError('No chat model selected');
-    final path = await _pathOf(m);
     if (!await isInstalled(m)) {
       throw StateError('${m.displayName} is not downloaded');
     }
@@ -535,24 +537,7 @@ class EdgeChatService {
       }
       return _session!;
     }
-    await _resetRuntime();
-    final engine = llama.LlamaEngine(llama.LlamaBackend());
-    try {
-      await engine.setModel(
-        llama.LlamaModel(llama.ModelSource.path(path)),
-        params: llama.LlamaCppModelParams(
-          contextSize: contextSize,
-          gpuLayers: 0,
-        ),
-      );
-    } catch (e) {
-      try {
-        await engine.dispose();
-      } catch (_) {}
-      rethrow;
-    }
-    _engine = engine;
-    _loadedModelPath = m.fileName;
+    final engine = await _ensureEngine(m);
     _sessionSystem = system;
     _session = llama.ChatSession(
       engine,
@@ -637,6 +622,74 @@ class EdgeChatService {
         session.addMessage(m);
       }
     });
+  }
+
+  /// Streams one isolated reply (used for tips and other side tasks): it runs
+  /// on a temporary session over the loaded engine, so the main chat
+  /// conversation is not touched.
+  Stream<String> oneShot(String prompt, {required String system}) async* {
+    await ensureLoaded();
+    final m = selectedModel;
+    if (m == null) throw StateError('No chat model selected');
+    if (!await isInstalled(m)) {
+      throw StateError('${m.displayName} is not downloaded');
+    }
+    final chunks = StreamController<String>();
+    unawaited(_serialized(() async {
+      try {
+        final engine = await _ensureEngine(m);
+        final session = llama.ChatSession(
+          engine,
+          maxContextTokens: contextSize,
+          systemPrompt: system,
+        );
+        try {
+          await for (final chunk in session.create(
+            [llama.LlamaTextContent(prompt)],
+            params: const llama.GenerationParams(maxTokens: 256),
+            enableThinking: false,
+          )) {
+            if (chunk.choices.isEmpty) continue;
+            final text = chunk.choices.first.delta.content;
+            if (text != null && text.isNotEmpty) chunks.add(text);
+          }
+        } finally {
+          session.reset();
+        }
+      } catch (e, st) {
+        chunks.addError(e, st);
+      } finally {
+        await chunks.close();
+      }
+    }));
+    yield* chunks.stream;
+  }
+
+  /// The loaded engine for [m], loading the model if needed (without a chat
+  /// session).
+  Future<llama.LlamaEngine> _ensureEngine(ChatModelOption m) async {
+    final existing = _engine;
+    if (existing != null && _loadedModelPath == m.fileName) return existing;
+    await _resetRuntime();
+    final path = await _pathOf(m);
+    final engine = llama.LlamaEngine(llama.LlamaBackend());
+    try {
+      await engine.setModel(
+        llama.LlamaModel(llama.ModelSource.path(path)),
+        params: llama.LlamaCppModelParams(
+          contextSize: contextSize,
+          gpuLayers: 0,
+        ),
+      );
+    } catch (e) {
+      try {
+        await engine.dispose();
+      } catch (_) {}
+      rethrow;
+    }
+    _engine = engine;
+    _loadedModelPath = m.fileName;
+    return engine;
   }
 
   /// Forgets the current conversation in the model session (used when the

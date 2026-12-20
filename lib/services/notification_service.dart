@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
@@ -9,6 +10,9 @@ class NotificationService {
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
+
+  /// Set from main(): opens a route for a notification's payload.
+  Future<void> Function(String route)? onOpenRoute;
 
   static const String channelId = 'buckme_alerts';
   static const String channelName = 'BuckMe';
@@ -22,12 +26,36 @@ class NotificationService {
         tz.setLocalLocation(tz.getLocation('America/Belize'));
       } catch (_) {}
       const android = AndroidInitializationSettings('@drawable/ic_stat_buckme');
-      await _plugin.initialize(settings: const InitializationSettings(android: android));
+      await _plugin.initialize(
+        settings: const InitializationSettings(android: android),
+        onDidReceiveNotificationResponse: (response) {
+          _handleTap(response.payload);
+        },
+      );
+      // A tap that launched the app from terminated arrives here.
+      final launch = await _plugin.getNotificationAppLaunchDetails();
+      if (launch?.didNotificationLaunchApp == true) {
+        final payload = launch?.notificationResponse?.payload;
+        // The navigator exists only after the first frame.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _handleTap(payload);
+        });
+      }
       await requestPermission();
       _initialized = true;
     } catch (_) {
       // Notifications are optional — the app must still work without them.
     }
+  }
+
+  /// Routes a notification tap to the matching screen. Waits (briefly) for
+  /// the navigator to be ready, since a tap that launched the app arrives
+  /// before the first route is built.
+  void _handleTap(String? payload) {
+    if (payload == null || payload.isEmpty) return;
+    final open = onOpenRoute;
+    if (open == null) return;
+    open(payload);
   }
 
   Future<bool?> requestPermission() async {
@@ -62,6 +90,7 @@ class NotificationService {
     required String title,
     required String body,
     int id = 0,
+    String? payload,
   }) async {
     if (!_initialized) await init();
     const androidDetails = AndroidNotificationDetails(
@@ -80,6 +109,7 @@ class NotificationService {
         title: title,
         body: body,
         notificationDetails: const NotificationDetails(android: androidDetails),
+        payload: payload,
       );
     } catch (_) {}
   }

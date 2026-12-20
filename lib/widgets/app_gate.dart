@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/screens/lock_screen.dart';
+import 'package:buckme_savings/services/tip_service.dart';
 
 /// Locks the app when a PIN is configured. Re-locks after the app has been in
 /// the background for more than a minute.
@@ -40,6 +41,9 @@ class _AppGateState extends State<AppGate> with WidgetsBindingObserver {
         setState(() => _locked = true);
       }
       _pausedAt = null;
+      // A new day may have started while the app was in the background:
+      // let the local model write its daily tip.
+      TipService.instance.maybeAutoTip();
     }
   }
 

@@ -61,21 +61,28 @@ class MainActivity : FlutterActivity() {
                     try {
                         val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
                         val query = DownloadManager.Query().setFilterById(id)
-                        dm.query(query).use { cursor ->
-                            if (cursor == null || !cursor.moveToFirst()) {
+                        val cursor: android.database.Cursor? = dm.query(query)
+                        if (cursor == null) {
+                            result.success(
+                                mapOf("state" to "missing", "received" to 0L, "total" to 0L)
+                            )
+                            return@setMethodCallHandler
+                        }
+                        cursor.use { c ->
+                            if (!c.moveToFirst()) {
                                 result.success(
                                     mapOf("state" to "missing", "received" to 0L, "total" to 0L)
                                 )
                                 return@use
                             }
-                            val status = cursor.getInt(
-                                cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+                            val status = c.getInt(
+                                c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
                             )
-                            val received = cursor.getLong(
-                                cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                            val received = c.getLong(
+                                c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
                             )
-                            val total = cursor.getLong(
-                                cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                            val total = c.getLong(
+                                c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
                             )
                             val state = when (status) {
                                 DownloadManager.STATUS_SUCCESSFUL -> "success"

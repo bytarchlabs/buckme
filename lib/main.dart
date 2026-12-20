@@ -34,11 +34,13 @@ import 'package:buckme_savings/screens/ask_buck_screen.dart';
 import 'package:buckme_savings/screens/ai_tools_screen.dart';
 import 'package:buckme_savings/screens/model_management_screen.dart';
 import 'package:buckme_savings/screens/chat_model_screen.dart';
+import 'package:buckme_savings/screens/tips_screen.dart';
 import 'package:buckme_savings/screens/commute_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
 import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
 import 'package:buckme_savings/widgets/app_gate.dart';
 import 'package:buckme_savings/services/update_service.dart';
+import 'package:buckme_savings/services/tip_service.dart';
 
 /// Lets the background update checker show dialogs on the running app.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -54,8 +56,24 @@ Future<void> main() async {
   ));
   await AppData().init();
   await NotificationService.instance.init();
+  // Notification taps open the matching screen (e.g. a tip opens /tips).
+  // Retries briefly: a tap that launched the app arrives before the
+  // navigator has built its first route.
+  NotificationService.instance.onOpenRoute = (route) async {
+    for (var i = 0; i < 40; i++) {
+      final nav = appNavigatorKey.currentState;
+      if (nav != null && nav.widget.observers.isNotEmpty) {
+        nav.pushNamed(route);
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+  };
   unawaited(LiveLocationService.instance.start());
   unawaited(ProximityAlertService.instance.start());
+  // Once a day, if enabled: let the local model write a tip and notify it.
+  // Runs only when a chat model is ready, so it never blocks startup.
+  unawaited(TipService.instance.maybeAutoTip());
   runApp(const BuckMeApp());
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(UpdateService.instance.autoCheckAndInstall(appNavigatorKey));
@@ -153,6 +171,9 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/chat-model':
             page = const ChatModelScreen();
+            break;
+          case '/tips':
+            page = const TipsScreen();
             break;
           case '/commute':
             page = const CommuteScreen();
