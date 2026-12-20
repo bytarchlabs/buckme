@@ -51,7 +51,15 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Build APK
-        run: flutter build apk --release --retry 2
+        # Retry: Maven Central intermittently rate-limits (HTTP 429) when
+        # Gradle resolves dependencies on shared CI runners.
+        run: |
+          for i in 1 2 3; do
+            flutter build apk --release && exit 0
+            echo "Build attempt $i failed; retrying in 30s..."
+            sleep 30
+          done
+          exit 1
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
