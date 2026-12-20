@@ -237,6 +237,22 @@ class EdgeChatService {
           '9217f5db79a29953eb74d5343926648285ec7e67/'
           'qwen2.5-0.5b-instruct-q4_k_m.gguf',
     ),
+    ChatModelOption(
+      id: 'minicpm5_1b_gguf',
+      displayName: 'MiniCPM5 1B · GGUF Q4_K_M',
+      description: 'GGUF via llama.cpp. 1B parameter model, imatrix Q4_K_M.',
+      sizeMb: 747,
+      quantization: 'Q4_K_M imatrix (GGUF)',
+      ramRequiredMb: 1800,
+      spaceRequiredMb: 1000,
+      requirements: 'Android arm64, llama.cpp runtime. ~2 GB free RAM recommended.',
+      modelType: ModelType.general,
+      fileType: ModelFileType.gguf,
+      fileName: 'MiniCPM5-1B-XiaoDev.Q4_K_M-imatrix-mix.gguf',
+      url: 'https://huggingface.co/hUh63/MiniCPM5-1B-XiaoDev-GGUF-imatrix-mix/resolve/'
+          'e91023f157874e16ac3040b11cb93b6a5d2bd324/'
+          'MiniCPM5-1B-XiaoDev.Q4_K_M-imatrix-mix.gguf',
+    ),
   ];
 
   List<ChatModelOption> _models = fallbackModels;
