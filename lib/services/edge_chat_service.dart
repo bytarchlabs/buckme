@@ -15,6 +15,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'notification_service.dart';
+import 'background_downloader.dart';
 
 /// A small local chat model a user can install, as published in the live
 /// config/chat_models.json catalog.
@@ -86,7 +87,11 @@ class EdgeChatService {
       'https://raw.githubusercontent.com/bytarchlabs/buckme/main/config/chat_models.json';
 
   /// Context window the chat runs with.
-  static const int contextSize = 2048;
+  static const int contextSize = 4096;
+
+  /// Above this estimated token count (of [contextSize]) the UI offers to
+  /// compact the conversation before the engine has to trim it.
+  static const double compactThreshold = 0.7;
 
   /// Offline fallback catalog, used only when the live fetch fails.
   static const List<ChatModelOption> fallbackModels = [
@@ -144,6 +149,22 @@ class EdgeChatService {
       url: 'https://huggingface.co/hUh63/MiniCPM5-1B-XiaoDev-GGUF-imatrix-mix/resolve/'
           'e91023f157874e16ac3040b11cb93b6a5d2bd324/'
           'MiniCPM5-1B-XiaoDev.Q4_K_M-imatrix-mix.gguf',
+    ),
+    ChatModelOption(
+      id: 'lfm3_1_7b_uncensored_gguf',
+      displayName: 'LFM3 1.7B Uncensored · GGUF Q4_K_M',
+      description: 'GGUF via llama.cpp. 1.7B LFM3 model with native tool '
+          'calling, uncensored. Larger and more capable.',
+      sizeMb: 1080,
+      quantization: 'AD-Q4_K_M (GGUF)',
+      ramRequiredMb: 2400,
+      spaceRequiredMb: 1400,
+      requirements: 'Android arm64, llama.cpp runtime. '
+          '~2.5 GB free RAM recommended.',
+      fileName: 'LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf',
+      url: 'https://huggingface.co/AtomicChat/LFM3-1.7B-Uncensored-GGUF/resolve/'
+          '3ad712542eb9de349dbd28f2739b69c925cdec7d/'
+          'LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf',
     ),
   ];
 
@@ -278,10 +299,50 @@ class EdgeChatService {
   Future<String> _pathOf(ChatModelOption m) async =>
       '${await _modelsDir()}${Platform.pathSeparator}${m.fileName}';
 
-  /// True when a model file for [m] is actually present on disk.
+  /// Where the Android DownloadManager writes files before we move them.
+  Future<String?> _externalDownloadPath(ChatModelOption m) async {
+    if (Platform.isAndroid) {
+      final dir = await getExternalStorageDirectory();
+      if (dir != null) {
+        return '${dir.path}${Platform.pathSeparator}Downloads'
+            '${Platform.pathSeparator}models'
+            '${Platform.pathSeparator}${m.fileName}';
+      }
+    }
+    return null;
+  }
+
+  /// Moves a file the system DownloadManager wrote into our models directory,
+  /// so [isInstalled] and the loader find it at one place.
+  Future<void> _moveIntoModelsDir(ChatModelOption m, String sourcePath) async {
+    final target = await _pathOf(m);
+    if (sourcePath == target) return;
+    final source = File(sourcePath);
+    if (!await source.exists()) return;
+    final tmp = File('$target.download');
+    if (await tmp.exists()) await tmp.delete();
+    await source.copy(tmp.path);
+    await tmp.rename(target);
+    try {
+      await source.delete();
+    } catch (_) {}
+  }
+
+  /// True when a model file for [m] is actually present on disk. A finished
+  /// system download that landed while the app was closed is moved into the
+  /// models directory first.
   Future<bool> isInstalled(ChatModelOption m) async {
     try {
       final f = File(await _pathOf(m));
+      if (!await f.exists()) {
+        final ext = await _externalDownloadPath(m);
+        if (ext == null) return false;
+        final extFile = File(ext);
+        if (!await extFile.exists()) return false;
+        // Only adopt complete files: a real model is many MB.
+        if (await extFile.length() <= 1024 * 1024) return false;
+        await _moveIntoModelsDir(m, ext);
+      }
       if (!await f.exists()) return false;
       final len = await f.length();
       // Guard against a half-written file: a real model is many MB.
@@ -318,12 +379,60 @@ class EdgeChatService {
   }
 
   /// Downloads a chat model from the URL in the live catalog.
+  ///
+  /// On Android the download runs in the system DownloadManager, so it keeps
+  /// going when the app is closed and shows its own notification; elsewhere it
+  /// streams in-app.
   Future<bool> install(
     ChatModelOption m, {
     void Function(double)? onProgress,
   }) async {
     _lastError = null;
     _progress[m.id] = 0;
+    final bg = BackgroundDownloader.instance;
+    if (bg.isSupported) {
+      final id = await bg.enqueue(
+        url: m.url,
+        fileName: m.fileName,
+        title: '${m.displayName} (BuckMe)',
+      );
+      if (id != null) {
+        // Poll until the system download finishes. The UI keeps showing
+        // progress; the download itself survives the app being closed.
+        final deadline = DateTime.now().add(const Duration(minutes: 60));
+        while (DateTime.now().isBefore(deadline)) {
+          await Future<void>.delayed(const Duration(seconds: 2));
+          final st = await bg.status(id);
+          if (st.total > 0) {
+            final v = (st.received / st.total).clamp(0.0, 1.0);
+            _progress[m.id] = v;
+            onProgress?.call(v);
+          }
+          if (st.state == 'success') {
+            final path = await bg.localPath(id, m.fileName);
+            if (path != null) await _moveIntoModelsDir(m, path);
+            _progress[m.id] = 1;
+            if (await isInstalled(m)) {
+              await NotificationService.instance.show(
+                title: '${m.displayName} ready',
+                body: 'Download complete. It\'s ready for Ask BuckMe chat.',
+                id: 7000 + m.id.hashCode.abs() % 1000,
+              );
+              return true;
+            }
+            _lastError = 'Download finished but the model file is missing.';
+            return false;
+          }
+          if (st.state == 'failed' || st.state == 'missing') {
+            _lastError = 'System download failed. Check your connection.';
+            return false;
+          }
+        }
+        _lastError = 'Download timed out.';
+        return false;
+      }
+      // Falling through: platform channel unavailable, use the in-app path.
+    }
     HttpClient? client;
     try {
       final path = await _pathOf(m);
@@ -453,6 +562,97 @@ class EdgeChatService {
     return _session!;
   }
 
+  /// Estimated tokens the loaded session currently holds (history + system
+  /// prompt), or null when no session is loaded. ~4 characters per token is a
+  /// good enough estimate for the small GGUF chat templates.
+  int? get usedTokens {
+    final session = _session;
+    if (session == null) return null;
+    var chars = (session.systemPrompt ?? '').length;
+    for (final m in session.history) {
+      chars += m.content.length;
+    }
+    return (chars / 4).ceil();
+  }
+
+  /// Fraction (0..1) of the context window in use, or null without a session.
+  double? get contextUsedFraction {
+    final used = usedTokens;
+    return used == null ? null : (used / contextSize).clamp(0.0, 1.0);
+  }
+
+  /// Compacts the conversation: the older turns are summarized into one
+  /// message and the session restarts with that summary, so chatting can go on
+  /// past the context window instead of the engine silently dropping history.
+  ///
+  /// [keepLast] recent messages are kept verbatim after the summary. Throws
+  /// [StateError] when there is nothing worth compacting.
+  Future<void> compact({int keepLast = 4}) async {
+    await ensureLoaded();
+    await _serialized(() async {
+      final session = _session;
+      if (session == null) throw StateError('No chat session to compact');
+      final history = session.history;
+      if (history.length <= keepLast + 2) {
+        throw StateError('Conversation is too short to compact');
+      }
+      final old = history.sublist(0, history.length - keepLast);
+      final kept = history.sublist(history.length - keepLast);
+      final transcript = old
+          .map((m) => '${m.role.name}: ${m.content}')
+          .join('\n')
+          .trim();
+      if (transcript.isEmpty) throw StateError('Nothing to compact');
+
+      final summaryPrompt =
+          'Summarize the conversation below in under 120 words. Keep names, '
+          'numbers, amounts, decisions and open questions. Reply with the '
+          'summary only.\n\n$transcript';
+      final summary = StringBuffer();
+      await for (final chunk in session.create(
+        [llama.LlamaTextContent(summaryPrompt)],
+        params: const llama.GenerationParams(maxTokens: 256, temp: 0.3),
+        enableThinking: false,
+      )) {
+        if (chunk.choices.isEmpty) continue;
+        final text = chunk.choices.first.delta.content;
+        if (text != null) summary.write(text);
+      }
+      final summaryText = summary.toString().trim();
+      if (summaryText.isEmpty) {
+        throw StateError('The model returned an empty summary');
+      }
+
+      // Restart the session: summary + the most recent turns verbatim.
+      session.reset();
+      session.addMessage(llama.LlamaChatMessage.fromText(
+        role: llama.LlamaChatRole.user,
+        text: 'Summary of the earlier conversation:\n$summaryText',
+      ));
+      session.addMessage(llama.LlamaChatMessage.fromText(
+        role: llama.LlamaChatRole.assistant,
+        text: 'Understood. I\'ll continue from that context.',
+      ));
+      for (final m in kept) {
+        session.addMessage(m);
+      }
+    });
+  }
+
+  /// Runs [fn] after every earlier engine operation finished (one turn at a
+  /// time on the shared engine).
+  Future<T> _serialized<T>(Future<T> Function() fn) async {
+    final previous = _engineQueue;
+    final gate = Completer<void>();
+    _engineQueue = gate.future;
+    try {
+      await previous;
+      return await fn();
+    } finally {
+      if (!gate.isCompleted) gate.complete();
+    }
+  }
+
   /// Streams a chat answer from the selected model. [system] should contain
   /// only verified local data (the tool results) so the model can't invent.
   ///
@@ -460,51 +660,70 @@ class EdgeChatService {
   /// persistent session already holds the conversation, so they are only used
   /// to re-seed a session that was rebuilt (model switch, app restart): the
   /// last [maxHistory] messages are replayed before the new question.
+  ///
+  /// When [tools] is non-empty the model calls them natively (the GGUF chat
+  /// template owns the tool protocol) and the final answer is streamed.
   Stream<String> answer(
     String question, {
     required String system,
     List<Map<String, String>> history = const [],
+    List<llama.ToolDefinition> tools = const [],
   }) async* {
     await ensureLoaded();
-    // One turn at a time on the shared engine.
-    final previous = _engineQueue;
-    final gate = Completer<void>();
-    _engineQueue = gate.future;
-    try {
-      await previous;
-      final session = await _ensureSession(system);
-      if (session.history.isEmpty && history.isNotEmpty) {
-        // Fresh session for this system prompt: replay recent turns so the
-        // model keeps context across restarts and rebuilds.
-        const maxHistory = 12;
-        final recent = history.length > maxHistory
-            ? history.sublist(history.length - maxHistory)
-            : history;
-        for (final turn in recent) {
-          final content = (turn['content'] ?? '').toString().trim();
-          if (content.isEmpty) continue;
-          final isUser = turn['role'] == 'user';
-          session.addMessage(
-            llama.LlamaChatMessage.fromText(
-              role: isUser
-                  ? llama.LlamaChatRole.user
-                  : llama.LlamaChatRole.assistant,
-              text: content,
-            ),
-          );
+    final chunks = StreamController<String>();
+    unawaited(_serialized(() async {
+      try {
+        final session = await _ensureSession(system);
+        if (session.history.isEmpty && history.isNotEmpty) {
+          // Fresh session for this system prompt: replay recent turns so the
+          // model keeps context across restarts and rebuilds.
+          const maxHistory = 12;
+          final recent = history.length > maxHistory
+              ? history.sublist(history.length - maxHistory)
+              : history;
+          for (final turn in recent) {
+            final content = (turn['content'] ?? '').toString().trim();
+            if (content.isEmpty) continue;
+            final isUser = turn['role'] == 'user';
+            session.addMessage(
+              llama.LlamaChatMessage.fromText(
+                role: isUser
+                    ? llama.LlamaChatRole.user
+                    : llama.LlamaChatRole.assistant,
+                text: content,
+              ),
+            );
+          }
         }
+        if (tools.isNotEmpty) {
+          // Native tool calling: the model decides, calls tools through their
+          // handlers, and the loop ends with a plain answer.
+          final result = await session.sendWithTools(
+            question,
+            tools: tools,
+            maxRounds: 4,
+            params: const llama.GenerationParams(maxTokens: 512),
+            enableThinking: false,
+          );
+          final text = result.text;
+          if (text.isNotEmpty) chunks.add(text);
+          return;
+        }
+        await for (final chunk in session.create(
+          [llama.LlamaTextContent(question)],
+          params: const llama.GenerationParams(maxTokens: 512),
+          enableThinking: false,
+        )) {
+          if (chunk.choices.isEmpty) continue;
+          final text = chunk.choices.first.delta.content;
+          if (text != null && text.isNotEmpty) chunks.add(text);
+        }
+      } catch (e, st) {
+        chunks.addError(e, st);
+      } finally {
+        await chunks.close();
       }
-      await for (final chunk in session.create(
-        [llama.LlamaTextContent(question)],
-        params: const llama.GenerationParams(maxTokens: 512),
-        enableThinking: false,
-      )) {
-        if (chunk.choices.isEmpty) continue;
-        final text = chunk.choices.first.delta.content;
-        if (text != null && text.isNotEmpty) yield text;
-      }
-    } finally {
-      if (!gate.isCompleted) gate.complete();
-    }
+    }));
+    yield* chunks.stream;
   }
 }

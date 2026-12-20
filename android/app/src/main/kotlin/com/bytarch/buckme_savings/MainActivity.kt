@@ -1,8 +1,11 @@
 package com.bytarch.buckme_savings
 
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
@@ -12,9 +15,115 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     private val updateChannel = "com.bytarch.buckme_savings/updater"
+    private val downloadChannel = "com.bytarch.buckme_savings/downloads"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            downloadChannel
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "enqueue" -> {
+                    val url = call.argument<String>("url")
+                    val fileName = call.argument<String>("fileName")
+                    val title = call.argument<String>("title") ?: "BuckMe model"
+                    if (url.isNullOrEmpty() || fileName.isNullOrEmpty()) {
+                        result.error("BAD_ARGS", "url and fileName are required", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        val request = DownloadManager.Request(Uri.parse(url))
+                            .setTitle(title)
+                            .setDescription("Downloading…")
+                            .setNotificationVisibility(
+                                DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                            )
+                            .setDestinationInExternalFilesDir(
+                                this,
+                                Environment.DIRECTORY_DOWNLOADS,
+                                "models/$fileName"
+                            )
+                        val id = dm.enqueue(request)
+                        result.success(id)
+                    } catch (e: Exception) {
+                        result.error("ENQUEUE_FAILED", e.message, null)
+                    }
+                }
+
+                "status" -> {
+                    val id = (call.argument<Number>("id"))?.toLong()
+                    if (id == null) {
+                        result.error("BAD_ARGS", "id is required", null)
+                        return@setMethodCallHandler
+                    }
+                    try {
+                        val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        val query = DownloadManager.Query().setFilterById(id)
+                        dm.query(query).use { cursor ->
+                            if (cursor == null || !cursor.moveToFirst()) {
+                                result.success(
+                                    mapOf("state" to "missing", "received" to 0L, "total" to 0L)
+                                )
+                                return@use
+                            }
+                            val status = cursor.getInt(
+                                cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
+                            )
+                            val received = cursor.getLong(
+                                cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                            )
+                            val total = cursor.getLong(
+                                cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                            )
+                            val state = when (status) {
+                                DownloadManager.STATUS_SUCCESSFUL -> "success"
+                                DownloadManager.STATUS_FAILED -> "failed"
+                                DownloadManager.STATUS_PAUSED -> "paused"
+                                DownloadManager.STATUS_RUNNING -> "running"
+                                DownloadManager.STATUS_PENDING -> "pending"
+                                else -> "unknown"
+                            }
+                            result.success(
+                                mapOf(
+                                    "state" to state,
+                                    "received" to received,
+                                    "total" to total
+                                )
+                            )
+                        }
+                    } catch (e: Exception) {
+                        result.error("STATUS_FAILED", e.message, null)
+                    }
+                }
+
+                "localPath" -> {
+                    val id = (call.argument<Number>("id"))?.toLong()
+                    val fileName = call.argument<String>("fileName")
+                    if (id == null || fileName.isNullOrEmpty()) {
+                        result.error("BAD_ARGS", "id and fileName are required", null)
+                        return@setMethodCallHandler
+                    }
+                    val file = File(
+                        getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                        "models/$fileName"
+                    )
+                    result.success(if (file.exists()) file.absolutePath else null)
+                }
+
+                "cancel" -> {
+                    val id = (call.argument<Number>("id"))?.toLong()
+                    if (id != null) {
+                        val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                        dm.remove(id)
+                    }
+                    result.success(true)
+                }
+
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             updateChannel

@@ -57,6 +57,20 @@
       "file_type": "gguf",
       "file_name": "MiniCPM5-1B-XiaoDev.Q4_K_M-imatrix-mix.gguf",
       "url": "https://huggingface.co/hUh63/MiniCPM5-1B-XiaoDev-GGUF-imatrix-mix/resolve/e91023f157874e16ac3040b11cb93b6a5d2bd324/MiniCPM5-1B-XiaoDev.Q4_K_M-imatrix-mix.gguf"
+    },
+    {
+      "id": "lfm3_1_7b_uncensored_gguf",
+      "name": "LFM3 1.7B Uncensored · GGUF Q4_K_M",
+      "size_mb": 1080,
+      "quantization": "AD-Q4_K_M (GGUF)",
+      "ram_required_mb": 2400,
+      "space_required_mb": 1400,
+      "requirements": "Android arm64, llama.cpp runtime. ~2.5 GB free RAM recommended.",
+      "description": "GGUF via llama.cpp. 1.7B LFM3 model with native tool calling, uncensored. Larger and more capable.",
+      "model_type": "general",
+      "file_type": "gguf",
+      "file_name": "LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf",
+      "url": "https://huggingface.co/AtomicChat/LFM3-1.7B-Uncensored-GGUF/resolve/3ad712542eb9de349dbd28f2739b69c925cdec7d/LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf"
     }
   ]
 }

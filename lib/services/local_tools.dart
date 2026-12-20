@@ -7,6 +7,7 @@
 // UI can show which tools were called.
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:llamadart/llamadart.dart' as llama;
 
 /// One tool invocation requested by the model.
 class ToolCall {
@@ -165,6 +166,78 @@ class LocalTools {
       default:
         return _summary(name, args, d);
     }
+  }
+
+  /// The local tools as llamadart [ToolDefinition]s with handlers bound to
+  /// [d], so a GGUF chat model can call them natively through
+  /// `ChatSession.sendWithTools`.
+  static List<llama.ToolDefinition> llamaTools(AppData d) {
+    return [
+      for (final schema in schemas())
+        _toLlamaTool(schema, d),
+    ];
+  }
+
+  static llama.ToolDefinition _toLlamaTool(
+    Map<String, dynamic> schema,
+    AppData d,
+  ) {
+    final name = schema['name']?.toString() ?? '';
+    final description = schema['description']?.toString() ?? '';
+    final params = <llama.ToolParam>[];
+    final rawParams = schema['parameters'];
+    if (rawParams is Map && rawParams['properties'] is Map) {
+      final props = rawParams['properties'] as Map;
+      final required = (rawParams['required'] as List?) ?? const [];
+      props.forEach((key, value) {
+        if (value is! Map) return;
+        final prop = Map<String, dynamic>.from(value);
+        final isRequired = required.contains(key);
+        final type = prop['type']?.toString() ?? 'string';
+        final desc = prop['description']?.toString() ?? '';
+        if (prop['enum'] is List) {
+          params.add(llama.ToolParam.enumType(
+            key.toString(),
+            values: (prop['enum'] as List).map((e) => e.toString()).toList(),
+            description: desc,
+            required: isRequired,
+          ));
+        } else if (type == 'integer') {
+          params.add(llama.ToolParam.integer(
+            key.toString(),
+            description: desc,
+            required: isRequired,
+          ));
+        } else if (type == 'number') {
+          params.add(llama.ToolParam.number(
+            key.toString(),
+            description: desc,
+            required: isRequired,
+          ));
+        } else if (type == 'boolean') {
+          params.add(llama.ToolParam.boolean(
+            key.toString(),
+            description: desc,
+            required: isRequired,
+          ));
+        } else {
+          params.add(llama.ToolParam.string(
+            key.toString(),
+            description: desc,
+            required: isRequired,
+          ));
+        }
+      });
+    }
+    return llama.ToolDefinition(
+      name: name,
+      description: description,
+      parameters: params,
+      handler: (p) async {
+        final res = await execute(name, Map<String, dynamic>.from(p.raw), d);
+        return res.summary;
+      },
+    );
   }
 
   // ---- individual tools ----

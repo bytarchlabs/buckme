@@ -165,6 +165,9 @@ class AiService {
                     'sentences. Be warm and practical. No user data was needed '
                     'for this message.',
                 history: history,
+                // The chat model can call the same local tools natively if the
+                // user asks something the first pass missed.
+                tools: LocalTools.llamaTools(d),
               )) {
                 text += token;
                 yield AiAnswer(
@@ -221,6 +224,7 @@ class AiService {
               question,
               system: system,
               history: history,
+              tools: LocalTools.llamaTools(d),
             )) {
               text += token;
               yield AiAnswer(

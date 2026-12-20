@@ -587,6 +587,103 @@ class _AskBuckScreenState extends State<AskBuckScreen> with WidgetsBindingObserv
                 ),
               ],
             ),
+            // Context meter: shown once a chat model session exists. When the
+            // window fills up, the user can compact before history is dropped.
+            ListenableBuilder(
+              listenable: _store,
+              builder: (context, _) {
+                final used = _store.contextUsed;
+                if (used == null) return const SizedBox.shrink();
+                final pct = (used * 100).clamp(0, 100).round();
+                final full = _store.shouldOfferCompaction;
+                return Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(
+                            value: used,
+                            minHeight: 5,
+                            color: full ? AppTheme.warning : AppTheme.primary,
+                            backgroundColor: AppTheme.locked,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text('$pct%',
+                          style: TextStyle(
+                              color: full
+                                  ? AppTheme.warning
+                                  : AppTheme.textMuted,
+                              fontSize: 10)),
+                      const SizedBox(width: 6),
+                      if (_store.compacting)
+                        const SizedBox(
+                          width: 12,
+                          height: 12,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: AppTheme.primary),
+                        )
+                      else
+                        InkWell(
+                          onTap: _store.busy || _store.compacting
+                              ? null
+                              : () => _store.compactNow(),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: (full
+                                      ? AppTheme.warning
+                                      : AppTheme.primary)
+                                  .withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              'Compact',
+                              style: TextStyle(
+                                  color: full
+                                      ? AppTheme.warning
+                                      : AppTheme.primary,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                      const SizedBox(width: 6),
+                      InkWell(
+                        onTap: () =>
+                            _store.setAutoCompact(!_store.autoCompact),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: (_store.autoCompact
+                                    ? AppTheme.savings
+                                    : AppTheme.textMuted)
+                                .withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            _store.autoCompact ? 'Auto' : 'Manual',
+                            style: TextStyle(
+                                color: _store.autoCompact
+                                    ? AppTheme.savings
+                                    : AppTheme.textMuted,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
             const SizedBox(height: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10),

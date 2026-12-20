@@ -17,6 +17,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_service.dart';
+import 'edge_chat_service.dart';
 import 'notification_service.dart';
 
 /// One persisted chat turn.
@@ -100,12 +101,15 @@ class ChatStore extends ChangeNotifier {
   static final ChatStore instance = ChatStore._();
 
   static const _prefsKey = 'ask_buck_chat_v1';
+  static const _autoCompactKey = 'ask_buck_auto_compact';
   static const int _notificationId = 4242;
   static const String greeting =
       'Hey! I\'m BuckMe. Ask me about your spending, savings or goals.';
 
   final List<ChatMessage> _messages = [];
   bool _busy = false;
+  bool _compacting = false;
+  bool _autoCompact = true;
   bool _screenVisible = false;
   bool _appResumed = true;
   Future<void>? _loadFuture;
@@ -113,6 +117,19 @@ class ChatStore extends ChangeNotifier {
 
   List<ChatMessage> get messages => List.unmodifiable(_messages);
   bool get busy => _busy;
+  bool get compacting => _compacting;
+  bool get autoCompact => _autoCompact;
+
+  /// Fraction (0..1) of the chat model's context window in use, or null when
+  /// no model is loaded.
+  double? get contextUsed => EdgeChatService.instance.contextUsedFraction;
+
+  /// True when the context is filling up and compacting would help.
+  bool get shouldOfferCompaction {
+    final used = contextUsed;
+    return used != null && used >= EdgeChatService.compactThreshold;
+  }
+
   bool get hasConversation => _messages.any((m) => m.fromUser);
 
   /// Loads the conversation once. Safe to call from any screen.
@@ -121,6 +138,7 @@ class ChatStore extends ChangeNotifier {
   Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      _autoCompact = prefs.getBool(_autoCompactKey) ?? true;
       final raw = prefs.getString(_prefsKey) ?? '';
       if (raw.isNotEmpty) {
         final list = jsonDecode(raw);
@@ -186,16 +204,77 @@ class ChatStore extends ChangeNotifier {
   }
 
   /// Prior user/assistant turns (excluding the greeting and errors), in the
-  /// shape the cloud model expects.
+  /// shape the chat model expects. Tool results from a turn are folded into
+  /// that turn's user message, so the model can refer back to data it looked
+  /// up earlier ("and the biggest one?").
   List<Map<String, String>> _history() {
     final out = <Map<String, String>>[];
     for (final m in _messages) {
       if (m.error) continue;
-      if (m.text.trim().isEmpty) continue;
       if (!m.fromUser && m.text == greeting) continue;
-      out.add({'role': m.fromUser ? 'user' : 'assistant', 'content': m.text});
+      if (m.fromUser) {
+        if (m.text.trim().isEmpty) continue;
+        out.add({'role': 'user', 'content': m.text});
+        continue;
+      }
+      // Assistant turn: attach what the tools returned for the previous
+      // user message, then the reply, so the model can refer back to data it
+      // looked up earlier ("and the biggest one?").
+      final facts = m.tools
+          .map((t) => '- ${t.name}: ${t.result}')
+          .where((line) => line.trim() != '- : ')
+          .join('\n');
+      if (facts.isNotEmpty && out.isNotEmpty && out.last['role'] == 'user') {
+        out.last = {
+          'role': 'user',
+          'content': '${out.last['content']}\n\nData looked up:\n$facts',
+        };
+      }
+      if (m.text.trim().isNotEmpty) {
+        out.add({'role': 'assistant', 'content': m.text});
+      }
     }
     return out;
+  }
+
+  /// Persists whether the chat compacts itself when the context fills up.
+  Future<void> setAutoCompact(bool value) async {
+    await ensureLoaded();
+    _autoCompact = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_autoCompactKey, value);
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  /// Compacts the model's conversation: older turns become a summary so
+  /// chatting can continue past the context window. Called manually from the
+  /// UI, or automatically before a send when [autoCompact] is on.
+  Future<void> compactNow() async {
+    if (_busy || _compacting) return;
+    _compacting = true;
+    notifyListeners();
+    try {
+      await EdgeChatService.instance.compact();
+      _messages.add(ChatMessage(
+        text: 'Context compacted: earlier turns were summarized so the '
+            'conversation can continue.',
+        fromUser: false,
+        timestamp: DateTime.now().millisecondsSinceEpoch,
+      ));
+      await _persist();
+    } catch (e) {
+      _messages.add(ChatMessage(
+        text: 'Could not compact the chat: ${e.toString().replaceFirst('Bad state: ', '')}',
+        fromUser: false,
+        error: true,
+        timestamp: DateTime.now().millisecondsSinceEpoch,
+      ));
+    } finally {
+      _compacting = false;
+      notifyListeners();
+    }
   }
 
   /// Sends [question] and streams the answer into the stored conversation.
@@ -206,6 +285,11 @@ class ChatStore extends ChangeNotifier {
     final q = question.trim();
     if (q.isEmpty || _busy) return;
     await ensureLoaded();
+    // Before the context fills: compact the model's conversation so the new
+    // question still fits (the engine would otherwise silently drop history).
+    if (_autoCompact && shouldOfferCompaction) {
+      await compactNow();
+    }
     final runId = _runId;
     final history = _history();
     _busy = true;

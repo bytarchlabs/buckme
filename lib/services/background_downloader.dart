@@ -1,0 +1,58 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// Thin wrapper over Android's system DownloadManager (see MainActivity.kt).
+///
+/// Downloads run in a system service, so they keep going when the app is
+/// closed, and Android shows its own progress/completion notification.
+class BackgroundDownloader {
+  BackgroundDownloader._();
+  static final BackgroundDownloader instance = BackgroundDownloader._();
+
+  static const _channel = MethodChannel('com.bytarch.buckme_savings/downloads');
+
+  /// Only Android implements this; elsewhere callers use the in-app download.
+  bool get isSupported => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  /// Starts a download of [url] into the app's external models directory.
+  /// Returns the system download id, or null when not supported.
+  Future<int?> enqueue({
+    required String url,
+    required String fileName,
+    String title = 'BuckMe model',
+  }) async {
+    if (!isSupported) return null;
+    try {
+      return await _channel.invokeMethod<int>('enqueue', {
+        'url': url,
+        'fileName': fileName,
+        'title': title,
+      });
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  /// Progress of a download: state is running/success/failed/..., plus bytes.
+  Future<({String state, int received, int total})> status(int id) async {
+    final res = await _channel.invokeMapMethod<String, dynamic>('status', {'id': id});
+    if (res == null) return (state: 'missing', received: 0, total: 0);
+    return (
+      state: res['state']?.toString() ?? 'unknown',
+      received: (res['received'] as num?)?.toInt() ?? 0,
+      total: (res['total'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// The downloaded file's path once the download succeeded, else null.
+  Future<String?> localPath(int id, String fileName) =>
+      _channel.invokeMethod<String>('localPath', {'id': id, 'fileName': fileName});
+
+  Future<void> cancel(int id) async {
+    try {
+      await _channel.invokeMethod('cancel', {'id': id});
+    } catch (_) {}
+  }
+}
