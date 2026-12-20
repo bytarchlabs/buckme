@@ -317,6 +317,7 @@ class FriendService {
 
   Future<void> _startBeacon() async {
     try {
+      await refreshWifiBroadcast();
       _beacon = await RawDatagramSocket.bind(
         InternetAddress.anyIPv4,
         beaconPort,
@@ -324,43 +325,88 @@ class FriendService {
         reusePort: true,
       );
       _beacon!.broadcastEnabled = true;
-      _beacon!.listen((event) {
-        if (event != RawSocketEvent.read) return;
-        final dg = _beacon!.receive();
-        if (dg == null) return;
-        try {
-          final msg = jsonDecode(utf8.decode(dg.data));
-          if (msg is! Map) return;
-          final id = msg['id']?.toString() ?? '';
-          if (id.isEmpty || id == _peerId) return;
-          _nearby[id] = NearbyFriend(
-            peerId: id,
-            name: msg['name']?.toString() ?? 'BuckMe user',
-            seenAt: DateTime.now(),
-          );
-          _nearbyController.add(nearbyNow);
-        } catch (_) {}
-      });
+      _beacon!.listen(
+        (event) {
+          if (event != RawSocketEvent.read) return;
+          final dg = _beacon!.receive();
+          if (dg == null) return;
+          try {
+            final msg = jsonDecode(utf8.decode(dg.data));
+            if (msg is! Map) return;
+            final id = msg['id']?.toString() ?? '';
+            if (id.isEmpty || id == _peerId) return;
+            _nearby[id] = NearbyFriend(
+              peerId: id,
+              name: msg['name']?.toString() ?? 'BuckMe user',
+              seenAt: DateTime.now(),
+            );
+            _nearbyController.add(nearbyNow);
+          } catch (_) {}
+        },
+        // Sends can fail asynchronously (e.g. broadcast on cellular is not
+        // permitted). Discovery is optional; never crash over it.
+        onError: (_) {},
+        cancelOnError: false,
+      );
       // Announce ourselves a few times per minute.
       void announce() {
         final id = _peerId;
         if (id == null) return;
-        try {
-          final payload =
-              utf8.encode(jsonEncode({'id': id, 'name': _myName}));
-          _beacon!.send(
-            payload,
-            InternetAddress('255.255.255.255'),
-            beaconPort,
-          );
-        } catch (_) {}
+        final payload = utf8.encode(jsonEncode({'id': id, 'name': _myName}));
+        for (final target in _broadcastTargets()) {
+          try {
+            _beacon!.send(payload, target, beaconPort);
+          } catch (_) {}
+        }
       }
 
-      _beaconTimer = Timer.periodic(const Duration(seconds: 5), (_) => announce());
+      _beaconTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+        await refreshWifiBroadcast();
+        announce();
+      });
       announce();
     } catch (_) {
       // Discovery is optional: without it, friends are added by id.
     }
+  }
+
+  /// Where to broadcast the beacon: the Wi-Fi subnet's broadcast address when
+  /// we can work it out, plus the global broadcast. Sending to a subnet
+  /// address works on more devices than 255.255.255.255 alone.
+  List<InternetAddress> _broadcastTargets() {
+    final out = <InternetAddress>[InternetAddress('255.255.255.255')];
+    try {
+      // Synchronous scan of already-cached interfaces is not available, so
+      // use the last known Wi-Fi address (refreshed by [_wifiBroadcast]).
+      final b = _wifiBroadcast;
+      if (b != null) out.add(InternetAddress(b));
+    } catch (_) {}
+    return out;
+  }
+
+  String? _wifiBroadcast;
+
+  /// Works out the Wi-Fi subnet's broadcast address (assumes /24, the common
+  /// case for home routers and hotspots).
+  Future<void> refreshWifiBroadcast() async {
+    try {
+      final interfaces = await NetworkInterface.list(
+        type: InternetAddressType.IPv4,
+        includeLinkLocal: false,
+      );
+      for (final iface in interfaces) {
+        final n = iface.name.toLowerCase();
+        if (!n.startsWith('wlan') && !n.startsWith('ap') && !n.startsWith('swlan')) {
+          continue;
+        }
+        for (final addr in iface.addresses) {
+          final parts = addr.address.split('.');
+          if (parts.length != 4) continue;
+          _wifiBroadcast = '${parts[0]}.${parts[1]}.${parts[2]}.255';
+          return;
+        }
+      }
+    } catch (_) {}
   }
 
   void _startCleanup() {
