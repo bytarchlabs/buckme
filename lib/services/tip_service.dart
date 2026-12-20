@@ -27,6 +27,7 @@ class TipService {
   static const _lastAutoKey = 'savings_tips_last_auto';
 
   bool _generating = false;
+  bool _autoRunning = false;
   bool get generating => _generating;
 
   /// A short, data-aware prompt for the tip. Kept small: tiny models follow
@@ -68,9 +69,10 @@ class TipService {
     _generating = true;
     try {
       final system = 'You are BuckMe, a warm savings coach for a Belize '
-          'savings app. Write ONE short, practical money tip (max 2 '
-          'sentences) based on the user data. Be encouraging, never invent '
-          'numbers. Reply with the tip only, no quotes, no heading.';
+          'savings app. Write ONE practical money tip in at most 2 short '
+          'sentences (under 40 words). Use the user data when useful, but '
+          'never invent numbers. No heading, no quotes, no explanation of why '
+          'it works. Reply with the tip only.';
       final text = StringBuffer();
       await for (final token in EdgeChatService.instance.oneShot(
         'Give me a tip for today.\n\n${_prompt(d)}',
@@ -81,6 +83,12 @@ class TipService {
       var tip = text.toString().trim();
       // Some tiny models add a heading; keep it clean.
       tip = tip.replaceFirst(RegExp(r'^(Tip|TIP)[:\s-]+'), '').trim();
+      // Keep the inbox readable: cut at a sentence boundary near 320 chars.
+      if (tip.length > 320) {
+        final cut = tip.lastIndexOf(RegExp(r'[.!?]'), 320);
+        tip = (cut > 80 ? tip.substring(0, cut + 1) : '${tip.substring(0, 320)}…')
+            .trim();
+      }
       if (tip.isEmpty) return TipResult.failed;
 
       await TipStore.instance.add(
@@ -127,14 +135,28 @@ class TipService {
   }
 
   /// Generates at most one automatic tip per day, if enabled, a model is
-  /// ready and notifications are on. Called on app start.
+  /// ready and notifications are on. Called on app start and on resume.
   Future<void> maybeAutoTip() async {
-    await TipStore.instance.ensureLoaded();
-    if (!TipStore.instance.autoTips) return;
-    if (!AppData.instance.notificationsEnabled) return;
-    if (!await EdgeChatService.instance.chatReady) return;
-    if (!await _autoDue()) return;
-    await generateTip(automatic: true);
+    // Startup and resume can fire together; only one check may run, or both
+    // would see "not tipped today" and write two tips.
+    if (_autoRunning || _generating) return;
+    _autoRunning = true;
+    try {
+      await TipStore.instance.ensureLoaded();
+      if (!TipStore.instance.autoTips) return;
+      if (!AppData.instance.notificationsEnabled) return;
+      if (!await EdgeChatService.instance.chatReady) return;
+      if (!await _autoDue()) return;
+      // Claim today before generating: a crash mid-generation must not
+      // produce a second automatic tip the same day.
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(_lastAutoKey, DateTime.now().millisecondsSinceEpoch);
+      } catch (_) {}
+      await generateTip(automatic: true);
+    } finally {
+      _autoRunning = false;
+    }
   }
 
   /// A 2-4 word title from the tip's first few words.
