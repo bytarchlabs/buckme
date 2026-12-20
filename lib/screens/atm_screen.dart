@@ -10,6 +10,8 @@ import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/atm.dart';
 import 'package:buckme_savings/models/extras.dart';
+import 'package:buckme_savings/models/meetup.dart';
+import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
@@ -46,7 +48,13 @@ class _AtmScreenState extends State<AtmScreen> {
   List<LatLng> _route = [];
   int _routeRequestId = 0;
   bool _placingNote = false;
+  /// When true, the next map tap drops the meetup pin.
+  bool _placingMeetup = false;
   List<BusLocation> _terminals = [];
+  MeetupPin? _meetup;
+  Map<String, MeetupEta> _meetupEtas = {};
+  StreamSubscription<MeetupPin?>? _meetupSub;
+  StreamSubscription<Map<String, MeetupEta>>? _meetupEtaSub;
 
   // ---- bus routes tab ----
   /// Sheet tab: 0 = ATMs, 1 = Terminals, 2 = Bus routes.
@@ -84,6 +92,21 @@ class _AtmScreenState extends State<AtmScreen> {
     super.initState();
     _bank = context.read<AppData>().bank;
     _position = _location.current;
+    _meetup = AppData.instance.meetup;
+    _meetupEtas = FriendService.instance.meetupEtasNow;
+    _meetupSub = FriendService.instance.meetupUpdates.listen((pin) {
+      if (!mounted) return;
+      setState(() => _meetup = pin);
+      if (pin != null) {
+        try {
+          _mapCtrl.move(LatLng(pin.lat, pin.lng), 14);
+        } catch (_) {}
+      }
+    });
+    _meetupEtaSub =
+        FriendService.instance.meetupEtaUpdates.listen((etas) {
+      if (mounted) setState(() => _meetupEtas = etas);
+    });
     _init();
   }
 
@@ -127,8 +150,77 @@ class _AtmScreenState extends State<AtmScreen> {
     _posSub?.cancel();
     _connSub?.cancel();
     _suggestionTimer?.cancel();
+    _meetupSub?.cancel();
+    _meetupEtaSub?.cancel();
     _sheetCtrl.dispose();
     super.dispose();
+  }
+
+  // ---- meetup ----
+
+  /// Centers the map on the active meetup pin.
+  void _focusMeetup() {
+    final pin = _meetup;
+    if (pin == null) return;
+    try {
+      _mapCtrl.move(LatLng(pin.lat, pin.lng), 14);
+    } catch (_) {}
+  }
+
+  /// Drops a meetup pin (after the user taps the map) and shares it.
+  Future<void> _saveMeetup(LatLng point) async {
+    final label = await _askMeetupLabel();
+    if (label == null || !mounted) return;
+    final pin = MeetupPin(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      label: label.isEmpty ? 'Meetup' : label,
+      lat: point.latitude,
+      lng: point.longitude,
+      createdBy: FriendService.instance.peerId ?? AppData.instance.peerId,
+      createdByName: AppData.instance.userName,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await FriendService.instance.shareMeetup(pin);
+    if (!mounted) return;
+    setState(() => _meetup = pin);
+    AppToast.success(context, 'Meetup shared with your friends');
+  }
+
+  Future<String?> _askMeetupLabel() {
+    final ctrl = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Meetup pin',
+            style: TextStyle(color: AppTheme.textDark)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          style: const TextStyle(color: AppTheme.textDark),
+          decoration: const InputDecoration(
+            hintText: 'Where are we meeting? (e.g. BTL Park)',
+            hintStyle: TextStyle(color: AppTheme.textMuted),
+          ),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+              child: const Text('Share pin')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _clearMeetup() async {
+    await FriendService.instance.clearMeetup();
+    if (!mounted) return;
+    setState(() => _meetup = null);
+    AppToast.info(context, 'Meetup cleared');
   }
 
   Future<void> _recenter() async {
@@ -968,6 +1060,11 @@ class _AtmScreenState extends State<AtmScreen> {
             _savePendingNote(point);
             return;
           }
+          if (_placingMeetup) {
+            setState(() => _placingMeetup = false);
+            _saveMeetup(point);
+            return;
+          }
           setState(() {
             _selected = null;
             _route = [];
@@ -1004,6 +1101,31 @@ class _AtmScreenState extends State<AtmScreen> {
         layers: [
           MarkerLayer(
             markers: [
+              // Meetup pin, when a meetup is active.
+              if (_meetup != null)
+                Marker(
+                  point: LatLng(_meetup!.lat, _meetup!.lng),
+                  width: 46,
+                  height: 46,
+                  child: GestureDetector(
+                    onTap: () {
+                      try {
+                        _mapCtrl.move(LatLng(_meetup!.lat, _meetup!.lng), 15);
+                      } catch (_) {}
+                      AppToast.info(
+                          context, 'Meetup: ${_meetup!.label}');
+                    },
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: AppTheme.accent.withValues(alpha: 0.18),
+                        border: Border.all(color: AppTheme.accent, width: 2),
+                      ),
+                      child: const Icon(Icons.people_alt,
+                          color: AppTheme.accent, size: 22),
+                    ),
+                  ),
+                ),
               // Bus route stops, numbered like the bus page.
               ...List.generate(_waypoints.length, (i) {
                 final w = _waypoints[i];
@@ -1173,6 +1295,175 @@ class _AtmScreenState extends State<AtmScreen> {
     );
   }
 
+  /// Meetup tab: drop a temporary pin everyone can see, with each friend's
+  /// live distance and ETA to it.
+  Widget _buildMeetupTab() {
+    final pin = _meetup;
+    final etas = _meetupEtas.values.toList()
+      ..sort((a, b) => a.distanceMeters.compareTo(b.distanceMeters));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(Icons.people_alt, color: AppTheme.accent, size: 18),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text('Meetup',
+                  style: TextStyle(
+                      color: AppTheme.textDark,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16)),
+            ),
+            if (pin != null)
+              TextButton.icon(
+                onPressed: _clearMeetup,
+                icon: const Icon(Icons.close, size: 14, color: AppTheme.warning),
+                label: const Text('Clear',
+                    style: TextStyle(color: AppTheme.warning, fontSize: 12)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (pin == null) ...[
+          const Text(
+            'Drop a pin where you\'re meeting and every friend sees it on '
+            'their map, with their own distance and ETA. Pins expire after '
+            '12 hours.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            onPressed: () {
+              setState(() {
+                _placingMeetup = true;
+                _placingNote = false;
+              });
+              if (_sheetCtrl.isAttached) {
+                _sheetCtrl.animateTo(0.16,
+                    duration: const Duration(milliseconds: 260),
+                    curve: Curves.easeOutCubic);
+              }
+              AppToast.info(context, 'Tap the map to place the meetup pin');
+            },
+            icon: const Icon(Icons.add_location_alt, size: 16),
+            label: const Text('Drop meetup pin'),
+          ),
+        ] else ...[
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.people_alt, color: AppTheme.accent, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(pin.label,
+                          style: const TextStyle(
+                              color: AppTheme.textDark,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14)),
+                    ),
+                    Text(
+                      pin.createdBy == (FriendService.instance.peerId ?? AppData.instance.peerId)
+                          ? 'You'
+                          : pin.createdByName,
+                      style: const TextStyle(
+                          color: AppTheme.textMuted, fontSize: 10),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${pin.lat.toStringAsFixed(5)}, ${pin.lng.toStringAsFixed(5)}',
+                  style:
+                      const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.my_location,
+                          color: AppTheme.savings, size: 13),
+                      label: const Text('Center', style: TextStyle(fontSize: 10)),
+                      backgroundColor: AppTheme.savings.withValues(alpha: 0.10),
+                      side: BorderSide.none,
+                      onPressed: _focusMeetup,
+                    ),
+                    const SizedBox(width: 6),
+                    ActionChip(
+                      avatar: const Icon(Icons.sync,
+                          color: AppTheme.primary, size: 13),
+                      label: const Text('Share my ETA',
+                          style: TextStyle(fontSize: 10)),
+                      backgroundColor: AppTheme.primary.withValues(alpha: 0.10),
+                      side: BorderSide.none,
+                      onPressed: () {
+                        unawaited(FriendService.instance.publishMyEta());
+                        AppToast.success(context, 'ETA shared');
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text('Who\'s close',
+              style: TextStyle(
+                  color: AppTheme.textDark,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13)),
+          const SizedBox(height: 6),
+          if (etas.isEmpty)
+            const Text('No ETAs yet. Friends get them as they connect.',
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 12))
+          else
+            ...etas.map((e) => Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                      color: AppTheme.card,
+                      borderRadius: BorderRadius.circular(12)),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.person_pin_circle,
+                          color: AppTheme.savings, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(e.name,
+                            style: const TextStyle(
+                                color: AppTheme.textDark,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                      Text(
+                        e.distanceMeters < 950
+                            ? '${e.distanceMeters.toStringAsFixed(0)} m'
+                            : '${(e.distanceMeters / 1000).toStringAsFixed(2)} km',
+                        style: const TextStyle(
+                            color: AppTheme.textMuted, fontSize: 11),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        '${e.driveMinutes} min drive · ${e.walkMinutes} min walk',
+                        style: const TextStyle(
+                            color: AppTheme.primary, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                )),
+        ],
+      ],
+    );
+  }
+
   Widget _buildTabs() {
     return Container(
       padding: const EdgeInsets.all(4),
@@ -1185,6 +1476,7 @@ class _AtmScreenState extends State<AtmScreen> {
           Expanded(child: _tabButton('ATMs', 0, Icons.atm)),
           Expanded(child: _tabButton('Terminals', 1, Icons.directions_bus)),
           Expanded(child: _tabButton('Bus routes', 2, Icons.route)),
+          Expanded(child: _tabButton('Meetup', 3, Icons.people_alt)),
         ],
       ),
     );
@@ -1196,6 +1488,7 @@ class _AtmScreenState extends State<AtmScreen> {
       onTap: () {
         setState(() => _tab = index);
         if (index == 1) _focusNearestTerminal();
+        if (index == 3) _focusMeetup();
       },
       borderRadius: BorderRadius.circular(9),
       child: AnimatedContainer(
@@ -1980,6 +2273,7 @@ class _AtmScreenState extends State<AtmScreen> {
                 }),
               ],
               if (_tab == 2) _buildBusTab(),
+              if (_tab == 3) _buildMeetupTab(),
             ],
           ),
         );

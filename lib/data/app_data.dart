@@ -8,6 +8,7 @@ import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/commute.dart';
 import 'package:buckme_savings/models/social.dart';
+import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 
 /// Central reactive store for all app data.
@@ -63,6 +64,7 @@ class AppData extends ChangeNotifier {
   List<Friend> _friends = [];
   List<Story> _stories = [];
   String _peerId = '';
+  MeetupPin? _meetup;
 
   // ---- getters ----
   String get bank => _bank;
@@ -108,6 +110,9 @@ class AppData extends ChangeNotifier {
   /// Every stored story, expired ones included (for housekeeping only).
   List<Story> get allStories => _stories;
   String get peerId => _peerId;
+
+  /// The active meetup pin shared with friends, if any.
+  MeetupPin? get meetup => _meetup;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -214,6 +219,11 @@ class AppData extends ChangeNotifier {
         Story.decode(_prefs!.getString('stories') ?? '');
     _stories = storedStories.where((s) => s.isLive).toList();
     _peerId = _prefs!.getString('peer_id') ?? '';
+    _meetup = MeetupPin.decode(_prefs!.getString('meetup') ?? '');
+    if (_meetup != null && !_meetup!.isLive) {
+      _meetup = null;
+      _prefs!.remove('meetup');
+    }
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -436,6 +446,17 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Sets (or clears, with null) the shared meetup pin.
+  Future<void> setMeetup(MeetupPin? pin) async {
+    _meetup = pin;
+    if (pin == null) {
+      await _prefs!.remove('meetup');
+    } else {
+      await _prefs!.setString('meetup', MeetupPin.encode(pin)!);
+    }
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -601,6 +622,7 @@ class AppData extends ChangeNotifier {
     _friends = [];
     _stories = [];
     _peerId = '';
+    _meetup = null;
     await _prefs!.clear();
     notifyListeners();
   }
