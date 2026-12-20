@@ -3,8 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import 'package:flutter_edge_ai/flutter_edge_ai.dart';
-import 'package:flutter_edge_ai_llama/flutter_edge_ai_llama.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/offline_pack_service.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
@@ -56,16 +54,6 @@ Future<void> main() async {
   ));
   await AppData().init();
   await NotificationService.instance.init();
-  // Register the on-device LLM engine once. No models are bundled; chat
-  // models are downloaded on demand from Settings → Chat model.
-  try {
-    await FlutterEdgeAi.initialize(
-      inferenceEngines: const [LlamaEngineProvider()],
-    );
-  } catch (e) {
-    // On-device chat models are optional; the rest of the app works without.
-    debugPrint('FlutterEdgeAi init failed: $e');
-  }
   unawaited(LiveLocationService.instance.start());
   unawaited(ProximityAlertService.instance.start());
   runApp(const BuckMeApp());

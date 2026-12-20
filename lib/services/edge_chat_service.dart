@@ -1,4 +1,4 @@
-// On-device chat LLM service (flutter_edge_ai / llama.cpp GGUF).
+// On-device chat LLM service (llamadart / llama.cpp GGUF).
 //
 // Needle 3 stays the tool-calling model (structured intent + arguments).
 // This service is the *chat* model: it turns retrieved local data into a
@@ -7,13 +7,12 @@
 // the chosen model is downloaded on demand from Settings.
 
 import 'dart:async';
-import 'dart:io' show File;
-
-import 'package:flutter_edge_ai/flutter_edge_ai.dart';
-import 'package:http/http.dart' as http;
-import 'package:shared_preferences/shared_preferences.dart';
-
 import 'dart:convert';
+import 'dart:io' show Directory, File, HttpClient, Platform;
+
+import 'package:llamadart/llamadart.dart' as llama;
+import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'notification_service.dart';
 
@@ -29,10 +28,8 @@ class ChatModelOption {
     required this.ramRequiredMb,
     required this.spaceRequiredMb,
     required this.requirements,
-    required this.modelType,
     required this.fileName,
     required this.url,
-    this.fileType = ModelFileType.gguf,
   });
 
   /// Stable key stored in preferences when the user picks this model.
@@ -44,56 +41,8 @@ class ChatModelOption {
   final int ramRequiredMb;
   final int spaceRequiredMb;
   final String requirements;
-  final ModelType modelType;
   final String fileName;
   final String url;
-
-  /// Engine selector: gguf (.gguf via llama.cpp).
-  final ModelFileType fileType;
-
-  /// Literal catalog id used to check installation without loading the model.
-  String get installName => fileName;
-
-  static ModelFileType parseFileType(String raw) {
-    switch (raw.toLowerCase()) {
-      case 'gguf':
-        return ModelFileType.gguf;
-      case 'task':
-        return ModelFileType.task;
-      case 'bin':
-      case 'binary':
-        return ModelFileType.binary;
-      default:
-        return ModelFileType.gguf;
-    }
-  }
-
-  static ModelType parseType(String raw) {
-    switch (raw) {
-      case 'gemma4':
-        return ModelType.gemma4;
-      case 'gemmaIt':
-        return ModelType.gemmaIt;
-      case 'deepSeek':
-        return ModelType.deepSeek;
-      case 'qwen':
-        return ModelType.qwen;
-      case 'qwen3':
-        return ModelType.qwen3;
-      case 'qwen35':
-        return ModelType.qwen35;
-      case 'phi':
-        return ModelType.phi;
-      case 'llama':
-        return ModelType.llama;
-      case 'hammer':
-        return ModelType.hammer;
-      case 'functionGemma':
-        return ModelType.functionGemma;
-      default:
-        return ModelType.general;
-    }
-  }
 
   factory ChatModelOption.fromJson(Map<String, dynamic> j) {
     return ChatModelOption(
@@ -107,12 +56,8 @@ class ChatModelOption {
       spaceRequiredMb: (j['space_required_mb'] as num?)?.toInt() ??
           (j['spaceRequiredMb'] as num?)?.toInt() ?? 0,
       requirements: j['requirements']?.toString() ?? '',
-      modelType: parseType(j['model_type']?.toString() ??
-          j['modelType']?.toString() ?? ''),
       fileName: j['file_name']?.toString() ?? j['fileName']?.toString() ?? '',
       url: j['url']?.toString() ?? '',
-      fileType: parseFileType(j['file_type']?.toString() ??
-          j['fileType']?.toString() ?? 'gguf'),
     );
   }
 
@@ -125,23 +70,23 @@ class ChatModelOption {
         'ram_required_mb': ramRequiredMb,
         'space_required_mb': spaceRequiredMb,
         'requirements': requirements,
-        'model_type': modelType.toString().split('.').last,
-        'file_type': fileType.toString().split('.').last,
         'file_name': fileName,
         'url': url,
       };
 }
 
-/// Chat-model service and selection state.
+/// Chat-model service and selection state, backed by llamadart directly.
 class EdgeChatService {
   EdgeChatService._();
   static final EdgeChatService instance = EdgeChatService._();
 
   static const _selectedKey = 'edge_chat_model_id';
   static const _useToolsKey = 'edge_chat_use_tools';
-  static const _initTimeout = Duration(seconds: 20);
   static const _catalogUrl =
       'https://raw.githubusercontent.com/bytarchlabs/buckme/main/config/chat_models.json';
+
+  /// Context window the chat runs with.
+  static const int contextSize = 2048;
 
   /// Offline fallback catalog, used only when the live fetch fails.
   static const List<ChatModelOption> fallbackModels = [
@@ -155,8 +100,6 @@ class EdgeChatService {
       ramRequiredMb: 600,
       spaceRequiredMb: 400,
       requirements: 'Android arm64, llama.cpp runtime. Q4_K_M quantized.',
-      modelType: ModelType.general,
-      fileType: ModelFileType.gguf,
       fileName: 'LFM2.5-230M-Q4_K_M.gguf',
       url: 'https://huggingface.co/LiquidAI/LFM2.5-230M-GGUF/resolve/'
           '03502067c64ce32ac4fe87b0cec0310a1a13d3e9/LFM2.5-230M-Q4_K_M.gguf',
@@ -170,8 +113,6 @@ class EdgeChatService {
       ramRequiredMb: 900,
       spaceRequiredMb: 700,
       requirements: 'Android arm64, llama.cpp runtime. Q4_K_M quantized.',
-      modelType: ModelType.qwen3,
-      fileType: ModelFileType.gguf,
       fileName: 'Qwen3-0.6B-Q4_K_M.gguf',
       url: 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/'
           '50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf',
@@ -185,8 +126,6 @@ class EdgeChatService {
       ramRequiredMb: 1000,
       spaceRequiredMb: 800,
       requirements: 'Android arm64, llama.cpp runtime. Q4_K_M quantized.',
-      modelType: ModelType.qwen,
-      fileType: ModelFileType.gguf,
       fileName: 'qwen2.5-0.5b-instruct-q4_k_m.gguf',
       url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/'
           '9217f5db79a29953eb74d5343926648285ec7e67/'
@@ -201,8 +140,6 @@ class EdgeChatService {
       ramRequiredMb: 1800,
       spaceRequiredMb: 1000,
       requirements: 'Android arm64, llama.cpp runtime. ~2 GB free RAM recommended.',
-      modelType: ModelType.general,
-      fileType: ModelFileType.gguf,
       fileName: 'MiniCPM5-1B-XiaoDev.Q4_K_M-imatrix-mix.gguf',
       url: 'https://huggingface.co/hUh63/MiniCPM5-1B-XiaoDev-GGUF-imatrix-mix/resolve/'
           'e91023f157874e16ac3040b11cb93b6a5d2bd324/'
@@ -218,6 +155,14 @@ class EdgeChatService {
   String? _catalogSource;
   final Map<String, double> _progress = {};
 
+  // The engine/model/session are kept alive between turns: chat history lives
+  // in the session, so restarting it would lose the conversation context.
+  llama.LlamaEngine? _engine;
+  llama.ChatSession? _session;
+  String? _loadedModelPath;
+  String? _sessionSystem;
+  Future<void> _engineQueue = Future.value();
+
   /// The active catalog (live from GitHub when reachable, else fallback).
   List<ChatModelOption> get models => _models;
   String? get catalogSource => _catalogSource;
@@ -228,7 +173,7 @@ class EdgeChatService {
 
   ChatModelOption? get selectedModel {
     if (_selectedId == null) return null;
-    for (final m in models) {
+    for (final m in _models) {
       if (m.id == _selectedId) return m;
     }
     return null;
@@ -251,33 +196,35 @@ class EdgeChatService {
       final uri = Uri.parse(_catalogUrl).replace(
         queryParameters: {'_': DateTime.now().microsecondsSinceEpoch.toString()},
       );
-      final resp = await http.get(
-        uri,
-        headers: {
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          'Pragma': 'no-cache',
-          'Expires': '0',
-        },
-      ).timeout(const Duration(seconds: 15));
-      if (resp.statusCode != 200) {
-        throw Exception('Catalog HTTP ${resp.statusCode}');
-      }
-      final decoded = jsonDecode(resp.body);
-      final list = decoded is Map ? decoded['models'] : decoded;
-      if (list is! List) throw const FormatException('Invalid catalog');
-      final parsed = <ChatModelOption>[];
-      for (final item in list) {
-        if (item is Map) {
-          final m = ChatModelOption.fromJson(Map<String, dynamic>.from(item));
-          if (m.id.isNotEmpty && m.url.isNotEmpty && m.fileName.isNotEmpty) {
-            parsed.add(m);
+      final client = HttpClient();
+      try {
+        final req = await client.getUrl(uri);
+        req.headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        req.headers.set('Pragma', 'no-cache');
+        final resp = await req.close().timeout(const Duration(seconds: 15));
+        if (resp.statusCode != 200) {
+          throw Exception('Catalog HTTP ${resp.statusCode}');
+        }
+        final body = await resp.transform(utf8.decoder).join();
+        final decoded = jsonDecode(body);
+        final list = decoded is Map ? decoded['models'] : decoded;
+        if (list is! List) throw const FormatException('Invalid catalog');
+        final parsed = <ChatModelOption>[];
+        for (final item in list) {
+          if (item is Map) {
+            final m = ChatModelOption.fromJson(Map<String, dynamic>.from(item));
+            if (m.id.isNotEmpty && m.url.isNotEmpty && m.fileName.isNotEmpty) {
+              parsed.add(m);
+            }
           }
         }
+        if (parsed.isEmpty) throw const FormatException('Empty catalog');
+        _models = parsed;
+        _catalogSource = 'live';
+        _lastError = null;
+      } finally {
+        client.close();
       }
-      if (parsed.isEmpty) throw const FormatException('Empty catalog');
-      _models = parsed;
-      _catalogSource = 'live';
-      _lastError = null;
     } catch (e) {
       _models = fallbackModels;
       _catalogSource = 'offline';
@@ -287,7 +234,14 @@ class EdgeChatService {
 
   Future<void> select(String id) async {
     await ensureLoaded();
-    _selectedId = id;
+    if (_selectedId != id) {
+      // Switching models: drop the loaded model/session; the next answer
+      // loads the newly selected one.
+      _selectedId = id;
+      await _resetRuntime();
+    } else {
+      _selectedId = id;
+    }
     _lastError = null;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -313,14 +267,21 @@ class EdgeChatService {
     } catch (_) {}
   }
 
+  /// Where downloaded model files live.
+  Future<String> _modelsDir() async {
+    final dir = await getApplicationSupportDirectory();
+    final models = Directory('${dir.path}${Platform.pathSeparator}models');
+    if (!await models.exists()) await models.create(recursive: true);
+    return models.path;
+  }
+
+  Future<String> _pathOf(ChatModelOption m) async =>
+      '${await _modelsDir()}${Platform.pathSeparator}${m.fileName}';
+
   /// True when a model file for [m] is actually present on disk.
-  /// NOTE: FlutterEdgeAi.getModelPath() returns a *computed* path even when
-  /// nothing was downloaded ("not stat-ed"), so we must stat it ourselves.
   Future<bool> isInstalled(ChatModelOption m) async {
     try {
-      final path = await FlutterEdgeAi.getModelPath(m.installName);
-      if (path.isEmpty) return false;
-      final f = File(path);
+      final f = File(await _pathOf(m));
       if (!await f.exists()) return false;
       final len = await f.length();
       // Guard against a half-written file: a real model is many MB.
@@ -330,43 +291,13 @@ class EdgeChatService {
     }
   }
 
-  /// True when the selected model is installed and can be activated for chat.
-  /// An install can survive a reinstall while its "active" identity is lost;
-  /// re-activate it here so getActiveModel() doesn't throw.
+  /// True when the selected model is installed and can be used for chat.
   Future<bool> get chatReady async {
     await ensureLoaded();
     if (_models.isEmpty) await refreshCatalog();
     final m = selectedModel;
     if (m == null) return false;
-    if (!await isInstalled(m)) return false;
-    await _ensureActive(m);
-    // Only report ready when core actually has an active inference model;
-    // otherwise answer() would throw NoActiveModelError.
-    return FlutterEdgeAi.activeModelSpec != null;
-  }
-
-  /// Re-activates the selected model if it's installed but not the active
-  /// inference model (e.g. after switching models, or after a reinstall).
-  Future<void> _ensureActive(ChatModelOption m) async {
-    try {
-      final installs = await FlutterEdgeAi.listInstallations(
-        type: ModelManagementType.inference,
-      );
-      for (final inst in installs) {
-        final nameMatch = inst.files.any(
-          (f) => f.endsWith(m.installName) || m.installName.endsWith(f),
-        );
-        final displayMatch = inst.displayName == m.fileName ||
-            inst.displayName == m.displayName;
-        if (nameMatch || displayMatch) {
-          if (inst.isActive) return; // already active
-          await FlutterEdgeAi.activateModel(inst.installationId);
-          return;
-        }
-      }
-    } catch (_) {
-      // If activation isn't possible, chatReady will report false.
-    }
+    return isInstalled(m);
   }
 
   /// Human-readable state for diagnostics/UI: what's installed, what's active,
@@ -376,24 +307,13 @@ class EdgeChatService {
     final m = selectedModel;
     if (m == null) return 'No chat model selected';
     final installed = await isInstalled(m);
-    final active = FlutterEdgeAi.activeModelSpec;
     final buf = StringBuffer()
       ..writeln('model=${m.displayName}')
       ..writeln('file=${m.fileName}')
       ..writeln('installed=$installed')
-      ..writeln('activeSpec=${active?.name ?? 'null'}');
-    try {
-      final installs = await FlutterEdgeAi.listInstallations(
-        type: ModelManagementType.inference,
-      );
-      buf.writeln('installations=${installs.length}');
-      for (final i in installs) {
-        buf.writeln('  - ${i.displayName} [${i.state.name}] '
-            'active=${i.isActive} files=${i.files}');
-      }
-    } catch (e) {
-      buf.writeln('listInstallations error: $e');
-    }
+      ..writeln('loaded=${_loadedModelPath == m.fileName}')
+      ..writeln('session=${_session != null}');
+    if (_lastError != null) buf.writeln('lastError=$_lastError');
     return buf.toString();
   }
 
@@ -404,21 +324,36 @@ class EdgeChatService {
   }) async {
     _lastError = null;
     _progress[m.id] = 0;
+    HttpClient? client;
     try {
-      final install = FlutterEdgeAi.installModel(
-        modelType: m.modelType,
-        fileType: m.fileType,
-      ).fromNetwork(
-        m.url,
-        foreground: true,
-      );
-      await install
-          .withProgress((p) {
-            final v = p.clamp(0.0, 100.0).toDouble();
-            _progress[m.id] = v / 100;
-            onProgress?.call(v / 100);
-          })
-          .install();
+      final path = await _pathOf(m);
+      final tmp = File('$path.download');
+      client = HttpClient();
+      final req = await client.getUrl(Uri.parse(m.url));
+      req.headers.set('Cache-Control', 'no-cache');
+      final resp = await req.close();
+      if (resp.statusCode != 200 && resp.statusCode != 206) {
+        throw Exception('Download HTTP ${resp.statusCode}');
+      }
+      final total = resp.contentLength > 0
+          ? resp.contentLength
+          : (m.sizeMb > 0 ? m.sizeMb * 1024 * 1024 : -1);
+      final sink = tmp.openWrite();
+      var received = 0;
+      try {
+        await for (final chunk in resp) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            final v = (received / total).clamp(0.0, 1.0);
+            _progress[m.id] = v;
+            onProgress?.call(v);
+          }
+        }
+      } finally {
+        await sink.close();
+      }
+      await tmp.rename(path);
       _progress[m.id] = 1;
       // Confirm the file really landed before reporting success.
       if (!await isInstalled(m)) {
@@ -439,79 +374,137 @@ class EdgeChatService {
         id: 7000 + m.id.hashCode.abs() % 1000,
       );
       return false;
+    } finally {
+      client?.close();
     }
   }
 
-  /// Deletes a downloaded chat model. Tolerates "not found" so deleting a
+  /// Deletes a downloaded chat model. Tolerates a missing file so deleting a
   /// model that was never downloaded doesn't surface an error.
   Future<bool> uninstall(ChatModelOption m) async {
     try {
-      await FlutterEdgeAi.uninstallModel(m.installName);
+      if (_loadedModelPath == m.fileName) await _resetRuntime();
+      final f = File(await _pathOf(m));
+      if (await f.exists()) await f.delete();
       if (_selectedId == m.id) await clearSelection();
       return true;
     } catch (e) {
-      final msg = e.toString();
-      if (msg.contains('Model not found')) {
-        if (_selectedId == m.id) await clearSelection();
-        return true;
-      }
-      _lastError = msg;
+      _lastError = e.toString();
       return false;
     }
+  }
+
+  /// Unloads the model and closes the engine.
+  Future<void> _resetRuntime() async {
+    _session = null;
+    _sessionSystem = null;
+    _loadedModelPath = null;
+    final engine = _engine;
+    _engine = null;
+    if (engine != null) {
+      try {
+        engine.cancelGeneration();
+        await engine.dispose();
+      } catch (_) {}
+    }
+  }
+
+  /// Loads the selected model into the engine (once), keeping the chat session
+  /// alive between turns. A changed [system] only updates the session's
+  /// prompt: reloading the model would drop the conversation history.
+  Future<llama.ChatSession> _ensureSession(String system) async {
+    final m = selectedModel;
+    if (m == null) throw StateError('No chat model selected');
+    final path = await _pathOf(m);
+    if (!await isInstalled(m)) {
+      throw StateError('${m.displayName} is not downloaded');
+    }
+    if (_session != null && _loadedModelPath == m.fileName) {
+      if (_sessionSystem != system) {
+        _session!.systemPrompt = system;
+        _sessionSystem = system;
+      }
+      return _session!;
+    }
+    await _resetRuntime();
+    final engine = llama.LlamaEngine(llama.LlamaBackend());
+    try {
+      await engine.setModel(
+        llama.LlamaModel(llama.ModelSource.path(path)),
+        params: llama.LlamaCppModelParams(
+          contextSize: contextSize,
+          gpuLayers: 0,
+        ),
+      );
+    } catch (e) {
+      try {
+        await engine.dispose();
+      } catch (_) {}
+      rethrow;
+    }
+    _engine = engine;
+    _loadedModelPath = m.fileName;
+    _sessionSystem = system;
+    _session = llama.ChatSession(
+      engine,
+      maxContextTokens: contextSize,
+      systemPrompt: system,
+    );
+    return _session!;
   }
 
   /// Streams a chat answer from the selected model. [system] should contain
   /// only verified local data (the tool results) so the model can't invent.
   ///
-  /// [history] is prior turns (`role`: 'user'/'assistant', `content`). They
-  /// are replayed as chat messages before the new question, so the local
-  /// model keeps conversational context across turns and restarts.
+  /// [history] is prior turns (`role`: 'user'/'assistant', `content`). The
+  /// persistent session already holds the conversation, so they are only used
+  /// to re-seed a session that was rebuilt (model switch, app restart): the
+  /// last [maxHistory] messages are replayed before the new question.
   Stream<String> answer(
     String question, {
     required String system,
     List<Map<String, String>> history = const [],
   }) async* {
     await ensureLoaded();
-    final m = selectedModel;
-    if (m == null) throw StateError('No chat model selected');
-    if (!await isInstalled(m)) {
-      throw StateError('${m.displayName} is not downloaded');
-    }
-
-    final model = await FlutterEdgeAi.getActiveModel(
-      maxTokens: 2048,
-    ).timeout(_initTimeout);
-    final chat = await model.openChat(systemInstruction: system);
+    // One turn at a time on the shared engine.
+    final previous = _engineQueue;
+    final gate = Completer<void>();
+    _engineQueue = gate.future;
     try {
-      // Replay prior turns so the model has conversation context. The package
-      // documents clearHistory(replayHistory:) for restoring a saved history
-      // (see "Saving a conversation"); each replayed message keeps its isUser
-      // flag so user/assistant roles are preserved. Cap to the most recent
-      // turns so we don't blow the 2048-token context (the engine also drops
-      // the oldest turns when the rendered prompt is too long).
-      const maxHistory = 12;
-      final recent = history.length > maxHistory
-          ? history.sublist(history.length - maxHistory)
-          : history;
-      final replay = <Message>[];
-      for (final turn in recent) {
-        final content = (turn['content'] ?? '').toString().trim();
-        if (content.isEmpty) continue;
-        final isUser = turn['role'] == 'user';
-        replay.add(Message.text(text: content, isUser: isUser));
+      await previous;
+      final session = await _ensureSession(system);
+      if (session.history.isEmpty && history.isNotEmpty) {
+        // Fresh session for this system prompt: replay recent turns so the
+        // model keeps context across restarts and rebuilds.
+        const maxHistory = 12;
+        final recent = history.length > maxHistory
+            ? history.sublist(history.length - maxHistory)
+            : history;
+        for (final turn in recent) {
+          final content = (turn['content'] ?? '').toString().trim();
+          if (content.isEmpty) continue;
+          final isUser = turn['role'] == 'user';
+          session.addMessage(
+            llama.LlamaChatMessage.fromText(
+              role: isUser
+                  ? llama.LlamaChatRole.user
+                  : llama.LlamaChatRole.assistant,
+              text: content,
+            ),
+          );
+        }
       }
-      if (replay.isNotEmpty) {
-        await chat.clearHistory(replayHistory: replay);
-      }
-      await chat.addQueryChunk(Message.text(text: question, isUser: true));
-      await for (final r in chat.generateChatResponseAsync()) {
-        if (r is TextResponse && r.token.isNotEmpty) yield r.token;
+      await for (final chunk in session.create(
+        [llama.LlamaTextContent(question)],
+        params: const llama.GenerationParams(maxTokens: 512),
+        enableThinking: false,
+      )) {
+        if (chunk.choices.isEmpty) continue;
+        final text = chunk.choices.first.delta.content;
+        if (text != null && text.isNotEmpty) yield text;
       }
     } finally {
-      try {
-        await chat.close();
-      } catch (_) {}
-      // Keep the model cached for the next turn; it is shared by core.
+      if (!gate.isCompleted) gate.complete();
     }
   }
 }
