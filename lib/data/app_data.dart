@@ -9,6 +9,7 @@ import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/commute.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
+import 'package:buckme_savings/models/trail.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/relay_store.dart';
 
@@ -66,6 +67,7 @@ class AppData extends ChangeNotifier {
   List<Story> _stories = [];
   String _peerId = '';
   MeetupPin? _meetup;
+  List<Trail> _trails = [];
 
   // ---- getters ----
   String get bank => _bank;
@@ -114,6 +116,9 @@ class AppData extends ChangeNotifier {
 
   /// The active meetup pin shared with friends, if any.
   MeetupPin? get meetup => _meetup;
+
+  /// Recorded breadcrumb trails, newest first.
+  List<Trail> get trails => _trails;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -225,6 +230,7 @@ class AppData extends ChangeNotifier {
       _meetup = null;
       _prefs!.remove('meetup');
     }
+    _trails = Trail.decode(_prefs!.getString('trails') ?? '');
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -458,6 +464,12 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setTrails(List<Trail> v) async {
+    _trails = v;
+    await _prefs!.setString('trails', Trail.encode(v));
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -624,6 +636,7 @@ class AppData extends ChangeNotifier {
     _stories = [];
     _peerId = '';
     _meetup = null;
+    _trails = [];
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();

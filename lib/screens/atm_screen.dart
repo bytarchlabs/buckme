@@ -11,8 +11,10 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/atm.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
+import 'package:buckme_savings/models/trail.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
+import 'package:buckme_savings/services/trail_service.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/services/bus_location_service.dart';
@@ -57,6 +59,8 @@ class _AtmScreenState extends State<AtmScreen> {
   StreamSubscription<MeetupPin?>? _meetupSub;
   StreamSubscription<Map<String, MeetupEta>>? _meetupEtaSub;
   StreamSubscription<MeetupEvent>? _meetupEventSub;
+  /// A saved trail being replayed on the map.
+  List<LatLng> _replayPoints = [];
 
   // ---- bus routes tab ----
   /// Sheet tab: 0 = ATMs, 1 = Terminals, 2 = Bus routes.
@@ -129,8 +133,9 @@ class _AtmScreenState extends State<AtmScreen> {
     });
     _posSub = _location.stream.listen((p) {
       if (!mounted) return;
-      setState(() => _position = p);
       FriendService.instance.watchLivePosition(p);
+      TrailService.instance.addPosition(p);
+      setState(() => _position = p);
       if (_selected != null && _online) _showRoute(_selected!);
       _refreshSuggestions();
     });
@@ -234,6 +239,176 @@ class _AtmScreenState extends State<AtmScreen> {
     if (!mounted) return;
     setState(() => _meetup = null);
     AppToast.info(context, 'Meetup cleared');
+  }
+
+  // ---- trails ----
+
+  /// Starts or stops recording a breadcrumb trail.
+  Future<void> _toggleTrail() async {
+    final trails = TrailService.instance;
+    if (trails.isRecording) {
+      final trail = await trails.stop();
+      if (!mounted) return;
+      setState(() {});
+      if (trail != null) {
+        AppToast.success(
+            context,
+            'Trail saved: ${(trail.distanceMeters / 1000).toStringAsFixed(2)} km '
+            'in ${(trail.durationSeconds / 60).round()} min');
+      }
+    } else {
+      await trails.start();
+      if (!mounted) return;
+      setState(() {});
+      AppToast.info(context, 'Recording your trail — move around');
+    }
+  }
+
+  /// Bottom sheet listing recorded trails: replay on the map or export GPX.
+  void _showTrails() {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.bg,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (ctx) {
+        final trails = AppData.instance.trails;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) => Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            constraints:
+                BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                        color: AppTheme.locked,
+                        borderRadius: BorderRadius.circular(2)),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                const Text('Breadcrumb trails',
+                    style: TextStyle(
+                        color: AppTheme.textDark,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 16)),
+                const SizedBox(height: 4),
+                const Text(
+                    'Recorded on this phone only. Replay one on the map or '
+                    'export it as GPX.',
+                    style:
+                        TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                const SizedBox(height: 10),
+                if (trails.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 20),
+                    child: Text('No trails yet. Tap the timeline button to record one.',
+                        style: TextStyle(
+                            color: AppTheme.textMuted, fontSize: 12)),
+                  )
+                else
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: [
+                        for (final t in trails)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                                color: AppTheme.card,
+                                borderRadius: BorderRadius.circular(12)),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.timeline,
+                                    color: AppTheme.accent, size: 20),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(t.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              color: AppTheme.textDark,
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 13)),
+                                      Text(
+                                        '${(t.distanceMeters / 1000).toStringAsFixed(2)} km · '
+                                        '${(t.durationSeconds / 60).round()} min · '
+                                        '${t.points.length} points',
+                                        style: const TextStyle(
+                                            color: AppTheme.textMuted,
+                                            fontSize: 10),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Show on map',
+                                  icon: const Icon(Icons.map_outlined,
+                                      color: AppTheme.savings, size: 19),
+                                  onPressed: () {
+                                    Navigator.pop(ctx);
+                                    _replayTrail(t);
+                                  },
+                                ),
+                                IconButton(
+                                  tooltip: 'Export GPX',
+                                  icon: const Icon(Icons.ios_share,
+                                      color: AppTheme.primary, size: 18),
+                                  onPressed: () {
+                                    unawaited(TrailService.instance.exportGpx(t));
+                                  },
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete trail',
+                                  icon: const Icon(Icons.delete_outline,
+                                      color: AppTheme.textMuted, size: 18),
+                                  onPressed: () async {
+                                    await TrailService.instance.delete(t.id);
+                                    setSheetState(() {});
+                                    if (mounted) setState(() {});
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Draws a saved trail on the map and zooms to it.
+  void _replayTrail(Trail trail) {
+    if (trail.points.length < 2) {
+      AppToast.warning(context, 'This trail has too few points to show');
+      return;
+    }
+    final points = trail.points.map((p) => LatLng(p.lat, p.lng)).toList();
+    setState(() {
+      _replayPoints = points;
+      _activeRoute = null;
+      _waypoints = [];
+      _userRoute = [];
+      _roadRoute = [];
+      _route = [];
+    });
+    _focusMap(points);
+    AppToast.info(context, 'Showing ${trail.name}');
   }
 
   Future<void> _recenter() async {
@@ -1047,6 +1222,20 @@ class _AtmScreenState extends State<AtmScreen> {
             icon: const Icon(Icons.my_location, color: AppTheme.textDark),
           ),
           IconButton(
+            onPressed: _toggleTrail,
+            tooltip: TrailService.instance.isRecording
+                ? 'Stop trail'
+                : 'Record a trail',
+            icon: Icon(
+              TrailService.instance.isRecording
+                  ? Icons.stop_circle
+                  : Icons.timeline,
+              color: TrailService.instance.isRecording
+                  ? AppTheme.warning
+                  : AppTheme.textDark,
+            ),
+          ),
+          IconButton(
             onPressed: () => setState(() => _placingNote = !_placingNote),
             tooltip: 'Map note',
             icon: Icon(_placingNote ? Icons.check_circle : Icons.sticky_note_2,
@@ -1109,6 +1298,24 @@ class _AtmScreenState extends State<AtmScreen> {
               points: _userRoute,
               color: AppTheme.savings,
               strokeWidth: 4,
+            ),
+          // The trail being recorded, drawn as it grows.
+          if (TrailService.instance.recording != null &&
+              TrailService.instance.recording!.points.length > 1)
+            AnimatedPolylineLayer(
+              points: TrailService.instance.recording!.points
+                  .map((p) => LatLng(p.lat, p.lng))
+                  .toList(),
+              color: AppTheme.accent,
+              strokeWidth: 4,
+            ),
+          // A saved trail replayed from the trails list.
+          if (_replayPoints.length > 1)
+            AnimatedPolylineLayer(
+              points: _replayPoints,
+              color: AppTheme.accent,
+              strokeWidth: 4,
+              borderColor: Colors.black54,
             ),
         ],
         layers: [
@@ -1327,6 +1534,12 @@ class _AtmScreenState extends State<AtmScreen> {
                       color: AppTheme.textDark,
                       fontWeight: FontWeight.bold,
                       fontSize: 16)),
+            ),
+            TextButton.icon(
+              onPressed: _showTrails,
+              icon: const Icon(Icons.timeline, size: 14, color: AppTheme.accent),
+              label: const Text('Trails',
+                  style: TextStyle(color: AppTheme.accent, fontSize: 12)),
             ),
             if (pin != null)
               TextButton.icon(
