@@ -53,8 +53,10 @@ class _AtmScreenState extends State<AtmScreen> {
   List<BusLocation> _terminals = [];
   MeetupPin? _meetup;
   Map<String, MeetupEta> _meetupEtas = {};
+  List<MeetupEvent> _meetupEvents = [];
   StreamSubscription<MeetupPin?>? _meetupSub;
   StreamSubscription<Map<String, MeetupEta>>? _meetupEtaSub;
+  StreamSubscription<MeetupEvent>? _meetupEventSub;
 
   // ---- bus routes tab ----
   /// Sheet tab: 0 = ATMs, 1 = Terminals, 2 = Bus routes.
@@ -107,6 +109,15 @@ class _AtmScreenState extends State<AtmScreen> {
         FriendService.instance.meetupEtaUpdates.listen((etas) {
       if (mounted) setState(() => _meetupEtas = etas);
     });
+    _meetupEventSub = FriendService.instance.meetupEvents.listen((event) {
+      if (!mounted) return;
+      setState(() => _meetupEvents.insert(0, event));
+      AppToast.info(
+          context,
+          event.arrived
+              ? '${event.name} arrived at the meetup'
+              : '${event.name} left the meetup');
+    });
     _init();
   }
 
@@ -119,6 +130,7 @@ class _AtmScreenState extends State<AtmScreen> {
     _posSub = _location.stream.listen((p) {
       if (!mounted) return;
       setState(() => _position = p);
+      FriendService.instance.watchLivePosition(p);
       if (_selected != null && _online) _showRoute(_selected!);
       _refreshSuggestions();
     });
@@ -152,6 +164,7 @@ class _AtmScreenState extends State<AtmScreen> {
     _suggestionTimer?.cancel();
     _meetupSub?.cancel();
     _meetupEtaSub?.cancel();
+    _meetupEventSub?.cancel();
     _sheetCtrl.dispose();
     super.dispose();
   }
@@ -1459,9 +1472,51 @@ class _AtmScreenState extends State<AtmScreen> {
                     ],
                   ),
                 )),
+          if (_meetupEvents.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            const Text('Arrivals',
+                style: TextStyle(
+                    color: AppTheme.textDark,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13)),
+            const SizedBox(height: 4),
+            ..._meetupEvents.take(6).map((e) => Padding(
+                  padding: const EdgeInsets.only(bottom: 3),
+                  child: Row(
+                    children: [
+                      Icon(
+                        e.arrived ? Icons.check_circle : Icons.directions_run,
+                        size: 13,
+                        color: e.arrived
+                            ? AppTheme.savings
+                            : AppTheme.textMuted,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          '${e.name} ${e.arrived ? 'arrived' : 'left'}',
+                          style: const TextStyle(
+                              color: AppTheme.textMuted, fontSize: 11),
+                        ),
+                      ),
+                      Text(
+                        _clock(DateTime.fromMillisecondsSinceEpoch(e.at)),
+                        style: const TextStyle(
+                            color: AppTheme.textMuted, fontSize: 10),
+                      ),
+                    ],
+                  ),
+                )),
+          ],
         ],
       ],
     );
+  }
+
+  String _clock(DateTime t) {
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    final m = t.minute.toString().padLeft(2, '0');
+    return '$h:$m ${t.hour < 12 ? 'AM' : 'PM'}';
   }
 
   Widget _buildTabs() {

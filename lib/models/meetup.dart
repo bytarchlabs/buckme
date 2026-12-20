@@ -73,8 +73,7 @@ class MeetupPin {
 }
 
 /// One friend's distance and ETA to the active meetup pin.
-class MeetupEta {
-  const MeetupEta({
+class MeetupEta {  const MeetupEta({
     required this.pinId,
     required this.peerId,
     required this.name,
@@ -109,6 +108,49 @@ class MeetupEta {
         distanceMeters: (j['distance_m'] as num?)?.toDouble() ?? 0,
         driveMinutes: (j['drive_min'] as num?)?.toInt() ?? 0,
         updatedAt: (j['updated_at'] as num?)?.toInt() ??
+            DateTime.now().millisecondsSinceEpoch,
+      );
+}
+
+/// A one-time "I arrived / I left" event around the meetup pin.
+///
+/// Each phone watches its own distance to the pin: crossing inside the radius
+/// fires ARRIVED once, leaving it fires LEFT once. The events are relayed to
+/// friends and kept for the meetup's history.
+class MeetupEvent {
+  const MeetupEvent({
+    required this.pinId,
+    required this.peerId,
+    required this.name,
+    required this.arrived,
+    required this.at,
+  });
+
+  /// Radius around the pin that counts as "arrived".
+  static const double radiusMeters = 100;
+
+  final String pinId;
+  final String peerId;
+  final String name;
+
+  /// True = ARRIVED, false = LEFT.
+  final bool arrived;
+  final int at;
+
+  Map<String, dynamic> toJson() => {
+        'pin_id': pinId,
+        'peer_id': peerId,
+        'name': name,
+        'arrived': arrived,
+        'at': at,
+      };
+
+  factory MeetupEvent.fromJson(Map<String, dynamic> j) => MeetupEvent(
+        pinId: j['pin_id']?.toString() ?? '',
+        peerId: j['peer_id']?.toString() ?? '',
+        name: j['name']?.toString() ?? 'Friend',
+        arrived: j['arrived'] as bool? ?? false,
+        at: (j['at'] as num?)?.toInt() ??
             DateTime.now().millisecondsSinceEpoch,
       );
 }

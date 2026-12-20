@@ -25,6 +25,7 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/presence.dart';
 import 'package:buckme_savings/models/social.dart';
+import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 
 /// A peer seen on the local network.
@@ -48,6 +49,7 @@ class _Wire {
   static const meetup = 'meetup';
   static const meetupClear = 'meetup_clear';
   static const meetupEta = 'meetup_eta';
+  static const meetupEvent = 'meetup_event';
 }
 
 class FriendService {
@@ -68,6 +70,8 @@ class FriendService {
   final Map<String, FriendPresence> _presence = {};
   /// Everyone's distance/ETA to the active meetup, keyed by peer id.
   final Map<String, MeetupEta> _meetupEtas = {};
+  /// Whether we're currently inside the meetup radius, per pin id.
+  final Map<String, bool> _insideMeetup = {};
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -84,6 +88,7 @@ class FriendService {
   final _nudgeController = StreamController<String>.broadcast();
   final _meetupController = StreamController<MeetupPin?>.broadcast();
   final _meetupEtaController = StreamController<Map<String, MeetupEta>>.broadcast();
+  final _meetupEventController = StreamController<MeetupEvent>.broadcast();
   StreamSubscription<Story>? _storySub;
   StreamSubscription<Friend>? _friendSub;
 
@@ -156,10 +161,14 @@ class FriendService {
       _meetupEtaController.stream;
   Map<String, MeetupEta> get meetupEtasNow => Map.unmodifiable(_meetupEtas);
 
+  /// Arrival/departure events around the meetup pin (ours and friends').
+  Stream<MeetupEvent> get meetupEvents => _meetupEventController.stream;
+
   /// Shares a meetup pin with every connected friend and stores it locally.
   Future<void> shareMeetup(MeetupPin pin) async {
     await AppData.instance.setMeetup(pin);
     _meetupEtas.clear();
+    _insideMeetup.remove(pin.id);
     _meetupEtaController.add(meetupEtasNow);
     for (final peerId in _connections.keys.toList()) {
       await sendTo(peerId, {'type': _Wire.meetup, ...pin.toJson()});
@@ -170,6 +179,7 @@ class FriendService {
   Future<void> clearMeetup() async {
     await AppData.instance.setMeetup(null);
     _meetupEtas.clear();
+    _insideMeetup.clear();
     _meetupEtaController.add(meetupEtasNow);
     for (final peerId in _connections.keys.toList()) {
       await sendTo(peerId, {'type': _Wire.meetupClear});
@@ -206,12 +216,50 @@ class FriendService {
     );
     _meetupEtas[eta.peerId] = eta;
     _meetupEtaController.add(meetupEtasNow);
+    _checkMeetupGeofence(pin, eta.peerId, eta.name, eta.distanceMeters);
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
       try {
         conn.send(jsonEncode({'type': _Wire.meetupEta, ...eta.toJson()}));
       } catch (_) {}
     }
+  }
+
+  /// Fires ARRIVED / LEFT once when a distance crosses the meetup radius,
+  /// and relays the event to friends.
+  void _checkMeetupGeofence(
+      MeetupPin pin, String peerId, String name, double meters) {
+    final inside = meters <= MeetupEvent.radiusMeters;
+    final wasInside = _insideMeetup[pin.id];
+    _insideMeetup[pin.id] = inside;
+    // Unknown before = no event, just remember the state.
+    if (wasInside == null || wasInside == inside) return;
+    final event = MeetupEvent(
+      pinId: pin.id,
+      peerId: peerId,
+      name: name,
+      arrived: inside,
+      at: DateTime.now().millisecondsSinceEpoch,
+    );
+    _meetupEventController.add(event);
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.meetupEvent, ...event.toJson()}));
+      } catch (_) {}
+    }
+  }
+
+  /// Keeps the meetup arrival check in sync with the live GPS feed: the map
+  /// screen forwards every position update, so ARRIVED/LEFT fires as you
+  /// cross the radius instead of waiting for the 30 s heartbeat.
+  void watchLivePosition(Position p) {
+    final pin = AppData.instance.meetup;
+    if (pin == null || !pin.isLive) return;
+    final meters =
+        Geolocator.distanceBetween(p.latitude, p.longitude, pin.lat, pin.lng);
+    _checkMeetupGeofence(
+        pin, _peerId ?? AppData.instance.peerId, _myName, meters);
   }
 
   /// Driving time in minutes between two points (OSRM), or null offline.
@@ -414,6 +462,7 @@ class FriendService {
             unawaited(AppData.instance.setMeetup(pin));
             _meetupController.add(pin);
             _meetupEtas.clear();
+            _insideMeetup.remove(pin.id);
             _meetupEtaController.add(meetupEtasNow);
             // Tell the group where I am relative to the pin right away.
             unawaited(publishMyEta());
@@ -421,6 +470,7 @@ class FriendService {
         case _Wire.meetupClear:
           unawaited(AppData.instance.setMeetup(null));
           _meetupEtas.clear();
+          _insideMeetup.clear();
           _meetupEtaController.add(meetupEtasNow);
           _meetupController.add(null);
         case _Wire.meetupEta:
@@ -429,6 +479,19 @@ class FriendService {
           if (pin != null && eta.pinId == pin.id) {
             _meetupEtas[eta.peerId] = eta;
             _meetupEtaController.add(meetupEtasNow);
+          }
+        case _Wire.meetupEvent:
+          final event = MeetupEvent.fromJson(map);
+          final pin = AppData.instance.meetup;
+          if (pin != null && event.pinId == pin.id) {
+            _meetupEventController.add(event);
+            unawaited(NotificationService.instance.show(
+              title: event.arrived ? '${event.name} arrived' : '${event.name} left',
+              body: event.arrived
+                  ? 'They reached the meetup: ${pin.label}'
+                  : 'They left the meetup: ${pin.label}',
+              id: event.at.remainder(100000),
+            ));
           }
         case _Wire.presence:
           _applyPresence(from, map);
