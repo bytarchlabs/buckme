@@ -10,6 +10,7 @@ import 'package:buckme_savings/models/commute.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/services/notification_service.dart';
+import 'package:buckme_savings/services/relay_store.dart';
 
 /// Central reactive store for all app data.
 ///
@@ -623,6 +624,7 @@ class AppData extends ChangeNotifier {
     _stories = [];
     _peerId = '';
     _meetup = null;
+    await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();
   }

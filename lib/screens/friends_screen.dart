@@ -80,6 +80,9 @@ class _FriendsScreenState extends State<FriendsScreen> {
     });
     // Ask every saved friend whether they're online right now.
     unawaited(_svc.probeFriends());
+    // Load the gossip history so the pending count for offline friends shows.
+    await _svc.loadRelay();
+    if (mounted) setState(() {});
   }
 
   void _reload() {
@@ -321,6 +324,24 @@ class _FriendsScreenState extends State<FriendsScreen> {
               SelectableText(_svc.peerId!,
                   style: const TextStyle(
                       color: AppTheme.primary, fontSize: 12)),
+            if (_svc.relayLoaded && _svc.relayPending > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(
+                  children: [
+                    const Icon(Icons.wifi_tethering,
+                        size: 12, color: AppTheme.savings),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Gossip relay: ${_svc.relayPending} update'
+                      '${_svc.relayPending == 1 ? '' : 's'} waiting for '
+                      'offline friends',
+                      style: const TextStyle(
+                          color: AppTheme.savings, fontSize: 10),
+                    ),
+                  ],
+                ),
+              ),
             const SizedBox(height: 14),
             _section('Add a friend'),
             Row(

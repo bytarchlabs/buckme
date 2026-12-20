@@ -24,8 +24,10 @@ import 'package:vibration/vibration.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/presence.dart';
+import 'package:buckme_savings/models/relay.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/notification_service.dart';
+import 'package:buckme_savings/services/relay_store.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 
 /// A peer seen on the local network.
@@ -50,6 +52,7 @@ class _Wire {
   static const meetupClear = 'meetup_clear';
   static const meetupEta = 'meetup_eta';
   static const meetupEvent = 'meetup_event';
+  static const relay = 'relay';
 }
 
 class FriendService {
@@ -72,6 +75,11 @@ class FriendService {
   final Map<String, MeetupEta> _meetupEtas = {};
   /// Whether we're currently inside the meetup radius, per pin id.
   final Map<String, bool> _insideMeetup = {};
+  /// Gossip relay: envelopes waiting to be forwarded and ids already seen.
+  List<RelayEnvelope> _relayQueue = [];
+  Map<String, int> _relaySeen = {};
+  int _relayCounter = 0;
+  bool _relayLoaded = false;
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -164,6 +172,13 @@ class FriendService {
   /// Arrival/departure events around the meetup pin (ours and friends').
   Stream<MeetupEvent> get meetupEvents => _meetupEventController.stream;
 
+  /// How many gossip envelopes are waiting for offline friends to reconnect.
+  int get relayPending => _relayQueue.length;
+  bool get relayLoaded => _relayLoaded;
+
+  /// Loads the gossip history now (the Friends screen shows its count).
+  Future<void> loadRelay() => _ensureRelayLoaded();
+
   /// Shares a meetup pin with every connected friend and stores it locally.
   Future<void> shareMeetup(MeetupPin pin) async {
     await AppData.instance.setMeetup(pin);
@@ -173,6 +188,7 @@ class FriendService {
     for (final peerId in _connections.keys.toList()) {
       await sendTo(peerId, {'type': _Wire.meetup, ...pin.toJson()});
     }
+    await _relayMessage({'type': 'meetup', ...pin.toJson()});
   }
 
   /// Clears the meetup locally and tells friends.
@@ -375,7 +391,8 @@ class FriendService {
         } catch (_) {}
         unawaited(publishMyEta());
       }
-      if (!opened.isCompleted) opened.complete(true);
+      // Deliver gossip they missed while offline.
+      unawaited(_ensureRelayLoaded().then((_) => _forwardRelay()));      if (!opened.isCompleted) opened.complete(true);
     });
     conn.onData((data) => _handleMessage(conn, data));
     try {
@@ -495,6 +512,8 @@ class FriendService {
           }
         case _Wire.presence:
           _applyPresence(from, map);
+        case _Wire.relay:
+          unawaited(_handleRelay(map));
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -593,7 +612,112 @@ class FriendService {
       });
       if (ok) sent++;
     }
+    // Also gossip it, so friends who are offline now get it later.
+    await _relayMessage({'type': 'story', 'story': story.toJson()});
     return sent;
+  }
+
+  // ---- gossip relay ----
+
+  /// Ids keep being remembered for [RelayEnvelope.lifetime], then drop off.
+  Future<void> _pruneRelaySeen() async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final cutoff = now - RelayEnvelope.lifetime.inMilliseconds;
+    _relaySeen.removeWhere((_, at) => at < cutoff);
+    await RelayStore.instance.saveSeen(_relaySeen);
+  }
+
+  /// Loads the relay history once (queue + seen ids).
+  Future<void> _ensureRelayLoaded() async {
+    if (_relayLoaded) return;
+    _relayLoaded = true;
+    _relayQueue = await RelayStore.instance.loadQueue();
+    _relaySeen = await RelayStore.instance.loadSeen();
+    await _pruneRelaySeen();
+  }
+
+  /// Wraps a social message in an envelope and sends it to every friend,
+  /// remembering it so it can also be forwarded on their behalf.
+  Future<void> _relayMessage(Map<String, dynamic> payload) async {
+    await _ensureRelayLoaded();
+    _relayCounter++;
+    final envelope = RelayEnvelope(
+      id: '${_peerId ?? AppData.instance.peerId}-'
+          '${DateTime.now().millisecondsSinceEpoch}-$_relayCounter',
+      origin: _peerId ?? AppData.instance.peerId,
+      originName: _myName,
+      at: DateTime.now().millisecondsSinceEpoch,
+      payload: payload,
+    );
+    _relaySeen[envelope.id] = envelope.at;
+    _relayQueue.add(envelope);
+    unawaited(RelayStore.instance.saveSeen(_relaySeen));
+    unawaited(RelayStore.instance.saveQueue(_relayQueue));
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.relay, ...envelope.toJson()}));
+      } catch (_) {}
+    }
+  }
+
+  /// Receives a relayed envelope: applies it once, then forwards it.
+  Future<void> _handleRelay(Map<String, dynamic> map) async {
+    await _ensureRelayLoaded();
+    final envelope = RelayEnvelope.fromJson(map);
+    if (envelope.id.isEmpty || envelope.payload.isEmpty) return;
+    // Already handled (possibly via another friend): drop it.
+    if (_relaySeen.containsKey(envelope.id)) return;
+    _relaySeen[envelope.id] = DateTime.now().millisecondsSinceEpoch;
+    _applyRelayed(envelope.payload);
+    if (envelope.canForward) _relayQueue.add(envelope.forwarded());
+    unawaited(RelayStore.instance.saveSeen(_relaySeen));
+    unawaited(RelayStore.instance.saveQueue(_relayQueue));
+    _forwardRelay();
+  }
+
+  /// Applies a relayed payload locally, exactly like a direct message.
+  void _applyRelayed(Map<String, dynamic> payload) {
+    final type = payload['type']?.toString();
+    switch (type) {
+      case 'story':
+        final json = payload['story'];
+        if (json is Map) {
+          final story =
+              Story.fromJson(Map<String, dynamic>.from(json)).copyWith(mine: false);
+          if (story.isLive) _storyController.add(story);
+        }
+      case 'meetup':
+        final pin = MeetupPin.fromJson(payload);
+        if (pin.isLive && AppData.instance.meetup == null) {
+          unawaited(AppData.instance.setMeetup(pin));
+          _meetupController.add(pin);
+        }
+      case 'meetup_event':
+        final event = MeetupEvent.fromJson(payload);
+        final pin = AppData.instance.meetup;
+        if (pin != null && event.pinId == pin.id) {
+          _meetupEventController.add(event);
+        }
+    }
+  }
+
+  /// Sends every queued envelope to all connected friends (skipping the
+  /// origin), then keeps only what still needs forwarding.
+  void _forwardRelay() {
+    if (_relayQueue.isEmpty) return;
+    for (final envelope in _relayQueue) {
+      if (!envelope.canForward) continue;
+      for (final conn in _connections.values) {
+        if (!conn.isOpen || conn.peerId == envelope.origin) continue;
+        try {
+          conn.send(jsonEncode({'type': _Wire.relay, ...envelope.toJson()}));
+        } catch (_) {}
+      }
+    }
+    // Keep it queued for friends who are offline right now; drop dead ones.
+    _relayQueue = _relayQueue.where((e) => e.isLive && e.canForward).toList();
+    unawaited(RelayStore.instance.saveQueue(_relayQueue));
   }
 
   // ---- presence ----
