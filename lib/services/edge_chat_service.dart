@@ -32,6 +32,7 @@ class ChatModelOption {
     required this.modelType,
     required this.fileName,
     required this.url,
+    this.fileType = ModelFileType.litertlm,
   });
 
   /// Stable key stored in preferences when the user picks this model.
@@ -47,8 +48,25 @@ class ChatModelOption {
   final String fileName;
   final String url;
 
+  /// Engine selector: litertlm (.litertlm) or gguf (.gguf via llama.cpp).
+  final ModelFileType fileType;
+
   /// Literal catalog id used to check installation without loading the model.
   String get installName => fileName;
+
+  static ModelFileType parseFileType(String raw) {
+    switch (raw.toLowerCase()) {
+      case 'gguf':
+        return ModelFileType.gguf;
+      case 'task':
+        return ModelFileType.task;
+      case 'bin':
+      case 'binary':
+        return ModelFileType.binary;
+      default:
+        return ModelFileType.litertlm;
+    }
+  }
 
   static ModelType parseType(String raw) {
     switch (raw) {
@@ -93,6 +111,8 @@ class ChatModelOption {
           j['modelType']?.toString() ?? ''),
       fileName: j['file_name']?.toString() ?? j['fileName']?.toString() ?? '',
       url: j['url']?.toString() ?? '',
+      fileType: parseFileType(j['file_type']?.toString() ??
+          j['fileType']?.toString() ?? 'litertlm'),
     );
   }
 
@@ -106,6 +126,7 @@ class ChatModelOption {
         'space_required_mb': spaceRequiredMb,
         'requirements': requirements,
         'model_type': modelType.toString().split('.').last,
+        'file_type': fileType.toString().split('.').last,
         'file_name': fileName,
         'url': url,
       };
@@ -168,6 +189,53 @@ class EdgeChatService {
       url: 'https://huggingface.co/sasha-denisov/function-gemma-270M-it/resolve/'
           '5576af584d75618cdf0cd07b5e79c6fd9ac0ace5/'
           'functiongemma-270M-it.litertlm',
+    ),
+    ChatModelOption(
+      id: 'lfm2_5_230m_gguf',
+      displayName: 'LFM2.5 230M · GGUF Q4_K_M',
+      description: 'GGUF via llama.cpp. Smallest GGUF option (153 MB), '
+          'multilingual.',
+      sizeMb: 153,
+      quantization: 'Q4_K_M (GGUF)',
+      ramRequiredMb: 600,
+      spaceRequiredMb: 400,
+      requirements: 'Android arm64, llama.cpp runtime. Q4_K_M quantized.',
+      modelType: ModelType.general,
+      fileType: ModelFileType.gguf,
+      fileName: 'LFM2.5-230M-Q4_K_M.gguf',
+      url: 'https://huggingface.co/LiquidAI/LFM2.5-230M-GGUF/resolve/'
+          '03502067c64ce32ac4fe87b0cec0310a1a13d3e9/LFM2.5-230M-Q4_K_M.gguf',
+    ),
+    ChatModelOption(
+      id: 'qwen3_0_6b_gguf',
+      displayName: 'Qwen3 0.6B · GGUF Q4_K_M',
+      description: 'GGUF via llama.cpp. Q4_K_M quantized, multilingual.',
+      sizeMb: 397,
+      quantization: 'Q4_K_M (GGUF)',
+      ramRequiredMb: 900,
+      spaceRequiredMb: 700,
+      requirements: 'Android arm64, llama.cpp runtime. Q4_K_M quantized.',
+      modelType: ModelType.qwen3,
+      fileType: ModelFileType.gguf,
+      fileName: 'Qwen3-0.6B-Q4_K_M.gguf',
+      url: 'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/'
+          '50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf',
+    ),
+    ChatModelOption(
+      id: 'qwen2_5_0_5b_gguf',
+      displayName: 'Qwen2.5 0.5B · GGUF Q4_K_M',
+      description: 'GGUF via llama.cpp. Strong small chat model, multilingual.',
+      sizeMb: 491,
+      quantization: 'Q4_K_M (GGUF)',
+      ramRequiredMb: 1000,
+      spaceRequiredMb: 800,
+      requirements: 'Android arm64, llama.cpp runtime. Q4_K_M quantized.',
+      modelType: ModelType.qwen,
+      fileType: ModelFileType.gguf,
+      fileName: 'qwen2.5-0.5b-instruct-q4_k_m.gguf',
+      url: 'https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/'
+          '9217f5db79a29953eb74d5343926648285ec7e67/'
+          'qwen2.5-0.5b-instruct-q4_k_m.gguf',
     ),
   ];
 
@@ -306,9 +374,9 @@ class EdgeChatService {
     return FlutterEdgeAi.activeModelSpec != null;
   }
 
-  /// Re-activates a downloaded model if it isn't the active inference model.
+  /// Re-activates the selected model if it's installed but not the active
+  /// inference model (e.g. after switching models, or after a reinstall).
   Future<void> _ensureActive(ChatModelOption m) async {
-    if (FlutterEdgeAi.activeModelSpec != null) return;
     try {
       final installs = await FlutterEdgeAi.listInstallations(
         type: ModelManagementType.inference,
@@ -320,6 +388,7 @@ class EdgeChatService {
         final displayMatch = inst.displayName == m.fileName ||
             inst.displayName == m.displayName;
         if (nameMatch || displayMatch) {
+          if (inst.isActive) return; // already active
           await FlutterEdgeAi.activateModel(inst.installationId);
           return;
         }
@@ -367,7 +436,7 @@ class EdgeChatService {
     try {
       final install = FlutterEdgeAi.installModel(
         modelType: m.modelType,
-        fileType: ModelFileType.litertlm,
+        fileType: m.fileType,
       ).fromNetwork(
         m.url,
         foreground: true,

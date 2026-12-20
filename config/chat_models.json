@@ -12,6 +12,7 @@
       "requirements": "Android 11+ (API 30), arm64-v8a, LiteRT-LM runtime. ~1 GB free RAM recommended.",
       "description": "Best all-round small chat model. Multilingual, supports tools and thinking.",
       "model_type": "qwen3",
+      "file_type": "litertlm",
       "file_name": "Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm",
       "url": "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/e6687177e00897731e7716267eebd4eba0dde7c2/Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm"
     },
@@ -25,6 +26,7 @@
       "requirements": "Android 11+ (API 30), arm64-v8a, LiteRT-LM runtime. Works on low-RAM phones.",
       "description": "Smallest option. Fast replies, multilingual.",
       "model_type": "general",
+      "file_type": "litertlm",
       "file_name": "LFM2.5-230M_int4.litertlm",
       "url": "https://huggingface.co/litert-community/LFM2.5-230M/resolve/58f0603b4576964013c87bbd75124a358d48cd44/LFM2.5-230M_int4.litertlm"
     },
@@ -38,8 +40,51 @@
       "requirements": "Android 11+ (API 30), arm64-v8a, LiteRT-LM runtime. Verified on Android.",
       "description": "Good at structured answers and tool-style responses.",
       "model_type": "functionGemma",
+      "file_type": "litertlm",
       "file_name": "functiongemma-270M-it.litertlm",
       "url": "https://huggingface.co/sasha-denisov/function-gemma-270M-it/resolve/5576af584d75618cdf0cd07b5e79c6fd9ac0ace5/functiongemma-270M-it.litertlm"
+    },
+    {
+      "id": "lfm2_5_230m_gguf",
+      "name": "LFM2.5 230M · GGUF Q4_K_M",
+      "size_mb": 153,
+      "quantization": "Q4_K_M (GGUF)",
+      "ram_required_mb": 600,
+      "space_required_mb": 400,
+      "requirements": "Android arm64, llama.cpp runtime. Q4_K_M quantized.",
+      "description": "GGUF via llama.cpp. Smallest GGUF option, multilingual.",
+      "model_type": "general",
+      "file_type": "gguf",
+      "file_name": "LFM2.5-230M-Q4_K_M.gguf",
+      "url": "https://huggingface.co/LiquidAI/LFM2.5-230M-GGUF/resolve/03502067c64ce32ac4fe87b0cec0310a1a13d3e9/LFM2.5-230M-Q4_K_M.gguf"
+    },
+    {
+      "id": "qwen3_0_6b_gguf",
+      "name": "Qwen3 0.6B · GGUF Q4_K_M",
+      "size_mb": 397,
+      "quantization": "Q4_K_M (GGUF)",
+      "ram_required_mb": 900,
+      "space_required_mb": 700,
+      "requirements": "Android arm64, llama.cpp runtime. Q4_K_M quantized.",
+      "description": "GGUF via llama.cpp. Q4_K_M quantized, multilingual.",
+      "model_type": "qwen3",
+      "file_type": "gguf",
+      "file_name": "Qwen3-0.6B-Q4_K_M.gguf",
+      "url": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf"
+    },
+    {
+      "id": "qwen2_5_0_5b_gguf",
+      "name": "Qwen2.5 0.5B · GGUF Q4_K_M",
+      "size_mb": 491,
+      "quantization": "Q4_K_M (GGUF)",
+      "ram_required_mb": 1000,
+      "space_required_mb": 800,
+      "requirements": "Android arm64, llama.cpp runtime. Q4_K_M quantized.",
+      "description": "GGUF via llama.cpp. Strong small chat model, multilingual.",
+      "model_type": "qwen",
+      "file_type": "gguf",
+      "file_name": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+      "url": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf"
     }
   ]
 }

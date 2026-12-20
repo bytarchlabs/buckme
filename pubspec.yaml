@@ -11,6 +11,7 @@ dependencies:
     sdk: flutter
   flutter_edge_ai: ^2.9.3
   flutter_edge_ai_litertlm: ^1.24.1
+  flutter_edge_ai_llama: ^0.5.0
   cupertino_icons: ^1.0.6
   shared_preferences: ^2.2.3
   provider: ^6.1.2
@@ -69,3 +70,11 @@ flutter_native_splash:
   android: true
   ios: false
   web: false
+
+# Keep llama.cpp (GGUF) selected explicitly. llamadart drops its LiteRT-LM
+# runtime when flutter_edge_ai_llama is in the app graph; both engines
+# coexist (flutter_edge_ai_litertlm owns LiteRT-LM).
+hooks:
+  user_defines:
+    llamadart:
+      llamadart_native_runtimes: [llama_cpp]

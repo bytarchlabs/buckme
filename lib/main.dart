@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
+import 'package:flutter_edge_ai_llama/flutter_edge_ai_llama.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/offline_pack_service.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
@@ -60,7 +61,7 @@ Future<void> main() async {
   // models are downloaded on demand from Settings → Chat model.
   try {
     await FlutterEdgeAi.initialize(
-      inferenceEngines: const [LiteRtLmEngine()],
+      inferenceEngines: const [LiteRtLmEngine(), LlamaEngineProvider()],
     );
   } catch (e) {
     // On-device chat models are optional; the rest of the app works without.
