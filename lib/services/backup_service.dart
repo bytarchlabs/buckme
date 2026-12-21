@@ -16,6 +16,7 @@ import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/social.dart';
+import 'package:buckme_savings/models/sou_sou.dart';
 import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:buckme_savings/models/transaction.dart';
@@ -50,6 +51,7 @@ class BackupService {
     final carpools = data.carpools.map((e) => e.toJson()).toList();
     final pools = data.pools.map((e) => e.toJson()).toList();
     final spendZones = data.spendZones.map((e) => e.toJson()).toList();
+    final souSous = data.souSous.map((e) => e.toJson()).toList();
     final receiptList = receipts.map((r) => r.toJson()).toList();
 
     final info = await PackageInfo.fromPlatform();
@@ -100,6 +102,7 @@ class BackupService {
       'carpools': carpools,
       'pools': pools,
       'spendZones': spendZones,
+      'souSous': souSous,
       'receipts': receiptList,
     };
   }
@@ -214,6 +217,9 @@ class BackupService {
         .toList() ?? []);
     await data.setSpendZones((decoded['spendZones'] as List<dynamic>?)
         ?.map((e) => SpendZone.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setSouSous((decoded['souSous'] as List<dynamic>?)
+        ?.map((e) => SouSou.fromJson(e as Map<String, dynamic>))
         .toList() ?? []);
 
     final receipts = (decoded['receipts'] as List<dynamic>?)

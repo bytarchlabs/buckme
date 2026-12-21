@@ -15,6 +15,7 @@ import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/price_entry.dart';
+import 'package:buckme_savings/models/sou_sou.dart';
 import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:buckme_savings/services/notification_service.dart';
@@ -83,6 +84,7 @@ class AppData extends ChangeNotifier {
   List<CarpoolRide> _carpools = [];
   List<BulkPool> _pools = [];
   List<SpendZone> _spendZones = [];
+  List<SouSou> _souSous = [];
 
   // ---- getters ----
   String get bank => _bank;
@@ -156,6 +158,9 @@ class AppData extends ChangeNotifier {
 
   /// Local circles that warn when the user walks in.
   List<SpendZone> get spendZones => _spendZones;
+
+  /// Rotating savings clubs tracked on this phone.
+  List<SouSou> get souSous => _souSous;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -276,6 +281,7 @@ class AppData extends ChangeNotifier {
     _carpools = CarpoolRide.decode(_prefs!.getString('carpools') ?? '');
     _pools = BulkPool.decode(_prefs!.getString('pools') ?? '');
     _spendZones = SpendZone.decode(_prefs!.getString('spend_zones') ?? '');
+    _souSous = SouSou.decode(_prefs!.getString('sou_sous') ?? '');
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -563,6 +569,12 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setSouSous(List<SouSou> v) async {
+    _souSous = v.where((s) => s.isValid).toList();
+    await _prefs!.setString('sou_sous', SouSou.encode(_souSous));
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -738,6 +750,7 @@ class AppData extends ChangeNotifier {
     _carpools = [];
     _pools = [];
     _spendZones = [];
+    _souSous = [];
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();
