@@ -3,20 +3,32 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'package:buckme_savings/models/feed.dart';
+import 'package:buckme_savings/services/post_service.dart';
 import 'package:buckme_savings/services/story_image.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/share_moment_sheet.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 
-/// Expanded, read-only view of a public 24-hour post from the feed.
-class PostViewerScreen extends StatelessWidget {
+/// Expanded view of a public 24-hour post from the feed.
+///
+/// The author can delete their own post here; everyone can share it.
+class PostViewerScreen extends StatefulWidget {
   const PostViewerScreen({super.key, required this.moment});
 
   final FeedMoment moment;
 
+  @override
+  State<PostViewerScreen> createState() => _PostViewerScreenState();
+}
+
+class _PostViewerScreenState extends State<PostViewerScreen> {
   static const List<Color> _gradient = [
     Color(0xFF0284C7),
     Color(0xFF3730A3),
   ];
+
+  FeedMoment get moment => widget.moment;
 
   Uint8List? _photo() {
     final raw = moment.imageBase64;
@@ -28,6 +40,48 @@ class PostViewerScreen extends StatelessWidget {
     }
   }
 
+  Future<void> _share() async {
+    await showShareMomentSheet(context, moment);
+  }
+
+  Future<void> _delete() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text(
+          'Delete post?',
+          style: TextStyle(color: AppTheme.textDark, fontSize: 17),
+        ),
+        content: const Text(
+          'It disappears from your feed and from friends right away.',
+          style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Delete',
+              style: TextStyle(color: Color(0xFFFF3040)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final rawId = moment.id.startsWith('post-')
+        ? moment.id.substring('post-'.length)
+        : moment.id;
+    await PostService.instance.delete(rawId);
+    if (!mounted) return;
+    AppToast.success(context, 'Post deleted');
+    Navigator.maybePop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     final photo = _photo();
@@ -36,6 +90,7 @@ class PostViewerScreen extends StatelessWidget {
         : moment.authorName.trim();
     final handle = moment.handleLabel;
     final text = moment.title.trim();
+    final place = moment.place.trim();
     return Scaffold(
       backgroundColor: AppTheme.bg,
       appBar: AppBar(
@@ -58,6 +113,19 @@ class PostViewerScreen extends StatelessWidget {
             ),
           ],
         ),
+        actions: [
+          IconButton(
+            onPressed: _share,
+            tooltip: 'Share',
+            icon: const Icon(Icons.send_outlined, color: AppTheme.textDark),
+          ),
+          if (moment.mine)
+            IconButton(
+              onPressed: _delete,
+              tooltip: 'Delete',
+              icon: const Icon(Icons.delete_outline, color: AppTheme.textDark),
+            ),
+        ],
       ),
       body: SafeArea(
         top: false,
@@ -116,6 +184,28 @@ class PostViewerScreen extends StatelessWidget {
                 ),
               ],
             ),
+            if (place.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Icon(Icons.place_outlined,
+                      color: AppTheme.accent, size: 16),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      place,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 16),
             if (photo != null) ...[
               ClipRRect(

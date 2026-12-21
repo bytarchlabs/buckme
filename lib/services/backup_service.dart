@@ -14,6 +14,7 @@ import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
+import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/receipt_split.dart';
@@ -46,6 +47,7 @@ class BackupService {
     final friends = data.friends.map((e) => e.toJson()).toList();
     final stories = data.stories.map((e) => e.toJson()).toList();
     final posts = data.posts.map((e) => e.toJson()).toList();
+    final messages = data.messages.map((e) => e.toJson()).toList();
     final trails = data.trails.map((e) => e.toJson()).toList();
     final rooms = data.rooms.map((e) => e.toJson()).toList();
     final deals = data.deals.map((e) => e.toJson()).toList();
@@ -99,6 +101,7 @@ class BackupService {
       'friends': friends,
       'stories': stories,
       'posts': posts,
+      'messages': messages,
       'meetup': data.meetup?.toJson(),
       'trails': trails,
       'rooms': rooms,
@@ -201,6 +204,9 @@ class BackupService {
         .toList() ?? []);
     await data.setPosts((decoded['posts'] as List<dynamic>?)
         ?.map((e) => Post.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setMessages((decoded['messages'] as List<dynamic>?)
+        ?.map((e) => DirectMessage.fromJson(e as Map<String, dynamic>))
         .toList() ?? []);
     final meetup = decoded['meetup'];
     await data.setMeetup(meetup is Map<String, dynamic>

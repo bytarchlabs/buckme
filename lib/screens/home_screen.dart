@@ -40,6 +40,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final svc = FriendService.instance;
     // New social activity leaves a dot on the Friends tab until it's opened.
     _subs.add(svc.incomingStories.listen((_) => _bumpFriendsBadge()));
+    _subs.add(svc.incomingMessages.listen((_) => _bumpFriendsBadge()));
     _subs.add(svc.nudges.listen((_) => _bumpFriendsBadge()));
     _subs.add(svc.cheerUpdates.listen((_) => _bumpFriendsBadge()));
   }

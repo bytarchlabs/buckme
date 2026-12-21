@@ -21,11 +21,18 @@ class PostService {
 
   /// Builds a public post, keeps it locally for 24 hours and shares it.
   ///
+  /// Pass the map spot's [placeName], [address] and coordinates when posting
+  /// from a place; all are optional.
+  ///
   /// Returns how many phones it was sent to directly (0 when nobody is
   /// reachable right now; the post is still saved and queued for the relay).
   Future<int> publish({
     required String text,
     Uint8List? photo,
+    String placeName = '',
+    String address = '',
+    double? lat,
+    double? lng,
   }) async {
     String? image;
     if (photo != null && photo.isNotEmpty) {
@@ -39,6 +46,22 @@ class PostService {
     if (cleanText.isEmpty && image == null) {
       throw ArgumentError('Add some text or a photo first');
     }
+    var cleanPlace = placeName.trim();
+    if (cleanPlace.length > Post.maxPlaceLength) {
+      cleanPlace = cleanPlace.substring(0, Post.maxPlaceLength);
+    }
+    var cleanAddress = address.trim();
+    if (cleanAddress.length > Post.maxPlaceLength) {
+      cleanAddress = cleanAddress.substring(0, Post.maxPlaceLength);
+    }
+    final coordsOk = lat != null &&
+        lng != null &&
+        lat.isFinite &&
+        lng.isFinite &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180;
     final name = AppData.instance.userName.trim();
     final handle = AppData.instance.userHandle
         .trim()
@@ -47,12 +70,15 @@ class PostService {
       id: const Uuid().v4(),
       author: name.isEmpty ? 'BuckMe user' : name,
       authorHandle: handle,
-      authorPeerId:
-          FriendService.instance.peerId ?? AppData.instance.peerId,
+      authorPeerId: FriendService.instance.myPeerId,
       text: cleanText,
       timestamp: DateTime.now().millisecondsSinceEpoch,
       imageBase64: image,
       mine: true,
+      placeName: cleanPlace,
+      address: cleanAddress,
+      lat: coordsOk ? lat : null,
+      lng: coordsOk ? lng : null,
     );
     final list = List<Post>.from(AppData.instance.posts)..insert(0, post);
     await AppData.instance.setPosts(list);
@@ -67,7 +93,22 @@ class PostService {
     await AppData.instance.setPosts(list);
   }
 
+  /// Deletes a post. Own posts are removed everywhere (locally, directly and
+  /// through the relay); other people's are only hidden on this phone.
   Future<void> delete(String id) async {
+    Post? existing;
+    for (final p in AppData.instance.allPosts) {
+      if (p.id == id) {
+        existing = p;
+        break;
+      }
+    }
+    if (existing == null) return;
+    final myId = FriendService.instance.myPeerId;
+    if (existing.mine || (myId.isNotEmpty && existing.authorPeerId == myId)) {
+      await FriendService.instance.removePost(id);
+      return;
+    }
     final list = List<Post>.from(AppData.instance.allPosts)
       ..removeWhere((p) => p.id == id);
     await AppData.instance.setPosts(list);

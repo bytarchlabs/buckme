@@ -20,6 +20,7 @@ import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/services/friend_service.dart';
+import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/services/trail_service.dart';
@@ -34,6 +35,7 @@ import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/widgets/buck_map.dart';
+import 'package:buckme_savings/widgets/post_composer.dart';
 import 'package:buckme_savings/widgets/story_composer.dart';
 import 'package:buckme_savings/models/social.dart';
 
@@ -48,7 +50,6 @@ class AtmScreen extends StatefulWidget {
 }
 
 class _AtmScreenState extends State<AtmScreen> {
-  String _bank = '';
   Position? _position;
   String? _error;
   bool _online = true;
@@ -126,7 +127,6 @@ class _AtmScreenState extends State<AtmScreen> {
   @override
   void initState() {
     super.initState();
-    _bank = context.read<AppData>().bank;
     _position = _location.current;
     _meetup = AppData.instance.meetup;
     _meetupEtas = FriendService.instance.meetupEtasNow;
@@ -544,6 +544,105 @@ class _AtmScreenState extends State<AtmScreen> {
   LatLng get _userLatLng => _position == null
       ? const LatLng(17.5046, -88.1962)
       : LatLng(_position!.latitude, _position!.longitude);
+
+  /// Opens the spot options for wherever the user is right now.
+  Future<void> _addHere() => _showSpotSheet(_userLatLng);
+
+  /// Opens the composer for a story at [point] (public or local only) or a
+  /// public post there, with a map note as the third option.
+  Future<void> _showSpotSheet(LatLng point) async {
+    final label =
+        '${point.latitude.toStringAsFixed(4)}, ${point.longitude.toStringAsFixed(4)}';
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppTheme.card,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('This spot',
+                  style: TextStyle(
+                      color: AppTheme.textDark,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold)),
+              const SizedBox(height: 2),
+              Text(label,
+                  style: const TextStyle(
+                      color: AppTheme.textMuted, fontSize: 11)),
+              const SizedBox(height: 12),
+              _spotOption(
+                ctx,
+                'story',
+                Icons.auto_stories_outlined,
+                AppTheme.warning,
+                'Add a story',
+                'Public for 24h, or keep it local',
+              ),
+              _spotOption(
+                ctx,
+                'post',
+                Icons.dynamic_feed_outlined,
+                AppTheme.primary,
+                'Add a post',
+                'Public text or photo for 24h',
+              ),
+              _spotOption(
+                ctx,
+                'note',
+                Icons.sticky_note_2_outlined,
+                AppTheme.accent,
+                'Drop a map note',
+                'Private pin on your own map',
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'story':
+        await showStoryComposer(
+          context,
+          place: StoryPlace.other,
+          placeName: 'Pinned spot',
+          address: label,
+          lat: point.latitude,
+          lng: point.longitude,
+        );
+      case 'post':
+        await showPostComposer(
+          context,
+          placeName: 'Pinned spot',
+          address: label,
+          lat: point.latitude,
+          lng: point.longitude,
+        );
+      case 'note':
+        await _savePendingNote(point);
+    }
+  }
+
+  Widget _spotOption(BuildContext ctx, String value, IconData icon,
+      Color color, String title, String subtitle) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon, color: color, size: 22),
+      title: Text(title,
+          style: const TextStyle(
+              color: AppTheme.textDark,
+              fontSize: 14,
+              fontWeight: FontWeight.w600)),
+      subtitle: Text(subtitle,
+          style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+      onTap: () => Navigator.pop(ctx, value),
+    );
+  }
 
   Future<void> _showNote(MapNote note) async {
     final titleCtrl = TextEditingController(text: note.title);
@@ -1218,6 +1317,9 @@ class _AtmScreenState extends State<AtmScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Rebuild when stories, notes or other shared data changes so the map
+    // markers stay current.
+    context.watch<AppData>();
     return Scaffold(
       backgroundColor: AppTheme.bg,
       body: SafeArea(
@@ -1237,6 +1339,29 @@ class _AtmScreenState extends State<AtmScreen> {
               right: 12,
               top: 90,
               child: SafeArea(child: OfflineChip()),
+            ),
+            Positioned(
+              right: 12,
+              top: 138,
+              child: SafeArea(
+                child: FilledButton.icon(
+                  onPressed: _addHere,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 9),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(22)),
+                  ),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text(
+                    'Add',
+                    style: TextStyle(
+                        fontWeight: FontWeight.bold, fontSize: 13),
+                  ),
+                ),
+              ),
             ),
             _buildAtmSheet(),
           ],
@@ -1266,15 +1391,15 @@ class _AtmScreenState extends State<AtmScreen> {
             width: 38,
             height: 38,
             decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(10)),
-            child: const Icon(Icons.account_balance, color: AppTheme.primary, size: 19),
+            child: const Icon(Icons.atm, color: AppTheme.primary, size: 19),
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_bank.isEmpty ? 'ATM Finder' : _bank,
-                    style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
+                const Text('Map',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
                 Text(
                   _position == null
                       ? 'Waiting for GPS...'
@@ -1337,6 +1462,7 @@ class _AtmScreenState extends State<AtmScreen> {
           _placingSpendZone = false;
         }),
         onNoteTap: _showNote,
+        onMapLongPress: _showSpotSheet,
         onMapTap: (point) {
           if (_placingNote) {
             setState(() => _placingNote = false);
@@ -1580,6 +1706,72 @@ class _AtmScreenState extends State<AtmScreen> {
                       ),
                     ),
                   )),
+              // Stories friends and we shared at places, one pin per group.
+              ...(() {
+                final out = <Marker>[];
+                for (final entry in FeedService.storyGroups().entries) {
+                  final list = entry.value;
+                  final latest = list.last;
+                  // Only pin stories that carry real coordinates.
+                  if (latest.lat == 0 && latest.lng == 0) continue;
+                  final mine = entry.key == 'me';
+                  out.add(Marker(
+                    point: LatLng(latest.lat, latest.lng),
+                    width: 42,
+                    height: 42,
+                    child: GestureDetector(
+                      onTap: () => Navigator.pushNamed(
+                        context,
+                        '/story-viewer',
+                        arguments: entry.key,
+                      ),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: mine ? AppTheme.savings : AppTheme.warning,
+                          border: Border.all(color: Colors.white, width: 2),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 4),
+                          ],
+                        ),
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            const Center(
+                              child: Icon(Icons.auto_stories,
+                                  color: Colors.white, size: 18),
+                            ),
+                            if (list.length > 1)
+                              Positioned(
+                                right: -3,
+                                top: -3,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 4, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.bg,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    '${list.length}',
+                                    style: TextStyle(
+                                      color: mine
+                                          ? AppTheme.savings
+                                          : AppTheme.warning,
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ));
+                }
+                return out;
+              })(),
               // Live pins of people in the event rooms we've joined.
               ...(() {
                 final my = _myPeer;
@@ -4637,6 +4829,21 @@ class _AtmScreenState extends State<AtmScreen> {
                       : Geolocator.distanceBetween(
                           _position!.latitude, _position!.longitude, _selected!.lat, _selected!.lng),
                   onDirections: () => _showRoute(_selected!),
+                  onAddStory: () => showStoryComposer(
+                    context,
+                    place: StoryPlace.atm,
+                    placeName: _selected!.name,
+                    address: _selected!.address,
+                    lat: _selected!.lat,
+                    lng: _selected!.lng,
+                  ),
+                  onAddPost: () => showPostComposer(
+                    context,
+                    placeName: _selected!.name,
+                    address: _selected!.address,
+                    lat: _selected!.lat,
+                    lng: _selected!.lng,
+                  ),
                   onClose: () => setState(() {
                     _selected = null;
                     _route = [];
@@ -4645,7 +4852,7 @@ class _AtmScreenState extends State<AtmScreen> {
               else if (_tab == 0) ...[
                 Row(
                   children: [
-                    const Icon(Icons.account_balance, color: AppTheme.primary, size: 18),
+                    const Icon(Icons.atm, color: AppTheme.primary, size: 18),
                     const SizedBox(width: 8),
                     const Expanded(
                       child: Text('Nearby ATMs', style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 16)),
@@ -4888,7 +5095,16 @@ class _DetailCard extends StatelessWidget {
   final double distance;
   final VoidCallback onDirections;
   final VoidCallback onClose;
-  const _DetailCard({required this.atm, required this.distance, required this.onDirections, required this.onClose});
+  final VoidCallback onAddStory;
+  final VoidCallback onAddPost;
+  const _DetailCard({
+    required this.atm,
+    required this.distance,
+    required this.onDirections,
+    required this.onClose,
+    required this.onAddStory,
+    required this.onAddPost,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -4930,6 +5146,34 @@ class _DetailCard extends StatelessWidget {
               label: const Text('Get Directions'),
               style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primary, foregroundColor: Colors.white),
             ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: onAddStory,
+                  icon: const Icon(Icons.auto_stories_outlined, size: 18),
+                  label: const Text('Story'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.warning,
+                    side: BorderSide(color: AppTheme.warning.withValues(alpha: 0.5)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: onAddPost,
+                  icon: const Icon(Icons.dynamic_feed_outlined, size: 18),
+                  label: const Text('Post'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppTheme.primary,
+                    side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.5)),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),

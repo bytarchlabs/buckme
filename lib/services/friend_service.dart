@@ -29,6 +29,7 @@ import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/meetup.dart';
+import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/models/presence.dart';
 import 'package:buckme_savings/models/receipt_split.dart';
@@ -63,7 +64,10 @@ class _Wire {
   static const friendRequest = 'friend_request';
   static const friendAccept = 'friend_accept';
   static const story = 'story';
+  static const storyRemove = 'story_remove';
   static const post = 'post';
+  static const postRemove = 'post_remove';
+  static const dm = 'dm';
   static const presence = 'presence';
   static const nudge = 'nudge';
   static const meetup = 'meetup';
@@ -153,6 +157,14 @@ class FriendService {
   final _postController = StreamController<Post>.broadcast();
   /// Post ids already handled this run, so direct + relayed copies alert once.
   final Set<String> _postsSeen = {};
+  /// Story ids already handled this run, so direct + relayed copies alert once.
+  final Set<String> _storiesSeen = {};
+  /// Story ids removed here or by their author; ignored if they come back.
+  final Set<String> _storiesRemoved = {};
+  /// Post ids removed here or by their author; ignored if they come back.
+  final Set<String> _postsRemoved = {};
+  /// Private messages received from friends.
+  final _messageController = StreamController<DirectMessage>.broadcast();
   final _friendController = StreamController<Friend>.broadcast();
   final _presenceController =
       StreamController<Map<String, FriendPresence>>.broadcast();
@@ -160,18 +172,10 @@ class FriendService {
   final _meetupController = StreamController<MeetupPin?>.broadcast();
   final _meetupEtaController = StreamController<Map<String, MeetupEta>>.broadcast();
   final _meetupEventController = StreamController<MeetupEvent>.broadcast();
-  StreamSubscription<Story>? _storySub;
   StreamSubscription<Friend>? _friendSub;
 
   /// Deep link scheme for invite links (buckme://add?id=…&name=…).
   static const String inviteScheme = 'buckme';
-
-  Future<void> _saveIncomingStory(Story story) async {
-    final list = List<Story>.from(AppData.instance.stories)
-      ..removeWhere((s) => s.id == story.id)
-      ..insert(0, story.copyWith(mine: false));
-    await AppData.instance.setStories(list);
-  }
 
   /// The peer id, once the signaling connection is open.
   String? get peerId => _peerId;
@@ -190,6 +194,9 @@ class FriendService {
 
   /// Public posts received from any phone (no friendship needed).
   Stream<Post> get incomingPosts => _postController.stream;
+
+  /// Private messages received from friends.
+  Stream<DirectMessage> get incomingMessages => _messageController.stream;
 
   /// Friends that were added/updated by an incoming message.
   Stream<Friend> get friendUpdates => _friendController.stream;
@@ -419,10 +426,7 @@ class FriendService {
       _statusController.add('Network unavailable: $error');
       if (!_ready.isCompleted) _ready.complete();
     });
-    // Save stories friends send as they arrive.
-    _storySub ??= _storyController.stream.listen((story) {
-      unawaited(_saveIncomingStory(story));
-    });
+    // Keep friends' details fresh as they change.
     _friendSub ??= _friendController.stream.listen((friend) {
       _upsertFriend(friend);
     });
@@ -444,6 +448,8 @@ class FriendService {
       _connections[conn.peerId] = conn;
       _markOnline(conn.peerId);
       _pushSplitsTo(conn.peerId);
+      // Retry private messages that never reached them.
+      unawaited(_pushMessagesTo(conn.peerId));
       // Hand cached gossip (including public posts) to peers that reach us.
       unawaited(_ensureRelayLoaded().then((_) => _forwardRelay()));
     });
@@ -474,6 +480,8 @@ class FriendService {
       unawaited(publishRoomPins());
       // Same for private receipt splits involving us both.
       _pushSplitsTo(peerId);
+      // Retry private messages that never reached them.
+      unawaited(_pushMessagesTo(peerId));
       if (!opened.isCompleted) opened.complete(true);
     });
     conn.onData((data) => _handleMessage(conn, data));
@@ -543,23 +551,17 @@ class FriendService {
         case _Wire.story:
           final json = map['story'];
           if (json is Map) {
-            final story = Story.fromJson(Map<String, dynamic>.from(json));
-            final known = _friendByPeer(from);
-            final named = story.copyWith(mine: false);
-            _storyController.add(named);
-            // Remember the sender so the feed can show who it is.
-            if (known == null) {
-              _upsertFriend(Friend(
-                id: from,
-                name: story.author,
-                peerId: from,
-                lastSeen: DateTime.now().millisecondsSinceEpoch,
-              ));
-            } else {
-              _upsertFriend(known.copyWith(
-                  lastSeen: DateTime.now().millisecondsSinceEpoch));
-            }
+            _applyIncomingStory(
+              Story.fromJson(Map<String, dynamic>.from(json)),
+              from: from,
+            );
           }
+        case _Wire.storyRemove:
+          _applyStoryRemove(
+            map['id']?.toString() ?? '',
+            from: from,
+            authorPeerId: map['author_peer_id']?.toString(),
+          );
         case _Wire.post:
           final json = map['post'];
           if (json is Map) {
@@ -568,6 +570,14 @@ class FriendService {
               from: from,
             ));
           }
+        case _Wire.postRemove:
+          _applyPostRemove(
+            map['id']?.toString() ?? '',
+            from: from,
+            authorPeerId: map['author_peer_id']?.toString(),
+          );
+        case _Wire.dm:
+          _applyIncomingMessage(map, from: from);
         case _Wire.meetup:
           final pin = MeetupPin.fromJson(map);
           if (pin.isLive) {
@@ -742,21 +752,18 @@ class FriendService {
     await AppData.instance.setFriends(list);
   }
 
-  /// Sends [story] (with its degraded photo already embedded) to every friend.
-  /// Returns how many friends received it.
+  /// Sends public [story] (with its degraded photo already embedded) to every
+  /// friend, connected phone, nearby device and the gossip relay. Local-only
+  /// stories are never shared.
+  ///
+  /// Returns how many phones received it directly.
   Future<int> shareStory(Story story) async {
-    var sent = 0;
-    for (final friend in AppData.instance.friends) {
-      if (friend.pending) continue;
-      final ok = await sendTo(friend.peerId, {
-        'type': _Wire.story,
-        'story': story.toJson(),
-      });
-      if (ok) sent++;
-    }
-    // Also gossip it, so friends who are offline now get it later.
-    await _relayMessage({'type': 'story', 'story': story.toJson()});
-    return sent;
+    if (!story.isPublic) return 0;
+    _storiesSeen.add(story.id);
+    return _broadcastPublic({
+      'type': _Wire.story,
+      'story': story.toJson(),
+    });
   }
 
   /// Shares a public [post] with everyone reachable: open connections, saved
@@ -767,12 +774,17 @@ class FriendService {
   /// relay either way, so offline peers pick it up when they reconnect.
   Future<int> sharePost(Post post) async {
     _postsSeen.add(post.id);
-    final myId = _peerId ?? AppData.instance.peerId;
-    final message = {'type': _Wire.post, 'post': post.toJson()};
-    final encoded = jsonEncode(message);
+    return _broadcastPublic({'type': _Wire.post, 'post': post.toJson()});
+  }
+
+  /// Sends a public payload to the gossip relay first, then directly to every
+  /// open connection plus friends and nearby phones that aren't connected yet.
+  Future<int> _broadcastPublic(Map<String, dynamic> payload) async {
+    final myId = _myPeerId;
+    final encoded = jsonEncode(payload);
 
     // Gossip first: open peers get it immediately and forward it onward.
-    await _relayMessage({'type': 'post', 'post': post.toJson()});
+    await _relayMessage(payload);
 
     final sentTo = <String>{};
     for (final conn in _connections.values) {
@@ -812,6 +824,65 @@ class FriendService {
       sentTo.addAll(delivered.whereType<String>());
     }
     return sentTo.length;
+  }
+
+  /// Deletes one of the user's own stories everywhere: locally, with connected
+  /// peers and through the gossip relay so copies elsewhere disappear too.
+  Future<bool> removeStory(String id) async {
+    final storyId = id.trim();
+    if (storyId.isEmpty) return false;
+    Story? target;
+    for (final s in AppData.instance.allStories) {
+      if (s.id == storyId) {
+        target = s;
+        break;
+      }
+    }
+    if (target == null) return false;
+    final myId = _myPeerId;
+    if (!target.mine && (myId.isEmpty || target.authorPeerId != myId)) {
+      return false;
+    }
+    _storiesRemoved.add(storyId);
+    _storiesSeen.add(storyId);
+    final list = List<Story>.from(AppData.instance.allStories)
+      ..removeWhere((s) => s.id == storyId);
+    await AppData.instance.setStories(list);
+    unawaited(_broadcastPublic({
+      'type': _Wire.storyRemove,
+      'id': storyId,
+      'author_peer_id': target.authorPeerId,
+    }));
+    return true;
+  }
+
+  /// Deletes one of the user's own public posts everywhere.
+  Future<bool> removePost(String id) async {
+    final postId = id.trim();
+    if (postId.isEmpty) return false;
+    Post? target;
+    for (final p in AppData.instance.allPosts) {
+      if (p.id == postId) {
+        target = p;
+        break;
+      }
+    }
+    if (target == null) return false;
+    final myId = _myPeerId;
+    if (!target.mine && (myId.isEmpty || target.authorPeerId != myId)) {
+      return false;
+    }
+    _postsRemoved.add(postId);
+    _postsSeen.add(postId);
+    final list = List<Post>.from(AppData.instance.allPosts)
+      ..removeWhere((p) => p.id == postId);
+    await AppData.instance.setPosts(list);
+    unawaited(_broadcastPublic({
+      'type': _Wire.postRemove,
+      'id': postId,
+      'author_peer_id': target.authorPeerId,
+    }));
+    return true;
   }
 
   // ---- event rooms ----
@@ -2213,7 +2284,7 @@ class FriendService {
   Future<void> _applyIncomingPost(Post incoming, {String? from}) async {
     final postId = incoming.id.trim();
     if (postId.isEmpty) return;
-    final myId = _peerId ?? AppData.instance.peerId;
+    final myId = _myPeerId;
     final authorPeer = incoming.authorPeerId.trim().isNotEmpty
         ? incoming.authorPeerId.trim()
         : (from ?? '');
@@ -2221,7 +2292,8 @@ class FriendService {
         (from != null && myId.isNotEmpty && from == myId)) {
       return;
     }
-    if (_postsSeen.contains(postId) ||
+    if (_postsRemoved.contains(postId) ||
+        _postsSeen.contains(postId) ||
         AppData.instance.allPosts.any((p) => p.id == postId)) {
       _postsSeen.add(postId);
       return;
@@ -2233,15 +2305,32 @@ class FriendService {
     final now = DateTime.now().millisecondsSinceEpoch;
     final rawName = incoming.author.trim();
     final rawHandle = _cleanPostHandle(incoming.authorHandle);
+    final placeName = _capText(incoming.placeName, Post.maxPlaceLength);
+    final address = _capText(incoming.address, Post.maxPlaceLength);
+    final lat = incoming.lat;
+    final lng = incoming.lng;
+    final coordsOk = lat != null &&
+        lng != null &&
+        lat.isFinite &&
+        lng.isFinite &&
+        lat >= -90 &&
+        lat <= 90 &&
+        lng >= -180 &&
+        lng <= 180;
     final clean = Post(
       id: postId,
       author: rawName.length > 60 ? rawName.substring(0, 60) : rawName,
       authorHandle:
           rawHandle.length > 30 ? rawHandle.substring(0, 30) : rawHandle,
       authorPeerId: authorPeer,
-      text: incoming.text.trim(),
+      text: _capText(incoming.text, Post.maxLength),
       timestamp: incoming.timestamp > now + 300000 ? now : incoming.timestamp,
       imageBase64: image,
+      mine: false,
+      placeName: placeName,
+      address: address,
+      lat: coordsOk ? lat : null,
+      lng: coordsOk ? lng : null,
     );
     if (!clean.isValid || !clean.isLive) return;
     _postsSeen.add(postId);
@@ -2256,11 +2345,290 @@ class FriendService {
             ? name
             : 'Someone';
     final flat = clean.text.replaceAll(RegExp(r'\s+'), ' ').trim();
-    final preview = flat.isEmpty ? 'Shared a photo' : flat;
+    final preview = flat.isEmpty
+        ? (clean.hasPlace ? 'Shared from ${clean.placeLabel}' : 'Shared a photo')
+        : flat;
     unawaited(NotificationService.instance.show(
       title: '$who posted publicly',
       body: preview.length > 90 ? '${preview.substring(0, 90)}…' : preview,
       id: 'post-$postId'.hashCode.remainder(100000),
+    ));
+  }
+
+  static String _capText(String raw, int max) {
+    final trimmed = raw.trim();
+    return trimmed.length > max ? trimmed.substring(0, max) : trimmed;
+  }
+
+  /// Validates and saves a public story from any peer. Stories never create
+  /// friend entries.
+  void _applyIncomingStory(Story incoming, {String? from}) {
+    final storyId = incoming.id.trim();
+    if (storyId.isEmpty) return;
+    final myId = _myPeerId;
+    final authorPeer = incoming.authorPeerId.trim().isNotEmpty
+        ? incoming.authorPeerId.trim()
+        : (from ?? '');
+    if ((myId.isNotEmpty && authorPeer == myId) ||
+        (from != null && myId.isNotEmpty && from == myId)) {
+      return;
+    }
+    if (_storiesRemoved.contains(storyId) ||
+        _storiesSeen.contains(storyId) ||
+        AppData.instance.allStories.any((s) => s.id == storyId)) {
+      _storiesSeen.add(storyId);
+      return;
+    }
+    var image = incoming.imageBase64;
+    if (image != null && (image.isEmpty || image.length > _maxPostImageChars)) {
+      image = null;
+    }
+    final caption = _capText(incoming.caption, Story.maxCaptionLength);
+    if (caption.isEmpty && image == null) return;
+    final lat = incoming.lat;
+    final lng = incoming.lng;
+    if (!lat.isFinite || !lng.isFinite || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final rawName = incoming.author.trim();
+    final rawPlace = incoming.placeName.trim();
+    final clean = Story(
+      id: storyId,
+      author: rawName.length > 60 ? rawName.substring(0, 60) : rawName,
+      authorPeerId: authorPeer,
+      place: incoming.place,
+      placeName: _capText(rawPlace, Story.maxPlaceLength),
+      address: _capText(incoming.address, Story.maxAddressLength),
+      lat: lat,
+      lng: lng,
+      caption: caption,
+      timestamp: incoming.timestamp > now + 300000 ? now : incoming.timestamp,
+      imageBase64: image,
+      mine: false,
+      isPublic: true,
+    );
+    if (!clean.isLive) return;
+    _storiesSeen.add(storyId);
+    final list = List<Story>.from(AppData.instance.allStories)
+      ..removeWhere((s) => s.id == storyId)
+      ..insert(0, clean);
+    unawaited(AppData.instance.setStories(list));
+    if (!_storyController.isClosed) _storyController.add(clean);
+    final group = clean.authorPeerId.isNotEmpty
+        ? clean.authorPeerId
+        : (clean.author.trim().isEmpty ? 'friend' : clean.author.trim());
+    final who = clean.author.trim().isEmpty ? 'Someone' : clean.author.trim();
+    final flat = clean.caption.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final place = clean.placeName.trim();
+    final preview = flat.isNotEmpty
+        ? flat
+        : place.isNotEmpty
+            ? 'Story from $place'
+            : 'Shared a story';
+    unawaited(NotificationService.instance.show(
+      title: '$who shared a story',
+      body: preview.length > 90 ? '${preview.substring(0, 90)}…' : preview,
+      id: 'story-$storyId'.hashCode.remainder(100000),
+      payload: Uri(
+        path: '/story-viewer',
+        queryParameters: {'group': group},
+      ).toString(),
+    ));
+  }
+
+  /// Applies a story removal sent by its author. Never deletes our own story
+  /// and ignores a removal whose claimed author doesn't match the stored one.
+  void _applyStoryRemove(String id, {String? from, String? authorPeerId}) {
+    final storyId = id.trim();
+    if (storyId.isEmpty) return;
+    Story? existing;
+    for (final s in AppData.instance.allStories) {
+      if (s.id == storyId) {
+        existing = s;
+        break;
+      }
+    }
+    if (existing == null) {
+      _storiesRemoved.add(storyId);
+      return;
+    }
+    final myId = _myPeerId;
+    if (existing.mine || (myId.isNotEmpty && existing.authorPeerId == myId)) {
+      return;
+    }
+    final storedAuthor = existing.authorPeerId.trim();
+    final claimed = authorPeerId?.trim() ?? '';
+    final sender = from?.trim() ?? '';
+    if (storedAuthor.isNotEmpty) {
+      if (sender.isNotEmpty && sender != storedAuthor) return;
+      if (claimed.isNotEmpty && claimed != storedAuthor) return;
+    } else if (sender.isEmpty && claimed.isEmpty) {
+      return;
+    }
+    _storiesRemoved.add(storyId);
+    _storiesSeen.add(storyId);
+    final list = List<Story>.from(AppData.instance.allStories)
+      ..removeWhere((s) => s.id == storyId);
+    unawaited(AppData.instance.setStories(list));
+  }
+
+  /// Applies a public post removal sent by its author.
+  void _applyPostRemove(String id, {String? from, String? authorPeerId}) {
+    final postId = id.trim();
+    if (postId.isEmpty) return;
+    Post? existing;
+    for (final p in AppData.instance.allPosts) {
+      if (p.id == postId) {
+        existing = p;
+        break;
+      }
+    }
+    if (existing == null) {
+      _postsRemoved.add(postId);
+      return;
+    }
+    final myId = _myPeerId;
+    if (existing.mine || (myId.isNotEmpty && existing.authorPeerId == myId)) {
+      return;
+    }
+    final storedAuthor = existing.authorPeerId.trim();
+    final claimed = authorPeerId?.trim() ?? '';
+    final sender = from?.trim() ?? '';
+    if (storedAuthor.isNotEmpty) {
+      if (sender.isNotEmpty && sender != storedAuthor) return;
+      if (claimed.isNotEmpty && claimed != storedAuthor) return;
+    } else if (sender.isEmpty && claimed.isEmpty) {
+      return;
+    }
+    _postsRemoved.add(postId);
+    _postsSeen.add(postId);
+    final list = List<Post>.from(AppData.instance.allPosts)
+      ..removeWhere((p) => p.id == postId);
+    unawaited(AppData.instance.setPosts(list));
+  }
+
+  // ---- private messages ----
+
+  /// Sends a private message to [peerId]. The message is saved right away
+  /// (pending until delivered) and retried automatically when they reconnect.
+  ///
+  /// Returns true when it was handed to an open connection immediately.
+  Future<bool> sendMessage(String peerId, String text) async {
+    final to = peerId.trim();
+    final clean = _capText(text, DirectMessage.maxLength);
+    final myId = _myPeerId;
+    if (to.isEmpty || clean.isEmpty || to == myId) return false;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final message = DirectMessage(
+      id: const Uuid().v4(),
+      peerId: to,
+      myPeerId: myId,
+      authorPeerId: myId,
+      authorName: _myName,
+      authorHandle: AppData.instance.userHandle,
+      text: clean,
+      timestamp: now,
+      mine: true,
+    );
+    await AppData.instance.addMessage(message);
+    final conn = _connections[to];
+    if (conn != null && conn.isOpen) {
+      try {
+        conn.send(jsonEncode({'type': _Wire.dm, 'message': message.toWire()}));
+        await AppData.instance.markMessagesDelivered([message.id]);
+        return true;
+      } catch (_) {}
+    }
+    unawaited(connect(to));
+    return false;
+  }
+
+  /// Retries own undelivered messages queued for [peerId] on a fresh link.
+  Future<void> _pushMessagesTo(String peerId) async {
+    final conn = _connections[peerId];
+    if (conn == null || !conn.isOpen) return;
+    final pending = AppData.instance.messages
+        .where((m) => m.mine && !m.delivered && m.peerId == peerId)
+        .toList();
+    if (pending.isEmpty) return;
+    final sent = <String>[];
+    for (final m in pending) {
+      try {
+        conn.send(jsonEncode({'type': _Wire.dm, 'message': m.toWire()}));
+        sent.add(m.id);
+      } catch (_) {}
+    }
+    if (sent.isNotEmpty) {
+      await AppData.instance.markMessagesDelivered(sent);
+    }
+  }
+
+  /// Validates and saves a private message received from [from] (a friend).
+  void _applyIncomingMessage(Map<String, dynamic> map, {String? from}) {
+    final json = map['message'];
+    if (json is! Map) return;
+    final raw = Map<String, dynamic>.from(json);
+    final id = raw['id']?.toString().trim() ?? '';
+    final text = _capText(raw['text']?.toString() ?? '', DirectMessage.maxLength);
+    if (id.isEmpty || text.isEmpty) return;
+    final myId = _myPeerId;
+    final sender = (raw['author_peer_id']?.toString().trim().isNotEmpty ?? false)
+        ? raw['author_peer_id'].toString().trim()
+        : (from ?? '').trim();
+    if (sender.isEmpty || sender == myId) return;
+    if (from != null && from.isNotEmpty && from != sender) return;
+    final to = raw['to']?.toString().trim() ?? '';
+    if (to.isNotEmpty && myId.isNotEmpty && to != myId) return;
+    if (AppData.instance.allMessages.any((m) => m.id == id)) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final rawTs = raw['timestamp'];
+    final parsedTs = rawTs is num
+        ? rawTs.toInt()
+        : int.tryParse(rawTs?.toString() ?? '') ?? 0;
+    final ts = parsedTs <= 0
+        ? now
+        : (parsedTs > now + 300000 ? now : parsedTs);
+    final rawName = raw['author']?.toString().trim() ?? '';
+    final rawHandle = _cleanPostHandle(raw['author_handle']?.toString() ?? '');
+    final message = DirectMessage(
+      id: id,
+      peerId: sender,
+      myPeerId: myId,
+      authorPeerId: sender,
+      authorName: rawName.length > 60 ? rawName.substring(0, 60) : rawName,
+      authorHandle:
+          rawHandle.length > 30 ? rawHandle.substring(0, 30) : rawHandle,
+      text: text,
+      timestamp: ts,
+      mine: false,
+      read: false,
+      delivered: true,
+    );
+    unawaited(AppData.instance.addMessage(message));
+    if (_messageController.isClosed) return;
+    _messageController.add(message);
+    final known = _friendByPeer(sender);
+    final who = known != null && known.name.trim().isNotEmpty
+        ? known.name.trim()
+        : rawName.isNotEmpty
+            ? rawName
+            : rawHandle.isNotEmpty
+                ? '@$rawHandle'
+                : 'A friend';
+    final flat = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    unawaited(NotificationService.instance.show(
+      title: who,
+      body: flat.length > 90 ? '${flat.substring(0, 90)}…' : flat,
+      id: 'dm-$id'.hashCode.remainder(100000),
+      payload: Uri(
+        path: '/chat',
+        queryParameters: {
+          'peer': sender,
+          'name': who,
+          'handle': rawHandle,
+        },
+      ).toString(),
     ));
   }
 
@@ -2330,10 +2698,15 @@ class FriendService {
       case 'story':
         final json = payload['story'];
         if (json is Map) {
-          final story =
-              Story.fromJson(Map<String, dynamic>.from(json)).copyWith(mine: false);
-          if (story.isLive) _storyController.add(story);
+          _applyIncomingStory(
+            Story.fromJson(Map<String, dynamic>.from(json)),
+          );
         }
+      case 'story_remove':
+        _applyStoryRemove(
+          payload['id']?.toString() ?? '',
+          authorPeerId: payload['author_peer_id']?.toString(),
+        );
       case 'post':
         final json = payload['post'];
         if (json is Map) {
@@ -2341,6 +2714,11 @@ class FriendService {
             Post.fromJson(Map<String, dynamic>.from(json)),
           ));
         }
+      case 'post_remove':
+        _applyPostRemove(
+          payload['id']?.toString() ?? '',
+          authorPeerId: payload['author_peer_id']?.toString(),
+        );
       case 'meetup':
         final pin = MeetupPin.fromJson(payload);
         if (pin.isLive && AppData.instance.meetup == null) {
@@ -2613,5 +2991,6 @@ class FriendService {
     _peer?.destroy();
     _peer = null;
     _started = false;
+    if (!_messageController.isClosed) _messageController.close();
   }
 }

@@ -104,10 +104,11 @@ class Friend {
 /// What a story is attached to.
 enum StoryPlace { atm, terminal, other }
 
-/// A short location story shared between friends or kept locally.
+/// A short location story kept locally or shared with friends.
 ///
-/// Stories are public for 24 hours: after [Story.lifetime] they are removed
-/// from the feed (see `AppData.stories`).
+/// Stories live for 24 hours: after [Story.lifetime] they are removed from the
+/// feed (see `AppData.stories`). A story can be public (shared over the peer
+/// network) or local-only (saved on this phone only).
 class Story {
   const Story({
     required this.id,
@@ -122,10 +123,16 @@ class Story {
     required this.timestamp,
     this.imageBase64,
     this.mine = false,
+    this.isPublic = true,
   });
 
   /// How long a story stays visible.
   static const Duration lifetime = Duration(hours: 24);
+
+  /// Maximum characters kept from a story caption / place label.
+  static const int maxCaptionLength = 300;
+  static const int maxPlaceLength = 120;
+  static const int maxAddressLength = 180;
 
   final String id;
   final String author;
@@ -146,6 +153,9 @@ class Story {
   /// True for stories the user wrote.
   final bool mine;
 
+  /// True when shared with friends/others; false for local-only stories.
+  final bool isPublic;
+
   /// When the story stops being visible.
   DateTime get expiresAt =>
       DateTime.fromMillisecondsSinceEpoch(timestamp).add(lifetime);
@@ -153,7 +163,7 @@ class Story {
   /// True while the story is still within its 24 hours.
   bool get isLive => DateTime.now().isBefore(expiresAt);
 
-  Story copyWith({bool? mine, String? imageBase64}) => Story(
+  Story copyWith({bool? mine, String? imageBase64, bool? isPublic}) => Story(
         id: id,
         author: author,
         authorPeerId: authorPeerId,
@@ -166,6 +176,7 @@ class Story {
         timestamp: timestamp,
         imageBase64: imageBase64 ?? this.imageBase64,
         mine: mine ?? this.mine,
+        isPublic: isPublic ?? this.isPublic,
       );
 
   Map<String, dynamic> toJson() => {
@@ -180,6 +191,8 @@ class Story {
         'caption': caption,
         'timestamp': timestamp,
         'image': imageBase64,
+        'mine': mine,
+        'is_public': isPublic,
       };
 
   factory Story.fromJson(Map<String, dynamic> j) => Story(
@@ -199,6 +212,7 @@ class Story {
             DateTime.now().millisecondsSinceEpoch,
         imageBase64: j['image']?.toString(),
         mine: j['mine'] as bool? ?? false,
+        isPublic: j['is_public'] as bool? ?? true,
       );
 
   static String encode(List<Story> items) =>

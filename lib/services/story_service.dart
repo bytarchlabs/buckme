@@ -18,10 +18,10 @@ class StoryService {
   static final StoryService instance = StoryService._();
 
   /// Builds a story at a place, shrinking [photo] when one is given, keeps it
-  /// locally and shares it with friends.
+  /// locally and, when [isPublic] is true, shares it with friends/peers.
   ///
-  /// Returns the number of friends it was sent to (0 when nobody is
-  /// connected; the story is still saved).
+  /// Returns the number of phones it was sent to (0 when local-only or when
+  /// nobody is reachable; the story is still saved).
   Future<int> publish({
     required StoryPlace place,
     required String placeName,
@@ -30,41 +30,74 @@ class StoryService {
     required double lng,
     required String caption,
     Uint8List? photo,
+    bool isPublic = true,
   }) async {
     String? image;
     if (photo != null && photo.isNotEmpty) {
       final degraded = degradeStoryImage(photo);
       image = degraded?.base64;
     }
+    var cleanCaption = caption.trim();
+    if (cleanCaption.length > Story.maxCaptionLength) {
+      cleanCaption = cleanCaption.substring(0, Story.maxCaptionLength);
+    }
+    if (cleanCaption.isEmpty && image == null) {
+      throw ArgumentError('Add a caption or a photo first');
+    }
+    var cleanPlace = placeName.trim();
+    if (cleanPlace.length > Story.maxPlaceLength) {
+      cleanPlace = cleanPlace.substring(0, Story.maxPlaceLength);
+    }
+    var cleanAddress = address.trim();
+    if (cleanAddress.length > Story.maxAddressLength) {
+      cleanAddress = cleanAddress.substring(0, Story.maxAddressLength);
+    }
     final story = Story(
       id: const Uuid().v4(),
       author: AppData.instance.userName,
-      authorPeerId: AppData.instance.peerId,
+      authorPeerId: FriendService.instance.myPeerId,
       place: place,
-      placeName: placeName,
-      address: address,
+      placeName: cleanPlace,
+      address: cleanAddress,
       lat: lat,
       lng: lng,
-      caption: caption.trim(),
+      caption: cleanCaption,
       timestamp: DateTime.now().millisecondsSinceEpoch,
       imageBase64: image,
       mine: true,
+      isPublic: isPublic,
     );
     final list = List<Story>.from(AppData.instance.stories)..insert(0, story);
     await AppData.instance.setStories(list);
+    if (!isPublic) return 0;
     return FriendService.instance.shareStory(story);
   }
 
   /// Saves a story a friend sent.
   Future<void> receive(Story story) async {
-    final list = List<Story>.from(AppData.instance.stories)
+    final list = List<Story>.from(AppData.instance.allStories)
       ..removeWhere((s) => s.id == story.id)
       ..insert(0, story.copyWith(mine: false));
     await AppData.instance.setStories(list);
   }
 
+  /// Deletes a story. Own stories are removed everywhere (locally, directly
+  /// and through the relay); other people's are only hidden on this phone.
   Future<void> delete(String id) async {
-    final list = List<Story>.from(AppData.instance.stories)
+    Story? existing;
+    for (final s in AppData.instance.allStories) {
+      if (s.id == id) {
+        existing = s;
+        break;
+      }
+    }
+    if (existing == null) return;
+    final myId = FriendService.instance.myPeerId;
+    if (existing.mine || (myId.isNotEmpty && existing.authorPeerId == myId)) {
+      await FriendService.instance.removeStory(id);
+      return;
+    }
+    final list = List<Story>.from(AppData.instance.allStories)
       ..removeWhere((s) => s.id == id);
     await AppData.instance.setStories(list);
   }

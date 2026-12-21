@@ -4,11 +4,15 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/models/feed.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/story_image.dart';
+import 'package:buckme_savings/services/story_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/share_moment_sheet.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 
 /// One story positioned in the flattened viewer queue.
@@ -157,6 +161,80 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> {
       ));
     }
     setState(() {});
+  }
+
+  /// Builds a feed moment for a story so the share sheet can send it around.
+  FeedMoment _momentFor(Story s) {
+    final author = _author(s);
+    final group = FeedService.storyGroupKey(s);
+    return FeedMoment(
+      id: 'story-${s.id}',
+      kind: FeedKind.story,
+      createdAt: s.timestamp,
+      title: s.placeName.trim().isEmpty ? 'Story' : s.placeName.trim(),
+      body: s.caption.trim(),
+      authorPeerId: s.authorPeerId,
+      authorName: author.name,
+      authorHandle: author.handle,
+      place: s.address.trim(),
+      imageBase64: s.imageBase64,
+      route: '/story-viewer',
+      routeArgs: group,
+      mine: _isMine(s),
+      storyKey: group,
+      localOnly: _isMine(s) && !s.isPublic,
+    );
+  }
+
+  Future<void> _share(Story s) async {
+    _timer?.cancel();
+    await showShareMomentSheet(context, _momentFor(s));
+    if (mounted) _scheduleNext();
+  }
+
+  Future<void> _delete(Story s) async {
+    _timer?.cancel();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text(
+          'Delete story?',
+          style: TextStyle(color: AppTheme.textDark, fontSize: 17),
+        ),
+        content: const Text(
+          'It disappears from your feed and from friends right away.',
+          style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Delete',
+              style: TextStyle(color: Color(0xFFFF3040)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) {
+      if (mounted) _scheduleNext();
+      return;
+    }
+    await StoryService.instance.delete(s.id);
+    if (!mounted) return;
+    AppToast.success(context, 'Story deleted');
+    _load();
+    if (_items.isEmpty) {
+      Navigator.maybePop(context);
+      return;
+    }
+    setState(() => _index = _index.clamp(0, _items.length - 1).toInt());
+    _scheduleNext();
   }
 
   @override
@@ -358,6 +436,38 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> {
                                   ],
                                 ),
                               ),
+                              if (mine) ...[
+                                const SizedBox(width: 6),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: Colors.black.withValues(alpha: 0.45),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        story.isPublic
+                                            ? Icons.public_rounded
+                                            : Icons.lock_outline_rounded,
+                                        color: Colors.white,
+                                        size: 13,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        story.isPublic ? 'Public' : 'Local only',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
                               const Spacer(),
                             ],
                           ),
@@ -397,6 +507,19 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> {
                                 ),
                               ),
                               const Spacer(),
+                              IconButton(
+                                onPressed: () => _share(story),
+                                tooltip: 'Share',
+                                icon: const Icon(Icons.send_outlined,
+                                    color: Colors.white, size: 23),
+                              ),
+                              if (mine)
+                                IconButton(
+                                  onPressed: () => _delete(story),
+                                  tooltip: 'Delete',
+                                  icon: const Icon(Icons.delete_outline,
+                                      color: Colors.white, size: 23),
+                                ),
                               if (cheers > 0)
                                 Padding(
                                   padding: const EdgeInsets.only(right: 4),

@@ -17,6 +17,8 @@ import 'package:buckme_savings/screens/onboarding_screen.dart';
 import 'package:buckme_savings/screens/home_screen.dart';
 import 'package:buckme_savings/screens/story_viewer_screen.dart';
 import 'package:buckme_savings/screens/post_viewer_screen.dart';
+import 'package:buckme_savings/screens/messages_screen.dart';
+import 'package:buckme_savings/screens/chat_screen.dart';
 import 'package:buckme_savings/screens/checking_screen.dart';
 import 'package:buckme_savings/screens/savings_screen.dart';
 import 'package:buckme_savings/screens/buck_yourself_screen.dart';
@@ -145,7 +147,14 @@ class BuckMeApp extends StatelessWidget {
       initialRoute: '/splash',
       onGenerateRoute: (settings) {
         Widget page;
-        switch (settings.name) {
+        // Routes may arrive with a query string (e.g. from a notification
+        // payload like /chat?peer=…), so switch on the bare path.
+        final uri = settings.name == null
+            ? null
+            : Uri.tryParse(settings.name!);
+        final path = uri?.path ?? settings.name;
+        final query = uri?.queryParameters ?? const <String, String>{};
+        switch (path) {
           case '/splash':
             page = const SplashScreen();
             break;
@@ -155,13 +164,35 @@ class BuckMeApp extends StatelessWidget {
           case '/':
             page = const HomeScreen();
             break;
-          case '/story-viewer':
+          case '/story-viewer': {
+            final group = query['group'];
+            final arg = settings.arguments;
             page = StoryViewerScreen(
-              startKey: settings.arguments is String
-                  ? settings.arguments as String
-                  : null,
+              startKey: group ?? (arg is String ? arg : null),
             );
             break;
+          }
+          case '/messages':
+            page = const MessagesScreen();
+            break;
+          case '/chat': {
+            final args = settings.arguments;
+            final argMap = args is Map
+                ? args.map((k, v) => MapEntry(k.toString(), v))
+                : const <String, Object?>{};
+            String pick(String key) {
+              final fromQuery = query[key];
+              if (fromQuery != null && fromQuery.isNotEmpty) return fromQuery;
+              return argMap[key]?.toString() ?? '';
+            }
+
+            page = ChatScreen(
+              peerId: pick('peer'),
+              friendName: pick('name'),
+              friendHandle: pick('handle'),
+            );
+            break;
+          }
           case '/post-viewer': {
             final arg = settings.arguments;
             page = arg is FeedMoment

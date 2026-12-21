@@ -3,7 +3,6 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/feed.dart';
@@ -11,10 +10,13 @@ import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/story_image.dart';
+import 'package:buckme_savings/services/post_service.dart';
+import 'package:buckme_savings/services/story_service.dart';
 import 'package:buckme_savings/services/tip_store.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/widgets/post_composer.dart';
+import 'package:buckme_savings/widgets/share_moment_sheet.dart';
 import 'package:buckme_savings/widgets/story_composer.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 
@@ -83,32 +85,53 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   Future<void> _share(FeedMoment m) async {
-    final isPost = m.kind == FeedKind.post;
-    final title = m.title.trim();
-    final bits = <String>[
-      if (isPost)
-        m.mine
-            ? 'My public BuckMe post'
-            : '${m.authorLabel} on BuckMe'
-      else
-        m.mine
-            ? 'My BuckMe moment'
-            : '${m.authorName} on BuckMe',
-      if (title.isNotEmpty) title,
-      if (m.body.trim().isNotEmpty) m.body.trim(),
-      if (m.badge.trim().isNotEmpty && m.badge.trim() != title) m.badge.trim(),
-      if (m.place.trim().isNotEmpty) m.place.trim(),
-    ];
-    try {
-      await SharePlus.instance.share(ShareParams(
-        text: bits.join('\n'),
-        subject: isPost
-            ? (m.mine ? 'My BuckMe post' : 'BuckMe post')
-            : (m.mine ? 'My BuckMe moment' : 'BuckMe moment'),
-      ));
-    } catch (_) {
-      if (mounted) AppToast.info(context, 'Sharing is not available');
+    await showShareMomentSheet(context, m);
+  }
+
+  /// Lets the author take down their own story or public post. The viewer and
+  /// every friend's feed drop it too (see FriendService.removeStory /
+  /// removePost).
+  Future<void> _delete(FeedMoment m) async {
+    final isStory = m.kind == FeedKind.story;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: Text(
+          isStory ? 'Delete story?' : 'Delete post?',
+          style: const TextStyle(color: AppTheme.textDark, fontSize: 17),
+        ),
+        content: const Text(
+          'It disappears from your feed and from friends right away.',
+          style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Delete',
+              style: TextStyle(color: Color(0xFFFF3040)),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final rawId = m.id.startsWith('story-') || m.id.startsWith('post-')
+        ? m.id.substring(m.id.indexOf('-') + 1)
+        : m.id;
+    if (isStory) {
+      await StoryService.instance.delete(rawId);
+    } else {
+      await PostService.instance.delete(rawId);
     }
+    if (!mounted) return;
+    AppToast.success(context, isStory ? 'Story deleted' : 'Post deleted');
+    _bump();
   }
 
   void _open(FeedMoment m) {
@@ -219,6 +242,11 @@ class _FeedScreenState extends State<FeedScreen> {
                           onCheer: () => _cheer(m),
                           onOpen: () => _open(m),
                           onShare: () => _share(m),
+                          onDelete: m.mine &&
+                                  (m.kind == FeedKind.story ||
+                                      m.kind == FeedKind.post)
+                              ? () => _delete(m)
+                              : null,
                         );
                       },
                       childCount: filtered.length,
@@ -255,6 +283,23 @@ class _FeedScreenState extends State<FeedScreen> {
             tooltip: 'Create story or post',
             icon: const Icon(Icons.add_circle_outline_rounded,
                 color: AppTheme.textDark, size: 26),
+          ),
+          IconButton(
+            onPressed: () async {
+              await Navigator.pushNamed(context, '/messages');
+              _bump();
+            },
+            tooltip: 'Messages',
+            icon: Builder(builder: (context) {
+              final unread = context.watch<AppData>().unreadMessages.length;
+              return Badge(
+                isLabelVisible: unread > 0,
+                label: Text('$unread'),
+                backgroundColor: AppTheme.primary,
+                child: const Icon(Icons.forum_outlined,
+                    color: AppTheme.textDark, size: 24),
+              );
+            }),
           ),
           ListenableBuilder(
             listenable: TipStore.instance,
@@ -758,6 +803,7 @@ class _MomentCard extends StatelessWidget {
     required this.onCheer,
     required this.onOpen,
     required this.onShare,
+    this.onDelete,
   });
 
   final FeedMoment moment;
@@ -766,6 +812,7 @@ class _MomentCard extends StatelessWidget {
   final VoidCallback onCheer;
   final VoidCallback onOpen;
   final VoidCallback onShare;
+  final VoidCallback? onDelete;
 
   Uint8List? _photo() {
     final raw = moment.imageBase64;
@@ -783,6 +830,8 @@ class _MomentCard extends StatelessWidget {
         ? (moment.mine ? 'You' : 'Friend')
         : moment.authorName.trim();
     final subtitleBits = <String>[
+      if (moment.kind == FeedKind.story)
+        moment.localOnly ? 'Local only' : 'Public',
       if (moment.place.trim().isNotEmpty) moment.place.trim(),
       moment.ageLabel,
     ];
@@ -874,11 +923,38 @@ class _MomentCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                IconButton(
-                  onPressed: onOpen,
-                  tooltip: 'Open',
-                  visualDensity: VisualDensity.compact,
+                PopupMenuButton<String>(
+                  tooltip: 'More',
+                  color: AppTheme.card,
                   icon: const Icon(Icons.more_horiz, color: AppTheme.textMuted),
+                  onSelected: (value) {
+                    switch (value) {
+                      case 'open':
+                        onOpen();
+                      case 'share':
+                        onShare();
+                      case 'delete':
+                        onDelete?.call();
+                    }
+                  },
+                  itemBuilder: (context) => [
+                    const PopupMenuItem(
+                      value: 'open',
+                      child: Text('Open',
+                          style: TextStyle(color: AppTheme.textDark)),
+                    ),
+                    const PopupMenuItem(
+                      value: 'share',
+                      child: Text('Share',
+                          style: TextStyle(color: AppTheme.textDark)),
+                    ),
+                    if (onDelete != null)
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Delete',
+                            style: TextStyle(color: Color(0xFFFF3040))),
+                      ),
+                  ],
                 ),
               ],
             ),

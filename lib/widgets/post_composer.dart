@@ -11,18 +11,40 @@ import 'package:buckme_savings/widgets/app_toast.dart';
 /// Opens the composer for a public post (text and/or photo) that lasts 24h.
 ///
 /// Posts are public: no friendship is needed to publish or to see them in
-/// the feed on other phones.
-Future<void> showPostComposer(BuildContext context) {
+/// the feed on other phones. When opened from a map spot, pass its
+/// [placeName], [address] and coordinates so the post carries the place.
+Future<void> showPostComposer(
+  BuildContext context, {
+  String placeName = '',
+  String address = '',
+  double? lat,
+  double? lng,
+}) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => const _PostComposer(),
+    builder: (_) => _PostComposer(
+      placeName: placeName,
+      address: address,
+      lat: lat,
+      lng: lng,
+    ),
   );
 }
 
 class _PostComposer extends StatefulWidget {
-  const _PostComposer();
+  const _PostComposer({
+    this.placeName = '',
+    this.address = '',
+    this.lat,
+    this.lng,
+  });
+
+  final String placeName;
+  final String address;
+  final double? lat;
+  final double? lng;
 
   @override
   State<_PostComposer> createState() => _PostComposerState();
@@ -69,9 +91,13 @@ class _PostComposerState extends State<_PostComposer> {
       final sent = await PostService.instance.publish(
         text: _text.text,
         photo: _photo,
+        placeName: widget.placeName,
+        address: widget.address,
+        lat: widget.lat,
+        lng: widget.lng,
       );
       if (!mounted) return;
-      Navigator.pop(context);
+      final nav = Navigator.of(context);
       AppToast.success(
         context,
         sent == 0
@@ -79,6 +105,7 @@ class _PostComposerState extends State<_PostComposer> {
             : 'Public post shared with $sent phone${sent == 1 ? '' : 's'} '
                 '· 24h',
       );
+      nav.pop();
     } catch (e) {
       if (!mounted) return;
       AppToast.error(context, 'Could not publish the post: $e');
@@ -154,6 +181,48 @@ class _PostComposerState extends State<_PostComposer> {
                 'needed. It disappears after 24 hours.',
                 style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
               ),
+              if (widget.placeName.trim().isNotEmpty ||
+                  widget.address.trim().isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppTheme.primary.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: AppTheme.primary.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.place_rounded,
+                          color: AppTheme.accent, size: 16),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          [
+                            if (widget.placeName.trim().isNotEmpty)
+                              widget.placeName.trim(),
+                            if (widget.address.trim().isNotEmpty &&
+                                widget.address.trim() !=
+                                    widget.placeName.trim())
+                              widget.address.trim(),
+                          ].join(' · '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: AppTheme.textDark,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               TextField(
                 controller: _text,

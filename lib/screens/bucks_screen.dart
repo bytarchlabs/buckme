@@ -108,6 +108,54 @@ class BucksScreen extends StatelessWidget {
             _AiCard(onTap: () => Navigator.pushNamed(context, '/ask-buck')),
             const SizedBox(height: 10),
             _FriendsCard(onTap: () => Navigator.pushNamed(context, '/friends')),
+            const _SectionHeader('Together'),
+            _ToolCard(
+              icon: Icons.assignment_outlined,
+              color: AppTheme.savings,
+              title: 'Errand pings',
+              subtitle: 'Ask friends for a small hand',
+              onTap: () => Navigator.pushNamed(context, '/errands'),
+            ),
+            const SizedBox(height: 10),
+            _ToolCard(
+              icon: Icons.directions_car,
+              color: AppTheme.primary,
+              title: 'Carpool radar',
+              subtitle: 'Offer empty seats or catch a ride',
+              onTap: () => Navigator.pushNamed(context, '/carpool'),
+            ),
+            const SizedBox(height: 10),
+            _ToolCard(
+              icon: Icons.inventory_2,
+              color: AppTheme.accent,
+              title: 'Bulk-buy pools',
+              subtitle: 'Go in together on bulk prices',
+              onTap: () => Navigator.pushNamed(context, '/bulk-pool'),
+            ),
+            const SizedBox(height: 10),
+            _ToolCard(
+              icon: Icons.local_fire_department,
+              color: AppTheme.savings,
+              title: 'No-spend streaks & zones',
+              subtitle: 'Track no-spend days, get spend-zone nudges',
+              onTap: () => Navigator.pushNamed(context, '/no-spend'),
+            ),
+            const SizedBox(height: 10),
+            _ToolCard(
+              icon: Icons.call_split,
+              color: AppTheme.accent,
+              title: 'Split receipts',
+              subtitle: 'Split a bill and track who paid you back',
+              onTap: () => Navigator.pushNamed(context, '/receipt-split'),
+            ),
+            const SizedBox(height: 10),
+            _ToolCard(
+              icon: Icons.compare_arrows,
+              color: AppTheme.accent,
+              title: 'What friends pay',
+              subtitle: 'Add prices and compare stores together',
+              onTap: () => Navigator.pushNamed(context, '/price-compare'),
+            ),
             if (data.kiddoMode) ...[
               const SizedBox(height: 10),
               _KiddoCard(onTap: () => Navigator.pushNamed(context, '/kiddo')),
@@ -549,7 +597,7 @@ class _FriendsCard extends StatelessWidget {
                 children: [
                   Text('Friends', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
                   SizedBox(height: 2),
-                  Text('Share stories at ATMs & terminals', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+                  Text('Add friends, chat & nudges', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
                 ],
               ),
             ),
@@ -561,8 +609,70 @@ class _FriendsCard extends StatelessWidget {
   }
 }
 
-class _KiddoCard extends StatelessWidget {
+/// Generic tappable card for a tool that lives on its own screen.
+class _ToolCard extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
   final VoidCallback onTap;
+
+  const _ToolCard({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: AppTheme.card,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(icon, color: color),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 15,
+                          color: AppTheme.textDark)),
+                  const SizedBox(height: 2),
+                  Text(subtitle,
+                      style: const TextStyle(
+                          color: AppTheme.textMuted, fontSize: 13)),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _KiddoCard extends StatelessWidget {  final VoidCallback onTap;
   const _KiddoCard({required this.onTap});
   @override
   Widget build(BuildContext context) {

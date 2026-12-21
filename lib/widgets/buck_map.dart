@@ -21,6 +21,7 @@ class BuckMap extends StatelessWidget {
     this.initialCenter,
     this.initialZoom = 12,
     this.onMapTap,
+    this.onMapLongPress,
     this.layers = const [],
     this.beforeLayers = const [],
     this.showUserMarker = true,
@@ -36,6 +37,9 @@ class BuckMap extends StatelessWidget {
   final LatLng? initialCenter;
   final double initialZoom;
   final ValueChanged<LatLng>? onMapTap;
+
+  /// Called with the pressed point on a long press (drop a pin / note).
+  final ValueChanged<LatLng>? onMapLongPress;
 
   /// Layers drawn after the built-in ones (markers, routes…).
   final List<Widget> layers;
@@ -71,6 +75,8 @@ class BuckMap extends StatelessWidget {
             initialCenter: initialCenter ?? _belizeCenter,
             initialZoom: initialZoom,
             onTap: onMapTap == null ? null : (_, point) => onMapTap!(point),
+            onLongPress:
+                onMapLongPress == null ? null : (_, point) => onMapLongPress!(point),
           ),
           children: [
             TileLayer(

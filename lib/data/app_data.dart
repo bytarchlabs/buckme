@@ -14,6 +14,7 @@ import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
+import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/receipt_split.dart';
@@ -78,6 +79,7 @@ class AppData extends ChangeNotifier {
   List<Friend> _friends = [];
   List<Story> _stories = [];
   List<Post> _posts = [];
+  List<DirectMessage> _messages = [];
   String _peerId = '';
   MeetupPin? _meetup;
   List<Trail> _trails = [];
@@ -142,6 +144,34 @@ class AppData extends ChangeNotifier {
 
   /// Every stored post, expired ones included (for housekeeping only).
   List<Post> get allPosts => _posts;
+
+  /// Private messages, newest first.
+  List<DirectMessage> get messages => List.unmodifiable(_messages);
+
+  /// Every stored message (alias used by backups).
+  List<DirectMessage> get allMessages => List.unmodifiable(_messages);
+
+  /// Incoming messages the user has not opened yet.
+  List<DirectMessage> get unreadMessages =>
+      _messages.where((m) => !m.mine && !m.read).toList();
+
+  /// Number of unread incoming messages from [peerId].
+  int unreadMessagesFrom(String peerId) => _messages
+      .where((m) => !m.mine && !m.read && m.peerId == peerId)
+      .length;
+
+  /// The newest message exchanged with [peerId], if any.
+  DirectMessage? latestMessageWith(String peerId) {
+    for (final m in _messages) {
+      if (m.peerId == peerId) return m;
+    }
+    return null;
+  }
+
+  /// The conversation with [peerId], newest first.
+  List<DirectMessage> conversationWith(String peerId) =>
+      _messages.where((m) => m.peerId == peerId).toList();
+
   String get peerId => _peerId;
 
   /// The active meetup pin shared with friends, if any.
@@ -289,6 +319,9 @@ class AppData extends ChangeNotifier {
     _stories = storedStories.where((s) => s.isLive).toList();
     final storedPosts = Post.decode(_prefs!.getString('posts') ?? '');
     _posts = storedPosts.where((p) => p.isLive && p.isValid).toList();
+    _messages = DirectMessage.decode(_prefs!.getString('messages') ?? '')
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    if (_messages.length > 500) _messages = _messages.sublist(0, 500);
     _peerId = _prefs!.getString('peer_id') ?? '';
     _meetup = MeetupPin.decode(_prefs!.getString('meetup') ?? '');
     if (_meetup != null && !_meetup!.isLive) {
@@ -551,6 +584,58 @@ class AppData extends ChangeNotifier {
   Future<void> setPosts(List<Post> v) async {
     _posts = v.where((p) => p.isLive && p.isValid).toList();
     await _prefs!.setString('posts', Post.encode(_posts));
+    notifyListeners();
+  }
+
+  Future<void> setMessages(List<DirectMessage> v) async {
+    _messages = v
+        .where((m) => m.id.trim().isNotEmpty && m.text.trim().isNotEmpty)
+        .toList()
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    if (_messages.length > 500) _messages = _messages.sublist(0, 500);
+    await _prefs!.setString('messages', DirectMessage.encode(_messages));
+    notifyListeners();
+  }
+
+  /// Adds or replaces a message (deduped by id) and persists it.
+  Future<void> addMessage(DirectMessage message) async {
+    if (message.id.trim().isEmpty || message.text.trim().isEmpty) return;
+    _messages.removeWhere((m) => m.id == message.id);
+    _messages.insert(0, message);
+    _messages.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    if (_messages.length > 500) _messages = _messages.sublist(0, 500);
+    await _prefs!.setString('messages', DirectMessage.encode(_messages));
+    notifyListeners();
+  }
+
+  /// Marks every incoming message from [peerId] as read.
+  Future<void> markThreadRead(String peerId) async {
+    var changed = false;
+    _messages = _messages.map((m) {
+      if (m.peerId == peerId && !m.mine && !m.read) {
+        changed = true;
+        return m.copyWith(read: true);
+      }
+      return m;
+    }).toList();
+    if (!changed) return;
+    await _prefs!.setString('messages', DirectMessage.encode(_messages));
+    notifyListeners();
+  }
+
+  /// Marks own messages with [ids] as delivered to the other phone.
+  Future<void> markMessagesDelivered(Iterable<String> ids) async {
+    final wanted = ids.toSet();
+    var changed = false;
+    _messages = _messages.map((m) {
+      if (wanted.contains(m.id) && m.mine && !m.delivered) {
+        changed = true;
+        return m.copyWith(delivered: true);
+      }
+      return m;
+    }).toList();
+    if (!changed) return;
+    await _prefs!.setString('messages', DirectMessage.encode(_messages));
     notifyListeners();
   }
 
@@ -821,6 +906,7 @@ class AppData extends ChangeNotifier {
     _friends = [];
     _stories = [];
     _posts = [];
+    _messages = [];
     _peerId = '';
     _meetup = null;
     _trails = [];

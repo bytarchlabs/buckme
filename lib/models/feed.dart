@@ -42,6 +42,7 @@ class FeedMoment {
     this.routeArgs,
     this.mine = false,
     this.storyKey = '',
+    this.localOnly = false,
   });
 
   /// Stable id used for cheer tracking.
@@ -89,6 +90,9 @@ class FeedMoment {
 
   /// Story group key ("me" or the author's peer id / name) for stories.
   final String storyKey;
+
+  /// True for stories saved on this phone only (never shared over peers).
+  final bool localOnly;
 
   DateTime get when => DateTime.fromMillisecondsSinceEpoch(createdAt);
 
