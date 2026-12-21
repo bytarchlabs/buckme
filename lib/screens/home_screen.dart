@@ -91,8 +91,6 @@ class HomeScreen extends StatelessWidget {
             // notes and stories.
             _MapCard(onTap: () => Navigator.pushNamed(context, '/atm')),
             const SizedBox(height: 10),
-            _BusScheduleCard(onTap: () => Navigator.pushNamed(context, '/bus-schedule')),
-            const SizedBox(height: 10),
             _CommuteCard(onTap: () => Navigator.pushNamed(context, '/commute')),
             const _SectionHeader('Money'),
             _InsightsCard(onTap: () => Navigator.pushNamed(context, '/insights')),
@@ -694,43 +692,6 @@ class _SpendingCard extends StatelessWidget {
                   Text('Spending Tracker', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
                   SizedBox(height: 2),
                   Text('Bills, groceries & more', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _BusScheduleCard extends StatelessWidget {
-  final VoidCallback onTap;
-  const _BusScheduleCard({required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
-        child: Row(
-          children: [
-            Container(
-              width: 44, height: 44,
-              decoration: BoxDecoration(color: AppTheme.primary.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
-              child: const Icon(Icons.directions_bus, color: AppTheme.primary),
-            ),
-            const SizedBox(width: 12),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Bus Schedule', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
-                  SizedBox(height: 2),
-                  Text('Belize bus routes & times', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
                 ],
               ),
             ),
