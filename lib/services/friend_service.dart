@@ -2880,7 +2880,7 @@ class FriendService {
 
   /// Sends every queued envelope to all connected friends (skipping the
   /// origin), then keeps only what still needs forwarding.
-  void _forwardRelay() {
+  Future<void> _forwardRelay() async {
     if (_relayQueue.isEmpty) return;
     for (final envelope in _relayQueue) {
       if (!envelope.canForward) continue;

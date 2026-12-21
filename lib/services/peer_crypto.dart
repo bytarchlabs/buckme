@@ -41,8 +41,8 @@ class PeerIdentity {
     if (existing != null) return existing;
     final stored = await _loadKeyPair();
     final pair = stored ?? await _generateAndStore();
-    final raw = await pair.extractPublicKeyBytes();
-    final identity = PeerIdentity._(pair, Uint8List.fromList(raw));
+    final raw = await pair.extractPublicKey();
+    final identity = PeerIdentity._(pair, Uint8List.fromList(raw.bytes));
     _instance = identity;
     return identity;
   }
@@ -70,7 +70,7 @@ class PeerIdentity {
     final algorithm = X25519();
     final newPair = await algorithm.newKeyPair();
     final priv = await newPair.extractPrivateKeyBytes();
-    final pub = await newPair.extractPublicKeyBytes();
+    final pub = await newPair.extractPublicKey();
     final dir = await _keyDirectory();
     // Private key never leaves this directory; Android keeps app-private
     // files unreadable to other apps and to the user without root.
@@ -168,7 +168,7 @@ class SealedMessage {
 class PeerCrypto {
   PeerCrypto._();
 
-  static const AesGcm _aes = AesGcm.with256bits();
+  static final AesGcm _aes = AesGcm.with256bits();
 
   /// Encrypts [plaintext] (a JSON string) with [key].
   static Future<SealedMessage> seal(String plaintext, SecretKey key) async {
