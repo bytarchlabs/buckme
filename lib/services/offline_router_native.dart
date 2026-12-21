@@ -21,6 +21,19 @@ class _NativeOfflineRouter implements OfflineRouter {
   AStarRouter? _router;
   Future<void>? _loading;
 
+  /// One road-map job at a time: the background sync and the Settings button
+  /// share this router, and two concurrent downloads would corrupt the graph.
+  Future<bool>? _busy;
+
+  /// Runs [job] alone, reusing an in-flight run instead of starting a second.
+  Future<bool> _exclusive(Future<bool> Function() job) {
+    final running = _busy;
+    if (running != null) return running;
+    final started = job().whenComplete(() => _busy = null);
+    _busy = started;
+    return started;
+  }
+
   Future<Directory> _dir() async {
     final base = await getApplicationSupportDirectory();
     final dir = Directory('${base.path}/routing');
@@ -33,6 +46,18 @@ class _NativeOfflineRouter implements OfflineRouter {
 
   Future<bool> _graphStored() async =>
       (await _storage()).exists(_graphId);
+
+  /// Bytes of the downloaded extract(s) in [dir] (the .osm.pbf file), used to
+  /// tell a fresh download from an unchanged one (HTTP 304 reuses the file).
+  Future<int> _extractBytes(Directory dir) async {
+    var total = 0;
+    await for (final entity in dir.list()) {
+      if (entity is File && entity.path.endsWith('.pbf')) {
+        total += (await entity.length()).toInt();
+      }
+    }
+    return total;
+  }
 
   void _reset() {
     _router = null;
@@ -49,18 +74,36 @@ class _NativeOfflineRouter implements OfflineRouter {
   }
 
   @override
-  Future<void> prepare({
+  Future<bool> prepare({
     String region = 'central-america/belize',
     void Function(double fraction, String message)? onProgress,
+    bool force = false,
+  }) =>
+      _exclusive(() => _prepare(
+            region: region,
+            onProgress: onProgress,
+            force: force,
+          ));
+
+  Future<bool> _prepare({
+    required String region,
+    void Function(double fraction, String message)? onProgress,
+    required bool force,
   }) async {
-    if (await _graphStored()) {
+    final stored = await _graphStored();
+    if (stored && !force) {
       onProgress?.call(1, 'Road map already on this phone');
-      return;
+      return false;
     }
     final dir = await _dir();
+    final extractBefore = await _extractBytes(dir);
     final downloader = OsmDownloader(outputDirectory: dir);
     try {
-      onProgress?.call(0, 'Downloading the road map for $region');
+      onProgress?.call(
+          0,
+          stored
+              ? 'Checking for road map updates'
+              : 'Downloading the road map for $region');
       final pbf = await downloader.downloadRegion(
         region: region,
         onProgress: (received, total, url) {
@@ -74,7 +117,14 @@ class _NativeOfflineRouter implements OfflineRouter {
           );
         },
       );
-      onProgress?.call(0.9, 'Building the road graph (one time)');
+      final length = await File(pbf).exists() ? await File(pbf).length() : 0;
+      // An unchanged remote (HTTP 304) leaves the same extract on disk: the
+      // graph already built from it is still current, so skip the rebuild.
+      if (stored && length > 0 && length == extractBefore) {
+        onProgress?.call(1, 'Road map is up to date');
+        return false;
+      }
+      onProgress?.call(0.9, 'Building the road graph');
       final storage = await _storage();
       await OsmConverter(profile: _profile).convert(
         inputFile: pbf,
@@ -83,6 +133,7 @@ class _NativeOfflineRouter implements OfflineRouter {
       );
       _reset();
       onProgress?.call(1, 'Offline routing is ready');
+      return true;
     } finally {
       downloader.close();
     }

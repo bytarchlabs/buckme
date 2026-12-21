@@ -14,9 +14,17 @@ abstract class OfflineRouter {
 
   /// Downloads the road graph for [region] once (or reuses the stored one),
   /// compiling it for fast routing. [onProgress] reports 0..1.
-  Future<void> prepare({
+  ///
+  /// With [force] an already stored graph is refreshed from the source; an
+  /// unchanged remote (HTTP 304) keeps the local extract and skips the
+  /// rebuild, so checking for updates stays cheap.
+  ///
+  /// Returns true when this call downloaded and built a new graph, false
+  /// when the stored one was already current.
+  Future<bool> prepare({
     String region,
     void Function(double fraction, String message)? onProgress,
+    bool force = false,
   });
 
   /// Size on disk of the stored road graph, in bytes.

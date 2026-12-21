@@ -64,8 +64,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _roadGraphMessage = 'Starting';
     });
     try {
-      await offlineRouterInstance.prepare(
+      final changed = await offlineRouterInstance.prepare(
         region: 'central-america/belize',
+        // Already downloaded: re-check the source for a newer road map.
+        force: _roadGraphReady,
         onProgress: (fraction, message) {
           if (!mounted) return;
           setState(() {
@@ -75,7 +77,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
         },
       );
       await _loadRoadGraph();
-      if (mounted) AppToast.success(context, 'Offline road map ready');
+      if (!mounted) return;
+      final switched = await context
+          .read<AppData>()
+          .applyRoutingMode(roadGraphReady: _roadGraphReady);
+      if (!mounted) return;
+      if (switched) {
+        AppToast.success(context,
+            'Offline road map ready · routing now runs on this phone');
+      } else {
+        AppToast.success(
+            context, changed ? 'Offline road map ready' : 'Road map is up to date');
+      }
     } catch (e) {
       if (mounted) AppToast.warning(context, 'Road map download failed: $e');
     } finally {
@@ -173,21 +186,46 @@ class _SettingsScreenState extends State<SettingsScreen> {
               value: data.nearbyAlerts,
               onChanged: (v) => data.setNearbyAlerts(v),
             ),
-            _SwitchTile(
+            _Tile(
               icon: Icons.alt_route,
-              title: 'Offline map routing',
-              value: data.offlineRouting,
-              onChanged: (v) async {
-                await data.setOfflineRouting(v);
-                if (!mounted) return;
-                if (v && !_roadGraphReady) {
-                  AppToast.info(context,
-                      'Download the road map below to route without internet');
-                } else {
-                  AppToast.success(context,
-                      v ? 'Routing on this phone' : 'Routing online');
-                }
-              },
+              title: 'Map routing',
+              subtitle: data.offlineRouting
+                  ? 'On this phone (road map) · works offline'
+                  : data.routingChosen
+                      ? 'Online (OSRM)'
+                      : _roadGraphReady
+                          ? 'Automatic · road map on this phone'
+                          : 'Automatic · online until the road map is downloaded',
+              trailing: DropdownButton<String>(
+                value: data.routingChosen
+                    ? (data.offlineRouting ? 'phone' : 'online')
+                    : 'auto',
+                underline: const SizedBox.shrink(),
+                dropdownColor: AppTheme.card,
+                style: const TextStyle(color: AppTheme.textDark, fontSize: 12),
+                items: const [
+                  DropdownMenuItem(value: 'auto', child: Text('Automatic')),
+                  DropdownMenuItem(value: 'phone', child: Text('On this phone')),
+                  DropdownMenuItem(value: 'online', child: Text('Online')),
+                ],
+                onChanged: (v) async {
+                  if (v == null) return;
+                  await data.setOfflineRouting(v == 'auto' ? null : v == 'phone');
+                  if (!mounted) return;
+                  if (v == 'phone' && !_roadGraphReady) {
+                    AppToast.info(context,
+                        'Download the road map below to route without internet');
+                  } else {
+                    AppToast.success(
+                        context,
+                        v == 'auto'
+                            ? 'Automatic routing'
+                            : v == 'phone'
+                                ? 'Routing on this phone'
+                                : 'Routing online');
+                  }
+                },
+              ),
             ),
             _Tile(
               icon: _roadGraphReady ? Icons.download_done : Icons.download,
@@ -210,11 +248,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   : _roadGraphReady
                       ? const Icon(Icons.check_circle, color: AppTheme.savings)
                       : const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-              onTap: _preparingRoadGraph
-                  ? null
-                  : _roadGraphReady
-                      ? () => AppToast.info(context, 'The road map is already on this phone')
-                      : _prepareRoadGraph,
+              // Tapping when ready re-checks for road updates.
+              onTap: _preparingRoadGraph ? null : _prepareRoadGraph,
             ),
             _Tile(
               icon: Icons.notifications_active,

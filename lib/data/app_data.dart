@@ -57,6 +57,11 @@ class AppData extends ChangeNotifier {
   /// Map routing source: true = on-device road graph, false = online OSRM.
   bool _offlineRouting = false;
 
+  /// True once the user picked a routing source in Settings. Until then the
+  /// app uses the phone's road graph whenever it is downloaded, and OSRM
+  /// otherwise (see [applyRoutingMode]).
+  bool _routingChosen = false;
+
   List<Tx> _transactions = [];
 
   // ---- feature flags / persisted extras ----
@@ -116,6 +121,9 @@ class AppData extends ChangeNotifier {
 
   /// True when map routing uses the on-device road graph instead of OSRM.
   bool get offlineRouting => _offlineRouting;
+
+  /// True when the user explicitly picked a routing source in Settings.
+  bool get routingChosen => _routingChosen;
 
   List<Tx> get transactions => _transactions;
 
@@ -300,6 +308,7 @@ class AppData extends ChangeNotifier {
     _nearbyAlerts = _prefs!.getBool('nearby_alerts') ?? true;
     _spendZoneAlerts = _prefs!.getBool('spend_zone_alerts') ?? true;
     _offlineRouting = _prefs!.getBool('offline_routing') ?? false;
+    _routingChosen = _prefs!.getBool('routing_chosen') ?? false;
     routingModeHolder.offline = _offlineRouting;
 
     _transactions = Tx.decode(_prefs!.getString('transactions') ?? '');
@@ -513,11 +522,30 @@ class AppData extends ChangeNotifier {
   /// Switches map routing between the on-device road graph and OSRM. The
   /// route services read this through [routingModeHolder], so the change
   /// applies to the next route request.
-  Future<void> setOfflineRouting(bool v) async {
-    _offlineRouting = v;
-    routingModeHolder.offline = v;
-    await _prefs!.setBool('offline_routing', v);
+  ///
+  /// Passing null returns to automatic: the road graph is used as soon as it
+  /// is downloaded, OSRM until then.
+  Future<void> setOfflineRouting(bool? v) async {
+    _routingChosen = v != null;
+    _offlineRouting = v ?? false;
+    routingModeHolder.offline = _offlineRouting;
+    await _prefs!.setBool('offline_routing', _offlineRouting);
+    await _prefs!.setBool('routing_chosen', _routingChosen);
     notifyListeners();
+  }
+
+  /// Called at startup and after the road map finishes downloading: in
+  /// automatic mode it keeps routing in step with the phone's road graph
+  /// (on-device when it is downloaded, OSRM otherwise), unless the user
+  /// explicitly chose a source. Returns true when this call switched routing
+  /// to the on-device graph.
+  Future<bool> applyRoutingMode({required bool roadGraphReady}) async {
+    if (_routingChosen || _offlineRouting == roadGraphReady) return false;
+    _offlineRouting = roadGraphReady;
+    routingModeHolder.offline = roadGraphReady;
+    await _prefs!.setBool('offline_routing', roadGraphReady);
+    notifyListeners();
+    return roadGraphReady;
   }
 
   Future<void> setNotificationsEnabled(bool v) async {
@@ -904,6 +932,7 @@ class AppData extends ChangeNotifier {
     _nearbyAlerts = true;
     _spendZoneAlerts = true;
     _offlineRouting = false;
+    _routingChosen = false;
     _transactions = [];
     _roundUpEnabled = false;
     _roundUpStep = 0.50;

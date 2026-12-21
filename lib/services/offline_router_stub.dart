@@ -14,11 +14,13 @@ class _WebOfflineRouter implements OfflineRouter {
   Future<bool> isReady() async => false;
 
   @override
-  Future<void> prepare({
+  Future<bool> prepare({
     String region = '',
     void Function(double fraction, String message)? onProgress,
+    bool force = false,
   }) async {
     onProgress?.call(0, 'Offline routing is not available on web');
+    return false;
   }
 
   @override
