@@ -22,6 +22,7 @@ import 'package:uuid/uuid.dart';
 import 'package:vibration/vibration.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/models/bulk_pool.dart';
 import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/event_room.dart';
@@ -69,6 +70,8 @@ class _Wire {
   static const errandRemove = 'errand_remove';
   static const carpool = 'carpool';
   static const carpoolRemove = 'carpool_remove';
+  static const pool = 'pool';
+  static const poolRemove = 'pool_remove';
 }
 
 class FriendService {
@@ -112,6 +115,9 @@ class FriendService {
   /// Carpool ride ids removed or dismissed on this phone.
   final Set<String> _carpoolsRemoved = {};
   final _carpoolController = StreamController<List<CarpoolRide>>.broadcast();
+  /// Bulk pool ids removed or dismissed on this phone.
+  final Set<String> _poolsRemoved = {};
+  final _poolController = StreamController<List<BulkPool>>.broadcast();
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -573,6 +579,10 @@ class FriendService {
           _applyCarpool(map);
         case _Wire.carpoolRemove:
           _applyCarpoolRemove(map['id']?.toString() ?? '');
+        case _Wire.pool:
+          _applyPool(map);
+        case _Wire.poolRemove:
+          _applyPoolRemove(map['id']?.toString() ?? '');
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -1393,6 +1403,272 @@ class FriendService {
     }
   }
 
+  // ---- bulk-buy pooling ----
+
+  /// Live bulk pools from this phone and friends, open ones first.
+  List<BulkPool> get poolsNow {
+    final list = AppData.instance.pools
+        .where((p) => p.isLive && !_poolsRemoved.contains(p.id))
+        .toList();
+    list.sort((a, b) {
+      final byClosed = (a.closed ? 1 : 0).compareTo(b.closed ? 1 : 0);
+      if (byClosed != 0) return byClosed;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return list;
+  }
+
+  /// Emits the pool list whenever a pool is started, updated or removed.
+  Stream<List<BulkPool>> get poolUpdates => _poolController.stream;
+
+  /// Starts a bulk-buy pool and shares it with friends.
+  Future<BulkPool> createPool({
+    required String title,
+    String store = '',
+    String unit = 'unit',
+    required double unitPrice,
+    double? soloPrice,
+    required int targetQty,
+    int? deadline,
+    String note = '',
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final maxDeadline = now + BulkPool.lifetime.inMilliseconds;
+    final unitLabel = unit.trim().isEmpty ? 'unit' : unit.trim();
+    final pool = BulkPool(
+      id: 'pool-$now-${title.trim().hashCode}',
+      title: title.trim(),
+      store: store.trim(),
+      unit: unitLabel,
+      unitPrice: unitPrice,
+      soloPrice:
+          soloPrice != null && soloPrice > unitPrice ? soloPrice : null,
+      targetQty: targetQty < 1 ? 1 : targetQty,
+      note: note.trim(),
+      createdBy: _myPeerId,
+      createdByName: _myName,
+      createdAt: now,
+      updatedAt: now,
+      deadline: deadline == null
+          ? null
+          : (deadline > maxDeadline ? maxDeadline : deadline),
+    );
+    _poolsRemoved.remove(pool.id);
+    await _savePool(pool);
+    await _broadcastPool(pool);
+    _poolController.add(poolsNow);
+    return pool;
+  }
+
+  /// Adds or changes our share in an open pool.
+  Future<bool> joinPool(String id, int qty) async {
+    final current = _poolById(id);
+    if (current == null || !current.isLive || current.closed) return false;
+    if (qty < 1) return false;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final share = PoolMember(
+      peerId: _myPeerId,
+      name: _myName,
+      qty: qty > 999 ? 999 : qty,
+      at: now,
+    );
+    final members = List<PoolMember>.from(current.members)
+      ..removeWhere((m) => m.peerId == _myPeerId)
+      ..add(share);
+    final updated = current.copyWith(members: members, updatedAt: now);
+    await _savePool(updated);
+    await _broadcastPool(updated);
+    _poolController.add(poolsNow);
+    return true;
+  }
+
+  /// Takes our share back out of an open pool.
+  Future<bool> leavePool(String id) async {
+    final current = _poolById(id);
+    if (current == null || !current.isLive || current.closed) return false;
+    if (!current.hasMember(_myPeerId)) return false;
+    final updated = current.copyWith(
+      members: current.members.where((m) => m.peerId != _myPeerId).toList(),
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _savePool(updated);
+    await _broadcastPool(updated);
+    _poolController.add(poolsNow);
+    return true;
+  }
+
+  /// The creator marks the bulk order placed, closing the pool everywhere.
+  Future<bool> closePool(String id) async {
+    final current = _poolById(id);
+    if (current == null ||
+        !current.isLive ||
+        current.closed ||
+        current.createdBy != _myPeerId) {
+      return false;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updated = current.copyWith(
+      closed: true,
+      closedAt: now,
+      updatedAt: now,
+    );
+    await _savePool(updated);
+    await _broadcastPool(updated);
+    _poolController.add(poolsNow);
+    return true;
+  }
+
+  /// Removes one of our pools everywhere it reached.
+  Future<void> removePool(String id) async {
+    _poolsRemoved.add(id);
+    final list = List<BulkPool>.from(AppData.instance.pools)
+      ..removeWhere((p) => p.id == id);
+    await AppData.instance.setPools(list);
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.poolRemove, 'id': id}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'pool_remove', 'id': id});
+    _poolController.add(poolsNow);
+  }
+
+  /// Hides a friend's pool on this phone without telling anyone else.
+  Future<void> dismissPool(String id) async {
+    _poolsRemoved.add(id);
+    final list = List<BulkPool>.from(AppData.instance.pools)
+      ..removeWhere((p) => p.id == id);
+    await AppData.instance.setPools(list);
+    _poolController.add(poolsNow);
+  }
+
+  BulkPool? _poolById(String id) {
+    for (final p in AppData.instance.pools) {
+      if (p.id == id) return p;
+    }
+    return null;
+  }
+
+  Future<void> _savePool(BulkPool pool) async {
+    final list = List<BulkPool>.from(AppData.instance.pools)
+      ..removeWhere((p) => p.id == pool.id)
+      ..insert(0, pool);
+    await AppData.instance.setPools(list);
+  }
+
+  Future<void> _broadcastPool(BulkPool pool) async {
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.pool, ...pool.toJson()}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'pool', ...pool.toJson()});
+  }
+
+  void _applyPool(Map<String, dynamic> map) {
+    final pool = BulkPool.fromJson(map);
+    if (pool.id.isEmpty ||
+        pool.createdBy.isEmpty ||
+        pool.title.trim().isEmpty ||
+        pool.unitPrice <= 0 ||
+        pool.targetQty <= 0) {
+      return;
+    }
+    if (_poolsRemoved.contains(pool.id)) return;
+    final existing = _poolById(pool.id);
+    if (!pool.isLive) {
+      if (existing != null) {
+        final list = List<BulkPool>.from(AppData.instance.pools)
+          ..removeWhere((p) => p.id == pool.id);
+        unawaited(AppData.instance.setPools(list));
+        _poolController.add(poolsNow);
+      }
+      return;
+    }
+    if (existing != null && existing.updatedAt >= pool.updatedAt) return;
+    if (existing != null && existing.closed && !pool.closed) return;
+    final list = List<BulkPool>.from(AppData.instance.pools)
+      ..removeWhere((p) => p.id == pool.id)
+      ..insert(0, pool);
+    unawaited(AppData.instance.setPools(list));
+    _poolController.add(poolsNow);
+    final mine = pool.createdBy == _myPeerId;
+    final notifId = pool.id.hashCode.remainder(100000);
+    if (existing == null) {
+      if (!mine) {
+        unawaited(NotificationService.instance.show(
+          title: pool.closed
+              ? '${pool.createdByName} ordered ${pool.title}'
+              : '${pool.createdByName} started a bulk pool',
+          body: pool.closed
+              ? 'Pool is closed · ${pool.totalQty} ${pool.unit}s claimed'
+              : '\$${pool.unitPrice.toStringAsFixed(2)} per ${pool.unit}'
+                  '${pool.store.isEmpty ? '' : ' · ${pool.store}'}'
+                  ' · target ${pool.targetQty}',
+          id: notifId,
+        ));
+      }
+      return;
+    }
+    if (pool.closed && !existing.closed) {
+      if (!mine) {
+        final myShare = pool.memberQty(_myPeerId);
+        unawaited(NotificationService.instance.show(
+          title: 'Bulk pool ordered',
+          body: '${pool.createdByName} marked ${pool.title} ordered'
+              '${myShare > 0 ? ' · your share: $myShare ${pool.unit}${myShare == 1 ? '' : 's'}' : ''}',
+          id: notifId,
+        ));
+      }
+      return;
+    }
+    if (mine) {
+      final joined = <PoolMember>[];
+      for (final m in pool.members) {
+        if (m.peerId == _myPeerId) continue;
+        final before = existing.members.where((e) => e.peerId == m.peerId);
+        if (before.isEmpty) {
+          joined.add(m);
+        } else if (before.first.qty != m.qty) {
+          joined.add(m);
+        }
+      }
+      if (joined.isNotEmpty) {
+        unawaited(NotificationService.instance.show(
+          title: joined.length == 1
+              ? '${joined.first.name} joined ${pool.title}'
+              : '${joined.length} friends updated ${pool.title}',
+          body: joined.length == 1
+              ? '${joined.first.qty} ${pool.unit}'
+                  '${joined.first.qty == 1 ? '' : 's'} · '
+                  '${pool.totalQty} of ${pool.targetQty} claimed'
+              : '${pool.totalQty} of ${pool.targetQty} claimed',
+          id: notifId,
+        ));
+      }
+    }
+  }
+
+  void _applyPoolRemove(String id) {
+    if (id.isEmpty) return;
+    _poolsRemoved.add(id);
+    final existing = _poolById(id);
+    if (existing == null) return;
+    final list = List<BulkPool>.from(AppData.instance.pools)
+      ..removeWhere((p) => p.id == id);
+    unawaited(AppData.instance.setPools(list));
+    _poolController.add(poolsNow);
+    if (existing.createdBy != _myPeerId) {
+      unawaited(NotificationService.instance.show(
+        title: 'Bulk pool removed',
+        body: '${existing.createdByName} removed ${existing.title}',
+        id: id.hashCode.remainder(100000),
+      ));
+    }
+  }
+
   // ---- gossip relay ----
 
   /// Ids keep being remembered for [RelayEnvelope.lifetime], then drop off.
@@ -1493,6 +1769,10 @@ class FriendService {
         _applyCarpool(payload);
       case 'carpool_remove':
         _applyCarpoolRemove(payload['id']?.toString() ?? '');
+      case 'pool':
+        _applyPool(payload);
+      case 'pool_remove':
+        _applyPoolRemove(payload['id']?.toString() ?? '');
     }
   }
 

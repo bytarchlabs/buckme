@@ -7,6 +7,7 @@ import 'package:buckme_savings/data/prefs_listener.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/commute.dart';
+import 'package:buckme_savings/models/bulk_pool.dart';
 import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/errand.dart';
@@ -78,6 +79,7 @@ class AppData extends ChangeNotifier {
   List<PriceEntry> _prices = [];
   List<Errand> _errands = [];
   List<CarpoolRide> _carpools = [];
+  List<BulkPool> _pools = [];
 
   // ---- getters ----
   String get bank => _bank;
@@ -144,6 +146,9 @@ class AppData extends ChangeNotifier {
 
   /// Carpool rides on the radar (live ones only).
   List<CarpoolRide> get carpools => _carpools;
+
+  /// Bulk-buy pools shared with friends (live ones only).
+  List<BulkPool> get pools => _pools;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -261,6 +266,7 @@ class AppData extends ChangeNotifier {
     _prices = PriceEntry.decode(_prefs!.getString('prices') ?? '');
     _errands = Errand.decode(_prefs!.getString('errands') ?? '');
     _carpools = CarpoolRide.decode(_prefs!.getString('carpools') ?? '');
+    _pools = BulkPool.decode(_prefs!.getString('pools') ?? '');
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -530,6 +536,12 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setPools(List<BulkPool> v) async {
+    _pools = v.where((p) => p.isLive).toList();
+    await _prefs!.setString('pools', BulkPool.encode(_pools));
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -702,6 +714,7 @@ class AppData extends ChangeNotifier {
     _prices = [];
     _errands = [];
     _carpools = [];
+    _pools = [];
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();

@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/commute.dart';
+import 'package:buckme_savings/models/bulk_pool.dart';
 import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/errand.dart';
@@ -46,6 +47,7 @@ class BackupService {
     final prices = data.prices.map((e) => e.toJson()).toList();
     final errands = data.errands.map((e) => e.toJson()).toList();
     final carpools = data.carpools.map((e) => e.toJson()).toList();
+    final pools = data.pools.map((e) => e.toJson()).toList();
     final receiptList = receipts.map((r) => r.toJson()).toList();
 
     final info = await PackageInfo.fromPlatform();
@@ -93,6 +95,7 @@ class BackupService {
       'prices': prices,
       'errands': errands,
       'carpools': carpools,
+      'pools': pools,
       'receipts': receiptList,
     };
   }
@@ -200,6 +203,9 @@ class BackupService {
         .toList() ?? []);
     await data.setCarpools((decoded['carpools'] as List<dynamic>?)
         ?.map((e) => CarpoolRide.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setPools((decoded['pools'] as List<dynamic>?)
+        ?.map((e) => BulkPool.fromJson(e as Map<String, dynamic>))
         .toList() ?? []);
 
     final receipts = (decoded['receipts'] as List<dynamic>?)

@@ -270,6 +270,10 @@ class _FriendsScreenState extends State<FriendsScreen> {
 
   int get _carpoolCount => FriendService.instance.carpoolsNow.length;
 
+  int get _openPoolCount => FriendService.instance.poolsNow
+      .where((p) => !p.closed && p.remaining > 0)
+      .length;
+
   /// "Online · Walking · 82%", or "Offline", for one friend.
   String _presenceLine(Friend f) {
     final p = _presence[f.peerId];
@@ -522,6 +526,37 @@ class _FriendsScreenState extends State<FriendsScreen> {
                     color: AppTheme.textMuted, size: 18),
                 onTap: () async {
                   await Navigator.pushNamed(context, '/carpool');
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+            const SizedBox(height: 18),
+            _section('Bulk-buy pooling'),
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.inventory_2,
+                    color: AppTheme.accent, size: 20),
+                title: const Text('Bulk-buy pools',
+                    style: TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  _openPoolCount == 0
+                      ? 'Go in together on bulk prices with friends'
+                      : '$_openPoolCount open pool${_openPoolCount == 1 ? '' : 's'} waiting for shares',
+                  style:
+                      const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                ),
+                trailing: const Icon(Icons.chevron_right,
+                    color: AppTheme.textMuted, size: 18),
+                onTap: () async {
+                  await Navigator.pushNamed(context, '/bulk-pool');
                   if (mounted) setState(() {});
                 },
               ),

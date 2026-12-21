@@ -40,6 +40,7 @@ import 'package:buckme_savings/screens/friends_screen.dart';
 import 'package:buckme_savings/screens/price_compare_screen.dart';
 import 'package:buckme_savings/screens/errands_screen.dart';
 import 'package:buckme_savings/screens/carpool_screen.dart';
+import 'package:buckme_savings/screens/bulk_pool_screen.dart';
 import 'package:buckme_savings/screens/commute_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
 import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
@@ -230,6 +231,9 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/carpool':
             page = const CarpoolScreen();
+            break;
+          case '/bulk-pool':
+            page = const BulkPoolScreen();
             break;
           case '/commute':
             page = const CommuteScreen();
