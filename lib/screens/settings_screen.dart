@@ -12,7 +12,6 @@ import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/bus_reminder_service.dart';
 import 'package:buckme_savings/services/receipt_store.dart';
 import 'package:buckme_savings/services/offline_router.dart';
-import 'package:buckme_savings/services/routing_mode.dart';
 import 'package:buckme_savings/widgets/username_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
