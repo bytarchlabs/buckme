@@ -16,9 +16,11 @@ import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/errand.dart';
+import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/services/friend_service.dart';
+import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/services/trail_service.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
@@ -80,6 +82,10 @@ class _AtmScreenState extends State<AtmScreen> {
   /// Rides on the carpool radar.
   List<CarpoolRide> _carpools = [];
   StreamSubscription<List<CarpoolRide>>? _carpoolSub;
+  /// When true, the next map tap places a spend zone.
+  bool _placingSpendZone = false;
+  /// Local spend zones shown as warning circles and pins.
+  List<SpendZone> _spendZones = [];
   /// A saved trail being replayed on the map.
   List<LatLng> _replayPoints = [];
 
@@ -172,6 +178,7 @@ class _AtmScreenState extends State<AtmScreen> {
     _carpoolSub = FriendService.instance.carpoolUpdates.listen((list) {
       if (mounted) setState(() => _carpools = list);
     });
+    _spendZones = AppData.instance.spendZones;
     _init();
   }
 
@@ -1296,6 +1303,7 @@ class _AtmScreenState extends State<AtmScreen> {
               if (_placingNote) {
                 _placingMeetup = false;
                 _placingDeal = false;
+                _placingSpendZone = false;
               }
             }),
             tooltip: 'Map note',
@@ -1314,8 +1322,14 @@ class _AtmScreenState extends State<AtmScreen> {
         initialCenter: _userLatLng,
         initialZoom: 13,
         userPoint: _userLatLng,
-        placingNote: _placingNote,
-        onCancelPlacing: () => setState(() => _placingNote = false),
+        placingNote: _placingNote || _placingSpendZone,
+        placingNoteLabel: _placingSpendZone
+            ? 'Tap the map to place the spend zone'
+            : 'Tap the map to drop a note',
+        onCancelPlacing: () => setState(() {
+          _placingNote = false;
+          _placingSpendZone = false;
+        }),
         onNoteTap: _showNote,
         onMapTap: (point) {
           if (_placingNote) {
@@ -1331,6 +1345,11 @@ class _AtmScreenState extends State<AtmScreen> {
           if (_placingDeal) {
             setState(() => _placingDeal = false);
             _saveDealPin(point);
+            return;
+          }
+          if (_placingSpendZone) {
+            setState(() => _placingSpendZone = false);
+            _saveSpendZone(point);
             return;
           }
           setState(() {
@@ -1396,6 +1415,19 @@ class _AtmScreenState extends State<AtmScreen> {
                   )),
         ],
         layers: [
+          if (_spendZones.isNotEmpty)
+            CircleLayer(
+              circles: _spendZones
+                  .map((z) => CircleMarker(
+                        point: LatLng(z.lat, z.lng),
+                        radius: z.radius,
+                        useRadiusInMeter: true,
+                        color: AppTheme.warning.withValues(alpha: 0.12),
+                        borderColor: AppTheme.warning.withValues(alpha: 0.75),
+                        borderStrokeWidth: 1.5,
+                      ))
+                  .toList(),
+            ),
           MarkerLayer(
             markers: [
               // Meetup pin, when a meetup is active.
@@ -1521,6 +1553,27 @@ class _AtmScreenState extends State<AtmScreen> {
                 }
                 return out;
               }),
+              // Spend zones saved on this phone.
+              ..._spendZones.map((z) => Marker(
+                    point: LatLng(z.lat, z.lng),
+                    width: 40,
+                    height: 40,
+                    child: GestureDetector(
+                      onTap: () => _showSpendZone(z),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppTheme.warning,
+                          border: Border.all(color: Colors.white, width: 2),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 4),
+                          ],
+                        ),
+                        child: const Icon(Icons.warning_amber_rounded,
+                            color: Colors.white, size: 18),
+                      ),
+                    ),
+                  )),
               // Live pins of people in the event rooms we've joined.
               ...(() {
                 final my = _myPeer;
@@ -1796,6 +1849,7 @@ class _AtmScreenState extends State<AtmScreen> {
                 _placingMeetup = true;
                 _placingNote = false;
                 _placingDeal = false;
+                _placingSpendZone = false;
               });
               if (_sheetCtrl.isAttached) {
                 _sheetCtrl.animateTo(0.16,
@@ -1962,6 +2016,8 @@ class _AtmScreenState extends State<AtmScreen> {
         ..._buildErrandsSection(),
         const SizedBox(height: 16),
         ..._buildCarpoolsSection(),
+        const SizedBox(height: 16),
+        ..._buildSpendZonesSection(),
       ],
     );
   }
@@ -2301,6 +2357,7 @@ class _AtmScreenState extends State<AtmScreen> {
                 _placingDeal = true;
                 _placingMeetup = false;
                 _placingNote = false;
+                _placingSpendZone = false;
               });
               if (_sheetCtrl.isAttached) {
                 _sheetCtrl.animateTo(0.16,
@@ -3267,6 +3324,386 @@ class _AtmScreenState extends State<AtmScreen> {
     ];
   }
 
+  // ---- spend zones ----
+
+  double _spendZoneDistance(SpendZone z) => const Distance()
+      .as(LengthUnit.Meter, _userLatLng, LatLng(z.lat, z.lng))
+      .toDouble();
+
+  Future<void> _openNoSpend() async {
+    await Navigator.pushNamed(context, '/no-spend');
+    if (!mounted) return;
+    setState(() => _spendZones = AppData.instance.spendZones);
+  }
+
+  void _beginPlacingSpendZone() {
+    setState(() {
+      _placingSpendZone = true;
+      _placingNote = false;
+      _placingMeetup = false;
+      _placingDeal = false;
+    });
+    if (_sheetCtrl.isAttached) {
+      _sheetCtrl.animateTo(0.16,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic);
+    }
+    AppToast.info(context, 'Tap the map to place the spend zone');
+  }
+
+  Future<void> _saveSpendZone(LatLng point) async {
+    final name = TextEditingController();
+    final note = TextEditingController();
+    const radiusOptions = [100.0, 200.0, 300.0, 500.0];
+    var radiusIndex = 1;
+    String? error;
+    final result = await showDialog<
+        ({String name, String note, double radius})>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          backgroundColor: AppTheme.card,
+          title: const Text('Pin a spend zone',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Walking into this circle nudges you with your no-spend '
+                  'streak. Zones stay on this phone.',
+                  style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: name,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Place name',
+                    hintText: 'e.g. Corner shop, Mall',
+                  ),
+                ),
+                TextField(
+                  controller: note,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Note (optional)',
+                    hintText: 'e.g. snacks after work',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text('Warning radius',
+                    style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                const SizedBox(height: 4),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (var i = 0; i < radiusOptions.length; i++)
+                      ChoiceChip(
+                        label: Text(
+                            '${radiusOptions[i].toStringAsFixed(0)} m',
+                            style: TextStyle(
+                                fontSize: 11,
+                                color: radiusIndex == i
+                                    ? Colors.white
+                                    : AppTheme.textDark)),
+                        selected: radiusIndex == i,
+                        selectedColor: AppTheme.warning,
+                        backgroundColor: AppTheme.bg,
+                        side: BorderSide.none,
+                        visualDensity: VisualDensity.compact,
+                        onSelected: (_) =>
+                            setLocal(() => radiusIndex = i),
+                      ),
+                  ],
+                ),
+                if (error != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(error!,
+                        style: const TextStyle(
+                            color: AppTheme.warning, fontSize: 12)),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final n = name.text.trim();
+                if (n.isEmpty) {
+                  setLocal(() => error = 'Give the place a name');
+                  return;
+                }
+                Navigator.pop(ctx, (
+                  name: n,
+                  note: note.text.trim(),
+                  radius: radiusOptions[radiusIndex],
+                ));
+              },
+              child: const Text('Add zone'),
+            ),
+          ],
+        ),
+      ),
+    );
+    name.dispose();
+    note.dispose();
+    if (result == null || !mounted) return;
+    await NoSpendService.instance.addZone(
+      name: result.name,
+      lat: point.latitude,
+      lng: point.longitude,
+      radius: result.radius,
+      note: result.note,
+    );
+    if (!mounted) return;
+    setState(() => _spendZones = AppData.instance.spendZones);
+    AppToast.success(context, 'Spend zone added: ${result.name}');
+  }
+
+  Future<void> _removeSpendZone(SpendZone zone) async {
+    await NoSpendService.instance.removeZone(zone.id);
+    if (!mounted) return;
+    setState(() => _spendZones = AppData.instance.spendZones);
+    AppToast.info(context, 'Spend zone removed');
+  }
+
+  void _showSpendZone(SpendZone zone) {
+    final dist = _spendZoneDistance(zone);
+    final distLabel = dist < 950
+        ? '${dist.toStringAsFixed(0)} m away'
+        : '${(dist / 1000).toStringAsFixed(1)} km away';
+    final streak = NoSpendService.instance.currentStreak;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.card,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 38,
+                    height: 38,
+                    decoration: BoxDecoration(
+                      color: AppTheme.warning.withValues(alpha: 0.16),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(Icons.warning_amber_rounded,
+                        color: AppTheme.warning, size: 20),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(zone.name,
+                            style: const TextStyle(
+                                color: AppTheme.textDark,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16)),
+                        Text(
+                          '${zone.radius.toStringAsFixed(0)} m radius · '
+                          '$distLabel',
+                          style: const TextStyle(
+                              color: AppTheme.textMuted, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (zone.note.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(zone.note,
+                    style: const TextStyle(
+                        color: AppTheme.textDark, fontSize: 13)),
+              ],
+              const SizedBox(height: 8),
+              Text(
+                'Walking into this circle alerts you once per visit while '
+                'warnings are on. Current streak: $streak '
+                'day${streak == 1 ? '' : 's'}.',
+                style: const TextStyle(
+                    color: AppTheme.textMuted, fontSize: 12, height: 1.3),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.primary,
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      try {
+                        _mapCtrl.move(LatLng(zone.lat, zone.lng), 16);
+                      } catch (_) {}
+                    },
+                    icon: const Icon(Icons.my_location, size: 15),
+                    label: const Text('Show on map'),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.warning),
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      unawaited(_removeSpendZone(zone));
+                    },
+                    icon: const Icon(Icons.delete_outline,
+                        size: 15, color: AppTheme.warning),
+                    label: const Text('Remove'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildSpendZonesSection() {
+    final zones = List<SpendZone>.from(_spendZones)
+      ..sort((a, b) {
+        final da = _spendZoneDistance(a);
+        final db = _spendZoneDistance(b);
+        return da.compareTo(db);
+      });
+    final streak = NoSpendService.instance.currentStreak;
+    return [
+      Row(
+        children: [
+          const Icon(Icons.warning_amber_rounded,
+              color: AppTheme.warning, size: 18),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text('Spend zones',
+                style: TextStyle(
+                    color: AppTheme.textDark,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14)),
+          ),
+          TextButton(
+            onPressed: _openNoSpend,
+            child: const Text('Streaks',
+                style: TextStyle(color: AppTheme.savings, fontSize: 12)),
+          ),
+          TextButton.icon(
+            onPressed: _beginPlacingSpendZone,
+            icon: const Icon(Icons.add_location_alt,
+                size: 14, color: AppTheme.warning),
+            label: const Text('Pin zone',
+                style: TextStyle(color: AppTheme.warning, fontSize: 12)),
+          ),
+        ],
+      ),
+      Text(
+        'Places where it is easy to overspend. Walking into a circle nudges '
+        'you once per visit. Current no-spend streak: $streak '
+        'day${streak == 1 ? '' : 's'}.',
+        style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+      ),
+      const SizedBox(height: 8),
+      if (zones.isEmpty)
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppTheme.card,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'No spend zones yet. Pin the mall, corner shop or anywhere '
+                  'you tend to overspend.',
+                  style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: _beginPlacingSpendZone,
+                child: const Text('Pin a zone',
+                    style: TextStyle(color: AppTheme.warning, fontSize: 12)),
+              ),
+            ],
+          ),
+        )
+      else
+        ...zones.map((z) {
+          final dist = _spendZoneDistance(z);
+          final distLabel = dist < 950
+              ? '${dist.toStringAsFixed(0)} m'
+              : '${(dist / 1000).toStringAsFixed(1)} km';
+          return InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _showSpendZone(z),
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                    color: AppTheme.warning.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.warning_amber_rounded,
+                      color: AppTheme.warning, size: 18),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(z.name,
+                            style: const TextStyle(
+                                color: AppTheme.textDark,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13)),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${z.radius.toStringAsFixed(0)} m radius · '
+                          '$distLabel away'
+                          '${z.note.isEmpty ? '' : ' · ${z.note}'}',
+                          style: const TextStyle(
+                              color: AppTheme.textMuted, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Remove zone',
+                    onPressed: () => _removeSpendZone(z),
+                    icon: const Icon(Icons.delete_outline,
+                        color: AppTheme.textMuted, size: 18),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+    ];
+  }
+
   // ---- event rooms ----
 
   String get _myPeer =>
@@ -4148,7 +4585,12 @@ class _AtmScreenState extends State<AtmScreen> {
                                   style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14)),
                             ),
                             TextButton(
-                              onPressed: () => setState(() => _placingNote = true),
+                              onPressed: () => setState(() {
+                            _placingNote = true;
+                            _placingMeetup = false;
+                            _placingDeal = false;
+                            _placingSpendZone = false;
+                          }),
                               child: const Text('New', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
                             ),
                           ],
@@ -4170,7 +4612,12 @@ class _AtmScreenState extends State<AtmScreen> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
-                      onPressed: () => setState(() => _placingNote = true),
+                      onPressed: () => setState(() {
+                        _placingNote = true;
+                        _placingMeetup = false;
+                        _placingDeal = false;
+                        _placingSpendZone = false;
+                      }),
                       icon: const Icon(Icons.add_location_alt, color: AppTheme.accent, size: 16),
                       label: const Text('Drop a map note', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
                     ),

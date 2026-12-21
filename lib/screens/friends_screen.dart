@@ -9,6 +9,7 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/presence.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/friend_service.dart';
+import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/story_image.dart';
 import 'package:buckme_savings/services/story_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
@@ -274,6 +275,10 @@ class _FriendsScreenState extends State<FriendsScreen> {
       .where((p) => !p.closed && p.remaining > 0)
       .length;
 
+  int get _noSpendStreak => NoSpendService.instance.currentStreak;
+
+  int get _spendZoneCount => AppData.instance.spendZones.length;
+
   /// "Online · Walking · 82%", or "Offline", for one friend.
   String _presenceLine(Friend f) {
     final p = _presence[f.peerId];
@@ -282,6 +287,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
       'Online',
       if (p.activity != FriendActivity.unknown) FriendPresence.label(p.activity),
       if (p.battery != null) '${p.battery}%${p.charging ? ' ⚡' : ''}',
+      if (p.noSpendStreak > 0) '${p.noSpendStreak}d no-spend',
     ];
     return parts.join(' · ');
   }
@@ -557,6 +563,39 @@ class _FriendsScreenState extends State<FriendsScreen> {
                     color: AppTheme.textMuted, size: 18),
                 onTap: () async {
                   await Navigator.pushNamed(context, '/bulk-pool');
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+            const SizedBox(height: 18),
+            _section('No-spend streaks'),
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.local_fire_department,
+                    color: AppTheme.savings, size: 20),
+                title: const Text('No-spend streaks & zones',
+                    style: TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  _noSpendStreak > 0
+                      ? '$_noSpendStreak-day no-spend streak${_spendZoneCount == 0 ? '' : ' · $_spendZoneCount spend zone${_spendZoneCount == 1 ? '' : 's'}'}'
+                      : _spendZoneCount == 0
+                          ? 'Track no-spend days and get spend-zone nudges'
+                          : '$_spendZoneCount spend zone${_spendZoneCount == 1 ? '' : 's'} armed',
+                  style:
+                      const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                ),
+                trailing: const Icon(Icons.chevron_right,
+                    color: AppTheme.textMuted, size: 18),
+                onTap: () async {
+                  await Navigator.pushNamed(context, '/no-spend');
                   if (mounted) setState(() {});
                 },
               ),

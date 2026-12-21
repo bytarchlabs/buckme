@@ -32,6 +32,7 @@ import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/presence.dart';
 import 'package:buckme_savings/models/relay.dart';
 import 'package:buckme_savings/models/social.dart';
+import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/relay_store.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
@@ -1818,6 +1819,7 @@ class FriendService {
       'activity': activity.name,
       'battery': battery,
       'charging': charging,
+      'no_streak': NoSpendService.instance.currentStreak,
     };
   }
 
@@ -1857,6 +1859,7 @@ class FriendService {
       (a) => a.name == map['activity']?.toString(),
       orElse: () => FriendActivity.unknown,
     );
+    final rawStreak = (map['no_streak'] as num?)?.toInt() ?? 0;
     _presence[peerId] = (presenceOf(peerId) ??
             FriendPresence(peerId: peerId))
         .copyWith(
@@ -1864,6 +1867,7 @@ class FriendService {
       activity: activity,
       battery: (map['battery'] as num?)?.toInt(),
       charging: map['charging'] as bool? ?? false,
+      noSpendStreak: rawStreak < 0 ? 0 : rawStreak,
     );
     _presenceController.add(presenceNow);
   }

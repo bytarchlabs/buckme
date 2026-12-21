@@ -15,6 +15,7 @@ import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/price_entry.dart';
+import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/relay_store.dart';
@@ -45,6 +46,7 @@ class AppData extends ChangeNotifier {
   bool _cloudOcr = false;
   bool _notificationsEnabled = true;
   bool _nearbyAlerts = true;
+  bool _spendZoneAlerts = true;
 
   List<Tx> _transactions = [];
 
@@ -80,6 +82,7 @@ class AppData extends ChangeNotifier {
   List<Errand> _errands = [];
   List<CarpoolRide> _carpools = [];
   List<BulkPool> _pools = [];
+  List<SpendZone> _spendZones = [];
 
   // ---- getters ----
   String get bank => _bank;
@@ -95,6 +98,7 @@ class AppData extends ChangeNotifier {
   bool get cloudOcr => _cloudOcr;
   bool get notificationsEnabled => _notificationsEnabled;
   bool get nearbyAlerts => _nearbyAlerts;
+  bool get spendZoneAlerts => _spendZoneAlerts;
 
   List<Tx> get transactions => _transactions;
 
@@ -149,6 +153,9 @@ class AppData extends ChangeNotifier {
 
   /// Bulk-buy pools shared with friends (live ones only).
   List<BulkPool> get pools => _pools;
+
+  /// Local circles that warn when the user walks in.
+  List<SpendZone> get spendZones => _spendZones;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -229,6 +236,7 @@ class AppData extends ChangeNotifier {
     _cloudOcr = _prefs!.getBool('cloud_ocr_enabled') ?? false;
     _notificationsEnabled = _prefs!.getBool('notifications_enabled') ?? true;
     _nearbyAlerts = _prefs!.getBool('nearby_alerts') ?? true;
+    _spendZoneAlerts = _prefs!.getBool('spend_zone_alerts') ?? true;
 
     _transactions = Tx.decode(_prefs!.getString('transactions') ?? '');
 
@@ -267,6 +275,7 @@ class AppData extends ChangeNotifier {
     _errands = Errand.decode(_prefs!.getString('errands') ?? '');
     _carpools = CarpoolRide.decode(_prefs!.getString('carpools') ?? '');
     _pools = BulkPool.decode(_prefs!.getString('pools') ?? '');
+    _spendZones = SpendZone.decode(_prefs!.getString('spend_zones') ?? '');
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -399,6 +408,12 @@ class AppData extends ChangeNotifier {
   Future<void> setNearbyAlerts(bool v) async {
     _nearbyAlerts = v;
     await _prefs!.setBool('nearby_alerts', v);
+    notifyListeners();
+  }
+
+  Future<void> setSpendZoneAlerts(bool v) async {
+    _spendZoneAlerts = v;
+    await _prefs!.setBool('spend_zone_alerts', v);
     notifyListeners();
   }
 
@@ -539,6 +554,12 @@ class AppData extends ChangeNotifier {
   Future<void> setPools(List<BulkPool> v) async {
     _pools = v.where((p) => p.isLive).toList();
     await _prefs!.setString('pools', BulkPool.encode(_pools));
+    notifyListeners();
+  }
+
+  Future<void> setSpendZones(List<SpendZone> v) async {
+    _spendZones = List<SpendZone>.from(v);
+    await _prefs!.setString('spend_zones', SpendZone.encode(_spendZones));
     notifyListeners();
   }
 
@@ -685,6 +706,7 @@ class AppData extends ChangeNotifier {
     _cloudOcr = false;
     _notificationsEnabled = true;
     _nearbyAlerts = true;
+    _spendZoneAlerts = true;
     _transactions = [];
     _roundUpEnabled = false;
     _roundUpStep = 0.50;
@@ -715,6 +737,7 @@ class AppData extends ChangeNotifier {
     _errands = [];
     _carpools = [];
     _pools = [];
+    _spendZones = [];
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();

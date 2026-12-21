@@ -13,6 +13,7 @@ class FriendPresence {
     this.activity = FriendActivity.unknown,
     this.battery,
     this.charging = false,
+    this.noSpendStreak = 0,
     this.updatedAt,
   });
 
@@ -23,6 +24,9 @@ class FriendPresence {
   /// Battery percentage 0-100, or null when unknown.
   final int? battery;
   final bool charging;
+
+  /// Consecutive no-spend days the friend's ledger currently shows.
+  final int noSpendStreak;
   final DateTime? updatedAt;
 
   FriendPresence copyWith({
@@ -30,6 +34,7 @@ class FriendPresence {
     FriendActivity? activity,
     int? battery,
     bool? charging,
+    int? noSpendStreak,
   }) =>
       FriendPresence(
         peerId: peerId,
@@ -37,6 +42,7 @@ class FriendPresence {
         activity: activity ?? this.activity,
         battery: battery ?? this.battery,
         charging: charging ?? this.charging,
+        noSpendStreak: noSpendStreak ?? this.noSpendStreak,
         updatedAt: DateTime.now(),
       );
 

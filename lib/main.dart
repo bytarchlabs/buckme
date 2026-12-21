@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/offline_pack_service.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
+import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/proximity_alert_service.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/services/notification_service.dart';
@@ -41,6 +42,7 @@ import 'package:buckme_savings/screens/price_compare_screen.dart';
 import 'package:buckme_savings/screens/errands_screen.dart';
 import 'package:buckme_savings/screens/carpool_screen.dart';
 import 'package:buckme_savings/screens/bulk_pool_screen.dart';
+import 'package:buckme_savings/screens/no_spend_screen.dart';
 import 'package:buckme_savings/screens/commute_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
 import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
@@ -109,6 +111,7 @@ Future<void> main() async {
   unawaited(_handleInviteLinks());
   unawaited(LiveLocationService.instance.start());
   unawaited(ProximityAlertService.instance.start());
+  unawaited(NoSpendService.instance.start());
   // Once a day, if enabled: let the local model write a tip and notify it.
   // Runs only when a chat model is ready, so it never blocks startup.
   unawaited(TipService.instance.maybeAutoTip());
@@ -234,6 +237,9 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/bulk-pool':
             page = const BulkPoolScreen();
+            break;
+          case '/no-spend':
+            page = const NoSpendScreen();
             break;
           case '/commute':
             page = const CommuteScreen();

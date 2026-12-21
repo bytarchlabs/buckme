@@ -16,6 +16,7 @@ import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/social.dart';
+import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/services/receipt_store.dart';
@@ -48,6 +49,7 @@ class BackupService {
     final errands = data.errands.map((e) => e.toJson()).toList();
     final carpools = data.carpools.map((e) => e.toJson()).toList();
     final pools = data.pools.map((e) => e.toJson()).toList();
+    final spendZones = data.spendZones.map((e) => e.toJson()).toList();
     final receiptList = receipts.map((r) => r.toJson()).toList();
 
     final info = await PackageInfo.fromPlatform();
@@ -67,6 +69,7 @@ class BackupService {
       'cloudOcr': data.cloudOcr,
       'notificationsEnabled': data.notificationsEnabled,
       'nearbyAlerts': data.nearbyAlerts,
+      'spendZoneAlerts': data.spendZoneAlerts,
       'transactions': txs,
       'roundUpEnabled': data.roundUpEnabled,
       'roundUpStep': data.roundUpStep,
@@ -96,6 +99,7 @@ class BackupService {
       'errands': errands,
       'carpools': carpools,
       'pools': pools,
+      'spendZones': spendZones,
       'receipts': receiptList,
     };
   }
@@ -137,6 +141,7 @@ class BackupService {
     await data.setCloudOcr(decoded['cloudOcr'] as bool? ?? false);
     await data.setNotificationsEnabled(decoded['notificationsEnabled'] as bool? ?? true);
     await data.setNearbyAlerts(decoded['nearbyAlerts'] as bool? ?? true);
+    await data.setSpendZoneAlerts(decoded['spendZoneAlerts'] as bool? ?? true);
 
     final txs = (decoded['transactions'] as List<dynamic>?)
         ?.map((e) => Tx.fromJson(e as Map<String, dynamic>))
@@ -206,6 +211,9 @@ class BackupService {
         .toList() ?? []);
     await data.setPools((decoded['pools'] as List<dynamic>?)
         ?.map((e) => BulkPool.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setSpendZones((decoded['spendZones'] as List<dynamic>?)
+        ?.map((e) => SpendZone.fromJson(e as Map<String, dynamic>))
         .toList() ?? []);
 
     final receipts = (decoded['receipts'] as List<dynamic>?)

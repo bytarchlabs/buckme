@@ -28,6 +28,7 @@ class BuckMap extends StatelessWidget {
     this.showNotes = true,
     this.onNoteTap,
     this.placingNote = false,
+    this.placingNoteLabel = 'Tap the map to drop a note',
     this.onCancelPlacing,
   });
 
@@ -51,6 +52,9 @@ class BuckMap extends StatelessWidget {
 
   /// When true, a banner asks the user to tap the map to drop a note.
   final bool placingNote;
+
+  /// Text shown in the tap-to-place banner.
+  final String placingNoteLabel;
   final VoidCallback? onCancelPlacing;
 
   @override
@@ -133,10 +137,10 @@ class BuckMap extends StatelessWidget {
                     const Icon(Icons.add_location_alt,
                         color: AppTheme.primary, size: 18),
                     const SizedBox(width: 8),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Tap the map to drop a note',
-                        style: TextStyle(
+                        placingNoteLabel,
+                        style: const TextStyle(
                             color: AppTheme.textDark,
                             fontSize: 13,
                             fontWeight: FontWeight.w600),
