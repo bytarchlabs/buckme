@@ -39,6 +39,7 @@ dependencies:
   package_info_plus: ^8.0.2
   share_plus: ^12.0.2
   file_picker: ^8.0.0
+  geo_route_finder: ^1.5.0
 
 dev_dependencies:
   flutter_test:

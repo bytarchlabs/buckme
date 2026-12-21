@@ -11,6 +11,8 @@ import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/bus_reminder_service.dart';
 import 'package:buckme_savings/services/receipt_store.dart';
+import 'package:buckme_savings/services/offline_router.dart';
+import 'package:buckme_savings/services/routing_mode.dart';
 import 'package:buckme_savings/widgets/username_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -30,17 +32,69 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _sheetInitialized = false;
   bool _sheetOpen = false;
   String _appVersion = '1.0.1';
+  bool _roadGraphReady = false;
+  int _roadGraphBytes = 0;
+  bool _preparingRoadGraph = false;
+  double _roadGraphProgress = 0;
+  String _roadGraphMessage = '';
 
   @override
   void initState() {
     super.initState();
     _loadVersion();
+    _loadRoadGraph();
+  }
+
+  /// Reads whether the offline road graph is already stored on the phone.
+  Future<void> _loadRoadGraph() async {
+    final ready = await offlineRouterInstance.isReady();
+    final bytes = ready ? await offlineRouterInstance.sizeBytes() : 0;
+    if (!mounted) return;
+    setState(() {
+      _roadGraphReady = ready;
+      _roadGraphBytes = bytes;
+    });
+  }
+
+  /// Downloads and compiles the road graph once, with progress on the tile.
+  Future<void> _prepareRoadGraph() async {
+    if (_preparingRoadGraph) return;
+    setState(() {
+      _preparingRoadGraph = true;
+      _roadGraphProgress = 0;
+      _roadGraphMessage = 'Starting';
+    });
+    try {
+      await offlineRouterInstance.prepare(
+        region: 'central-america/belize',
+        onProgress: (fraction, message) {
+          if (!mounted) return;
+          setState(() {
+            _roadGraphProgress = fraction;
+            _roadGraphMessage = message;
+          });
+        },
+      );
+      await _loadRoadGraph();
+      if (mounted) AppToast.success(context, 'Offline road map ready');
+    } catch (e) {
+      if (mounted) AppToast.warning(context, 'Road map download failed: $e');
+    } finally {
+      if (mounted) setState(() => _preparingRoadGraph = false);
+    }
   }
 
   Future<void> _loadVersion() async {
     final info = await PackageInfo.fromPlatform();
     if (!mounted) return;
     setState(() => _appVersion = info.version);
+  }
+
+  /// Human size for the road map tile ("12.3 MB").
+  static String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
   @override
@@ -119,6 +173,49 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Nearby bus & ATM alerts',
               value: data.nearbyAlerts,
               onChanged: (v) => data.setNearbyAlerts(v),
+            ),
+            _SwitchTile(
+              icon: Icons.alt_route,
+              title: 'Offline map routing',
+              value: data.offlineRouting,
+              onChanged: (v) async {
+                await data.setOfflineRouting(v);
+                if (!mounted) return;
+                if (v && !_roadGraphReady) {
+                  AppToast.info(context,
+                      'Download the road map below to route without internet');
+                } else {
+                  AppToast.success(context,
+                      v ? 'Routing on this phone' : 'Routing online');
+                }
+              },
+            ),
+            _Tile(
+              icon: _roadGraphReady ? Icons.download_done : Icons.download,
+              title: 'Offline road map',
+              subtitle: _preparingRoadGraph
+                  ? '$_roadGraphMessage · ${(_roadGraphProgress * 100).round()}%'
+                  : _roadGraphReady
+                      ? 'On this phone · ${_formatBytes(_roadGraphBytes)}'
+                      : 'Belize roads · download once, then route without internet',
+              trailing: _preparingRoadGraph
+                  ? SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.5,
+                        value: _roadGraphProgress > 0 ? _roadGraphProgress : null,
+                        color: AppTheme.primary,
+                      ),
+                    )
+                  : _roadGraphReady
+                      ? const Icon(Icons.check_circle, color: AppTheme.savings)
+                      : const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: _preparingRoadGraph
+                  ? null
+                  : _roadGraphReady
+                      ? () => AppToast.info(context, 'The road map is already on this phone')
+                      : _prepareRoadGraph,
             ),
             _Tile(
               icon: Icons.notifications_active,

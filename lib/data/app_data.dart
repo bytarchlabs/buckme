@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:buckme_savings/data/prefs_listener.dart';
+import 'package:buckme_savings/services/routing_mode.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/commute.dart';
@@ -52,6 +53,9 @@ class AppData extends ChangeNotifier {
   bool _notificationsEnabled = true;
   bool _nearbyAlerts = true;
   bool _spendZoneAlerts = true;
+
+  /// Map routing source: true = on-device road graph, false = online OSRM.
+  bool _offlineRouting = false;
 
   List<Tx> _transactions = [];
 
@@ -109,6 +113,9 @@ class AppData extends ChangeNotifier {
   bool get notificationsEnabled => _notificationsEnabled;
   bool get nearbyAlerts => _nearbyAlerts;
   bool get spendZoneAlerts => _spendZoneAlerts;
+
+  /// True when map routing uses the on-device road graph instead of OSRM.
+  bool get offlineRouting => _offlineRouting;
 
   List<Tx> get transactions => _transactions;
 
@@ -292,6 +299,8 @@ class AppData extends ChangeNotifier {
     _notificationsEnabled = _prefs!.getBool('notifications_enabled') ?? true;
     _nearbyAlerts = _prefs!.getBool('nearby_alerts') ?? true;
     _spendZoneAlerts = _prefs!.getBool('spend_zone_alerts') ?? true;
+    _offlineRouting = _prefs!.getBool('offline_routing') ?? false;
+    routingModeHolder.offline = _offlineRouting;
 
     _transactions = Tx.decode(_prefs!.getString('transactions') ?? '');
 
@@ -498,6 +507,16 @@ class AppData extends ChangeNotifier {
   Future<void> setSpendZoneAlerts(bool v) async {
     _spendZoneAlerts = v;
     await _prefs!.setBool('spend_zone_alerts', v);
+    notifyListeners();
+  }
+
+  /// Switches map routing between the on-device road graph and OSRM. The
+  /// route services read this through [routingModeHolder], so the change
+  /// applies to the next route request.
+  Future<void> setOfflineRouting(bool v) async {
+    _offlineRouting = v;
+    routingModeHolder.offline = v;
+    await _prefs!.setBool('offline_routing', v);
     notifyListeners();
   }
 
@@ -884,6 +903,7 @@ class AppData extends ChangeNotifier {
     _notificationsEnabled = true;
     _nearbyAlerts = true;
     _spendZoneAlerts = true;
+    _offlineRouting = false;
     _transactions = [];
     _roundUpEnabled = false;
     _roundUpStep = 0.50;

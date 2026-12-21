@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:latlong2/latlong.dart';
 
+import 'offline_router.dart';
+import 'routing_mode.dart';
 import 'routing_service.dart';
 
 /// Road routes between bus terminals, computed once and bundled with the app.
@@ -15,6 +17,9 @@ class RouteCacheService {
   static final RouteCacheService instance = RouteCacheService._();
 
   static const String _asset = 'assets/data/route_cache.json';
+
+  /// On-device router shared with the settings screen (see offline_router).
+  final OfflineRouter _offlineRouter = offlineRouterInstance;
 
   // Keyed by rounded "lat,lng;lat,lng" pairs.
   Map<String, List<LatLng>>? _cache;
@@ -45,8 +50,16 @@ class RouteCacheService {
   }
 
   /// Route for [points], preferring OSRM and falling back to cached legs.
+  ///
+  /// In offline mode the on-device road graph is tried first; if it has no
+  /// path (graph not downloaded yet), OSRM is still used while online, and
+  /// the bundled terminal cache covers the rest.
   Future<List<LatLng>> routeVia(List<LatLng> points) async {
     if (points.length < 2) return [];
+    if (routingModeHolder.offline) {
+      final local = await _routeViaOffline(points);
+      if (local.length > 1) return local;
+    }
     final live = await RoutingService.getRouteVia(points);
     if (live.length > 1) return live;
 
@@ -67,12 +80,34 @@ class RouteCacheService {
   }
 
   /// Route for a single leg, preferring OSRM and falling back to the cache.
+  ///
+  /// In offline mode the on-device road graph is tried first, then OSRM
+  /// while online, then the bundled cache for known terminal legs.
   Future<List<LatLng>> route(LatLng from, LatLng to) async {
+    if (routingModeHolder.offline) {
+      final local = await _offlineRouter.route(from, to);
+      if (local.length > 1) return local;
+    }
     final live = await RoutingService.getRoute(from, to);
     if (live.length > 1) return live;
     await _load();
     final leg = _cache![keyFor(from, to)] ??
         _cache![keyFor(to, from)]?.reversed.toList();
     return leg ?? [];
+  }
+
+  /// Routes across every leg with the on-device graph, stitching the legs.
+  Future<List<LatLng>> _routeViaOffline(List<LatLng> points) async {
+    final merged = <LatLng>[];
+    for (var i = 0; i < points.length - 1; i++) {
+      final leg = await _offlineRouter.route(points[i], points[i + 1]);
+      if (leg.length < 2) return [];
+      if (merged.isEmpty) {
+        merged.addAll(leg);
+      } else {
+        merged.addAll(leg.skip(1));
+      }
+    }
+    return merged;
   }
 }
