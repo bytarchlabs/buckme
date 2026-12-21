@@ -119,6 +119,9 @@ class _AtmScreenState extends State<AtmScreen> {
   List<BusLocation> _waypoints = [];
   List<LatLng> _userRoute = [];
   List<LatLng> _roadRoute = [];
+  /// Destination of a route opened from a terminal or a tapped spot, shown
+  /// in the sheet while the line is on the map.
+  ({LatLng point, String label})? _routeTarget;
   Timer? _suggestionTimer;
   DateTime? _suggestionsAt;
   LatLng? _suggestionsFrom;
@@ -471,6 +474,7 @@ class _AtmScreenState extends State<AtmScreen> {
       _userRoute = [];
       _roadRoute = [];
       _route = [];
+      _routeTarget = null;
     });
     _focusMap(points);
     AppToast.info(context, 'Showing ${trail.name}');
@@ -593,6 +597,14 @@ class _AtmScreenState extends State<AtmScreen> {
               ),
               _spotOption(
                 ctx,
+                'directions',
+                Icons.navigation_outlined,
+                AppTheme.savings,
+                'Directions here',
+                'Road route from where you are',
+              ),
+              _spotOption(
+                ctx,
                 'note',
                 Icons.sticky_note_2_outlined,
                 AppTheme.accent,
@@ -623,6 +635,8 @@ class _AtmScreenState extends State<AtmScreen> {
           lat: point.latitude,
           lng: point.longitude,
         );
+      case 'directions':
+        await _showPointRoute(point);
       case 'note':
         await _savePendingNote(point);
     }
@@ -798,6 +812,7 @@ class _AtmScreenState extends State<AtmScreen> {
     setState(() {
       _selected = atm;
       _route = [];
+      _routeTarget = null;
       // One route on the map at a time: drop any bus route.
       _activeRoute = null;
       _waypoints = [];
@@ -811,6 +826,32 @@ class _AtmScreenState extends State<AtmScreen> {
     setState(() => _route = route.length > 1 ? route : [_userLatLng, target]);
     if (_sheetCtrl.isAttached) {
       _sheetCtrl.animateTo(0.24, duration: const Duration(milliseconds: 260), curve: Curves.easeOutCubic);
+    }
+  }
+
+  /// Draws the road route from where the user is to [target], for any
+  /// point: a bus terminal, a tapped spot, a map note. Follows roads via
+  /// OSRM and falls back to the bundled terminal cache, then a straight
+  /// line, when offline. [label] names the destination in the sheet.
+  Future<void> _showPointRoute(LatLng target, {String label = ''}) async {
+    final requestId = ++_routeRequestId;
+    setState(() {
+      _selected = null;
+      _activeRoute = null;
+      _waypoints = [];
+      _userRoute = [];
+      _roadRoute = [];
+      _route = [];
+      _routeTarget = (point: target, label: label);
+    });
+    final route = await RouteCacheService.instance.route(_userLatLng, target);
+    if (!mounted || requestId != _routeRequestId) return;
+    setState(() => _route = route.length > 1 ? route : [_userLatLng, target]);
+    _focusMap([_userLatLng, target]);
+    if (_sheetCtrl.isAttached) {
+      _sheetCtrl.animateTo(0.24,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic);
     }
   }
 
@@ -934,6 +975,7 @@ class _AtmScreenState extends State<AtmScreen> {
       _roadRoute = [];
       // One route on the map at a time: drop any ATM route.
       _route = [];
+      _routeTarget = null;
     });
     if (points.isEmpty) return;
     final targets = points.map((e) => e.point).toList();
@@ -1487,6 +1529,7 @@ class _AtmScreenState extends State<AtmScreen> {
           setState(() {
             _selected = null;
             _route = [];
+            _routeTarget = null;
           });
         },
         beforeLayers: [
@@ -1853,12 +1896,7 @@ class _AtmScreenState extends State<AtmScreen> {
                     width: isNearest ? 44 : 34,
                     height: isNearest ? 44 : 34,
                     child: GestureDetector(
-                      onTap: () {
-                        try {
-                          _mapCtrl.move(t.point, 14);
-                        } catch (_) {}
-                        AppToast.info(context, '${t.name} · bus terminal');
-                      },
+                      onTap: () => _showPointRoute(t.point, label: t.name),
                       onLongPress: () => showStoryComposer(
                         context,
                         place: StoryPlace.terminal,
@@ -4247,6 +4285,75 @@ class _AtmScreenState extends State<AtmScreen> {
     ];
   }
 
+  /// Card under the map for a route opened from a terminal or a tapped spot:
+  /// where it goes, how far, and a way to clear the line.
+  Widget _routeTargetCard(({LatLng point, String label}) target) {
+    final meters = _position == null
+        ? null
+        : Geolocator.distanceBetween(_position!.latitude,
+            _position!.longitude, target.point.latitude, target.point.longitude);
+    final distLabel = meters == null
+        ? ''
+        : meters < 950
+            ? '${meters.toStringAsFixed(0)} m away'
+            : '${(meters / 1000).toStringAsFixed(2)} km away';
+    final label = target.label.trim().isEmpty
+        ? '${target.point.latitude.toStringAsFixed(4)}, '
+            '${target.point.longitude.toStringAsFixed(4)}'
+        : target.label.trim();
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppTheme.card,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: AppTheme.savings.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(Icons.route, color: AppTheme.savings, size: 20),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold)),
+                Text(
+                  [
+                    'Route from here',
+                    if (distLabel.isNotEmpty) distLabel,
+                  ].join(' · '),
+                  style: const TextStyle(
+                      color: AppTheme.textMuted, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Clear route',
+            onPressed: () => setState(() {
+              _route = [];
+              _routeTarget = null;
+            }),
+            icon: const Icon(Icons.close, color: AppTheme.textMuted),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildTabs() {
     return Container(
       padding: const EdgeInsets.all(4),
@@ -4821,7 +4928,9 @@ class _AtmScreenState extends State<AtmScreen> {
                     ),
                   ),
               ],
-              if (_selected != null && _tab == 0)
+              if (_routeTarget != null)
+                _routeTargetCard(_routeTarget!)
+              else if (_selected != null && _tab == 0)
                 _DetailCard(
                   atm: _selected!,
                   distance: _position == null
@@ -4847,6 +4956,7 @@ class _AtmScreenState extends State<AtmScreen> {
                   onClose: () => setState(() {
                     _selected = null;
                     _route = [];
+                    _routeTarget = null;
                   }),
                 )
               else if (_tab == 0) ...[
@@ -4950,11 +5060,7 @@ class _AtmScreenState extends State<AtmScreen> {
                       color: AppTheme.card,
                       child: InkWell(
                         borderRadius: BorderRadius.circular(12),
-                        onTap: () {
-                          try {
-                            _mapCtrl.move(t.point, 14);
-                          } catch (_) {}
-                        },
+                        onTap: () => _showPointRoute(t.point, label: t.name),
                         child: Padding(
                           padding: const EdgeInsets.all(12),
                           child: Column(
@@ -5034,6 +5140,17 @@ class _AtmScreenState extends State<AtmScreen> {
                                 spacing: 6,
                                 runSpacing: 4,
                                 children: [
+                                  ActionChip(
+                                    avatar: const Icon(Icons.route,
+                                        color: AppTheme.savings, size: 13),
+                                    label: const Text('Route to here',
+                                        style: TextStyle(fontSize: 10)),
+                                    backgroundColor:
+                                        AppTheme.savings.withValues(alpha: 0.10),
+                                    side: BorderSide.none,
+                                    onPressed: () =>
+                                        _showPointRoute(t.point, label: t.name),
+                                  ),
                                   ActionChip(
                                     avatar: const Icon(Icons.search,
                                         color: AppTheme.primary, size: 13),
