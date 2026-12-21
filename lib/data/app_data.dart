@@ -88,6 +88,7 @@ class AppData extends ChangeNotifier {
   List<SpendZone> _spendZones = [];
   List<SouSou> _souSous = [];
   List<ReceiptSplit> _splits = [];
+  Set<String> _cheeredMoments = {};
 
   // ---- getters ----
   String get bank => _bank;
@@ -167,6 +168,10 @@ class AppData extends ChangeNotifier {
 
   /// Receipt splits shared with friends (live ones only).
   List<ReceiptSplit> get splits => _splits;
+
+  /// Feed moment ids the user has cheered on this phone.
+  Set<String> get cheeredMoments => Set.unmodifiable(_cheeredMoments);
+  bool isCheered(String momentId) => _cheeredMoments.contains(momentId);
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -290,6 +295,8 @@ class AppData extends ChangeNotifier {
     _spendZones = SpendZone.decode(_prefs!.getString('spend_zones') ?? '');
     _souSous = SouSou.decode(_prefs!.getString('sou_sous') ?? '');
     _splits = ReceiptSplit.decode(_prefs!.getString('splits') ?? '');
+    _cheeredMoments =
+        (_prefs!.getStringList('cheered_moments') ?? const <String>[]).toSet();
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -606,6 +613,28 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Toggles a cheer on a feed moment and returns the new state (true when
+  /// the moment is now cheered).
+  Future<bool> toggleCheer(String momentId) async {
+    if (momentId.isEmpty) return false;
+    final nowCheered = !_cheeredMoments.contains(momentId);
+    if (nowCheered) {
+      _cheeredMoments.add(momentId);
+    } else {
+      _cheeredMoments.remove(momentId);
+    }
+    await _prefs?.setStringList('cheered_moments', _cheeredMoments.toList());
+    notifyListeners();
+    return nowCheered;
+  }
+
+  /// Replaces the cheered moments (backup import).
+  Future<void> setCheeredMoments(Iterable<String> ids) async {
+    _cheeredMoments = ids.where((e) => e.isNotEmpty).toSet();
+    await _prefs?.setStringList('cheered_moments', _cheeredMoments.toList());
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -784,6 +813,7 @@ class AppData extends ChangeNotifier {
     _spendZones = [];
     _souSous = [];
     _splits = [];
+    _cheeredMoments = {};
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();

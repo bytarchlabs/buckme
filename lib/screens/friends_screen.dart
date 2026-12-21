@@ -19,10 +19,13 @@ import 'package:buckme_savings/widgets/username_dialog.dart';
 /// Friends over the peer network, with the stories they share at places
 /// (ATMs, terminals).
 class FriendsScreen extends StatefulWidget {
-  const FriendsScreen({super.key, this.invite});
+  const FriendsScreen({super.key, this.invite, this.embedded = false});
 
   /// Invite from a buckme://add link or QR code, handled on open.
   final ({String peerId, String name, String handle})? invite;
+
+  /// True when shown inside the tab shell (hides the back arrow).
+  final bool embedded;
 
   @override
   State<FriendsScreen> createState() => _FriendsScreenState();
@@ -319,11 +322,14 @@ class _FriendsScreenState extends State<FriendsScreen> {
           children: [
             Row(
               children: [
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.arrow_back_ios_new,
-                      color: AppTheme.textDark, size: 20),
-                ),
+                if (!widget.embedded)
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.arrow_back_ios_new,
+                        color: AppTheme.textDark, size: 20),
+                  )
+                else
+                  const SizedBox(width: 4),
                 const Text('Friends',
                     style: TextStyle(
                         fontSize: 20,

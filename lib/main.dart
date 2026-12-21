@@ -14,6 +14,7 @@ import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/screens/splash_screen.dart';
 import 'package:buckme_savings/screens/onboarding_screen.dart';
 import 'package:buckme_savings/screens/home_screen.dart';
+import 'package:buckme_savings/screens/story_viewer_screen.dart';
 import 'package:buckme_savings/screens/checking_screen.dart';
 import 'package:buckme_savings/screens/savings_screen.dart';
 import 'package:buckme_savings/screens/buck_yourself_screen.dart';
@@ -151,6 +152,13 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/':
             page = const HomeScreen();
+            break;
+          case '/story-viewer':
+            page = StoryViewerScreen(
+              startKey: settings.arguments is String
+                  ? settings.arguments as String
+                  : null,
+            );
             break;
           case '/checking':
             page = const CheckingScreen();

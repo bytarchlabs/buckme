@@ -1,0 +1,920 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:share_plus/share_plus.dart';
+
+import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/models/feed.dart';
+import 'package:buckme_savings/models/social.dart';
+import 'package:buckme_savings/services/feed_service.dart';
+import 'package:buckme_savings/services/friend_service.dart';
+import 'package:buckme_savings/services/story_image.dart';
+import 'package:buckme_savings/services/tip_store.dart';
+import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/story_composer.dart';
+import 'package:buckme_savings/widgets/user_avatar.dart';
+
+enum _FeedFilter { all, friends, money }
+
+/// Instagram-style home feed: stories at the top, then a stream of money
+/// moments from the user's own data and friends' shared updates.
+class FeedScreen extends StatefulWidget {
+  const FeedScreen({super.key, this.onOpenFriends, this.onOpenBucks});
+
+  /// Jumps to the Friends tab (used by the empty states and story tray).
+  final VoidCallback? onOpenFriends;
+
+  /// Jumps to the Bucks tab (used by the empty Money state).
+  final VoidCallback? onOpenBucks;
+
+  @override
+  State<FeedScreen> createState() => _FeedScreenState();
+}
+
+class _FeedScreenState extends State<FeedScreen> {
+  final List<StreamSubscription<dynamic>> _subs = [];
+  Timer? _clock;
+  _FeedFilter _filter = _FeedFilter.all;
+
+  @override
+  void initState() {
+    super.initState();
+    final svc = FriendService.instance;
+    _subs.add(svc.friendUpdates.listen((_) => _bump()));
+    _subs.add(svc.incomingStories.listen((_) => _bump()));
+    _subs.add(svc.cheerUpdates.listen((_) => _bump()));
+    // Keeps "5m" age labels and expired stories fresh while the tab is open.
+    _clock = Timer.periodic(const Duration(minutes: 1), (_) => _bump());
+  }
+
+  @override
+  void dispose() {
+    for (final s in _subs) {
+      s.cancel();
+    }
+    _clock?.cancel();
+    super.dispose();
+  }
+
+  void _bump() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _refresh() async {
+    _bump();
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+  }
+
+  Future<void> _cheer(FeedMoment m) async {
+    final nowCheered = await AppData.instance.toggleCheer(m.id);
+    if (!mounted) return;
+    if (nowCheered && !m.mine && m.authorPeerId.isNotEmpty) {
+      unawaited(FriendService.instance.cheer(
+        peerId: m.authorPeerId,
+        momentId: m.id,
+        title: m.title,
+      ));
+    }
+  }
+
+  Future<void> _share(FeedMoment m) async {
+    final bits = <String>[
+      if (m.mine) 'My BuckMe moment' else '${m.authorName} on BuckMe',
+      m.title,
+      if (m.body.trim().isNotEmpty) m.body.trim(),
+      if (m.badge.trim().isNotEmpty && m.badge.trim() != m.title.trim())
+        m.badge.trim(),
+      if (m.place.trim().isNotEmpty) m.place.trim(),
+    ];
+    try {
+      await SharePlus.instance.share(ShareParams(
+        text: bits.join('\n'),
+        subject: m.mine ? 'My BuckMe moment' : 'BuckMe moment',
+      ));
+    } catch (_) {
+      if (mounted) AppToast.info(context, 'Sharing is not available');
+    }
+  }
+
+  void _open(FeedMoment m) {
+    final route = m.route;
+    if (route == null || route.isEmpty) return;
+    Navigator.pushNamed(context, route, arguments: m.routeArgs);
+  }
+
+  Future<void> _compose() async {
+    await showStoryComposerHere(context);
+    _bump();
+  }
+
+  void _openFriends() {
+    final cb = widget.onOpenFriends;
+    if (cb != null) {
+      cb();
+    } else {
+      Navigator.pushNamed(context, '/friends');
+    }
+  }
+
+  String _storyGroupLabel(String key, List<Story> stories) {
+    if (key == 'me') return 'Your story';
+    for (final f in AppData.instance.friends) {
+      if (f.peerId.isNotEmpty && f.peerId == key) {
+        final h = f.handle;
+        if (h.isNotEmpty) return h;
+        final n = f.name.trim();
+        return n.isEmpty ? 'Friend' : n;
+      }
+    }
+    final raw = stories.isNotEmpty ? stories.last.author.trim() : '';
+    return raw.isEmpty ? 'Friend' : raw;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final data = context.watch<AppData>();
+    final moments = FeedService.build();
+    final filtered = moments.where((m) {
+      return switch (_filter) {
+        _FeedFilter.all => true,
+        _FeedFilter.friends => !m.mine,
+        _FeedFilter.money => m.isMoney,
+      };
+    }).toList();
+    final groups = FeedService.storyGroups();
+
+    return Scaffold(
+      backgroundColor: AppTheme.bg,
+      body: SafeArea(
+        bottom: false,
+        child: RefreshIndicator(
+          onRefresh: _refresh,
+          color: AppTheme.primary,
+          backgroundColor: AppTheme.card,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(child: _header()),
+              SliverToBoxAdapter(child: _storiesTray(groups)),
+              SliverToBoxAdapter(child: _filters()),
+              if (filtered.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _emptyState(),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 24),
+                  sliver: SliverList(
+                    delegate: SliverChildBuilderDelegate(
+                      (context, i) {
+                        final m = filtered[i];
+                        final cheered = data.isCheered(m.id);
+                        final count = (cheered ? 1 : 0) +
+                            FriendService.instance.cheerCountFor(m.id);
+                        return _MomentCard(
+                          key: ValueKey('moment-${m.id}'),
+                          moment: m,
+                          cheered: cheered,
+                          cheerCount: count,
+                          onCheer: () => _cheer(m),
+                          onOpen: () => _open(m),
+                          onShare: () => _share(m),
+                        );
+                      },
+                      childCount: filtered.length,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _header() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 6, 2),
+      child: Row(
+        children: [
+          Image.asset('assets/icon.jpg', width: 30, height: 30),
+          const SizedBox(width: 8),
+          const Text(
+            'BuckMe',
+            style: TextStyle(
+              fontSize: 24,
+              fontWeight: FontWeight.w900,
+              fontStyle: FontStyle.italic,
+              color: AppTheme.textDark,
+              letterSpacing: 0.2,
+            ),
+          ),
+          const Spacer(),
+          IconButton(
+            onPressed: _compose,
+            tooltip: 'Share a story',
+            icon: const Icon(Icons.add_circle_outline_rounded,
+                color: AppTheme.textDark, size: 26),
+          ),
+          ListenableBuilder(
+            listenable: TipStore.instance,
+            builder: (context, _) {
+              final unread = TipStore.instance.unreadCount;
+              return IconButton(
+                onPressed: () async {
+                  await Navigator.pushNamed(context, '/tips');
+                  _bump();
+                },
+                tooltip: 'Tips',
+                icon: Badge(
+                  isLabelVisible: unread > 0,
+                  label: Text('$unread'),
+                  backgroundColor: AppTheme.primary,
+                  child: const Icon(Icons.lightbulb_outline,
+                      color: AppTheme.textDark, size: 25),
+                ),
+              );
+            },
+          ),
+          IconButton(
+            onPressed: () => Navigator.pushNamed(context, '/updates'),
+            tooltip: 'Updates',
+            icon: const Icon(Icons.notifications_none_rounded,
+                color: AppTheme.textDark, size: 26),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _storiesTray(Map<String, List<Story>> groups) {
+    final tiles = <Widget>[];
+    final mine = groups['me'];
+    tiles.add(_StoryTile(
+      label: 'Your story',
+      avatar: mine == null
+          ? UserAvatar(
+              name: AppData.instance.userName,
+              size: 68,
+              icon: Icons.add,
+            )
+          : UserAvatar(
+              name: AppData.instance.userName,
+              imageBase64: mine.last.imageBase64,
+              size: 68,
+              ring: true,
+            ),
+      onTap: mine == null
+          ? _compose
+          : () => Navigator.pushNamed(context, '/story-viewer',
+              arguments: 'me'),
+    ));
+    for (final entry in groups.entries) {
+      if (entry.key == 'me') continue;
+      final list = entry.value;
+      final first = list.last;
+      tiles.add(_StoryTile(
+        label: _storyGroupLabel(entry.key, list),
+        avatar: UserAvatar(
+          name: first.author,
+          imageBase64: first.imageBase64,
+          size: 68,
+          ring: true,
+        ),
+        onTap: () => Navigator.pushNamed(context, '/story-viewer',
+            arguments: entry.key),
+      ));
+    }
+    if (groups.keys.where((k) => k != 'me').isEmpty) {
+      tiles.add(_StoryTile(
+        label: 'Add friends',
+        avatar: const UserAvatar(
+          name: 'Add',
+          size: 68,
+          icon: Icons.person_add_alt_1,
+          background: Color(0xFF334155),
+        ),
+        onTap: _openFriends,
+      ));
+    }
+
+    return SizedBox(
+      height: 106,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+        itemCount: tiles.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 12),
+        itemBuilder: (_, i) => tiles[i],
+      ),
+    );
+  }
+
+  Widget _filters() {
+    Widget chip(String label, IconData icon, _FeedFilter filter) {
+      final selected = _filter == filter;
+      return Expanded(
+        child: GestureDetector(
+          onTap: () => setState(() => _filter = filter),
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            margin: const EdgeInsets.symmetric(horizontal: 4),
+            decoration: BoxDecoration(
+              color: selected
+                  ? AppTheme.primary
+                  : AppTheme.card.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: selected
+                    ? AppTheme.primary
+                    : Colors.white.withValues(alpha: 0.08),
+              ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon,
+                    size: 15,
+                    color: selected ? Colors.white : AppTheme.textMuted),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? Colors.white : AppTheme.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      child: Row(
+        children: [
+          chip('All', Icons.grid_view_rounded, _FeedFilter.all),
+          chip('Friends', Icons.people_outline_rounded, _FeedFilter.friends),
+          chip('Money', Icons.savings_outlined, _FeedFilter.money),
+        ],
+      ),
+    );
+  }
+
+  Widget _emptyState() {
+    final title = switch (_filter) {
+      _FeedFilter.friends => 'No friend moments yet',
+      _FeedFilter.money => 'No money moments yet',
+      _FeedFilter.all => 'Your feed is quiet',
+    };
+    final body = switch (_filter) {
+      _FeedFilter.friends =>
+        'Add friends over the peer network to see the deals, pools, '
+            'errands and stories they share here.',
+      _FeedFilter.money =>
+        'Savings deposits, goal progress, deals, pools and splits '
+            'show up here as you use BuckMe.',
+      _FeedFilter.all =>
+        'Share a story or add friends to fill your feed with savings '
+            'moments and updates.',
+    };
+    final actions = <Widget>[];
+    if (_filter == _FeedFilter.friends) {
+      actions.add(FilledButton.icon(
+        onPressed: _openFriends,
+        icon: const Icon(Icons.person_add_alt_1, size: 17),
+        label: const Text('Find friends'),
+        style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+      ));
+    } else if (_filter == _FeedFilter.money) {
+      final openBucks = widget.onOpenBucks;
+      if (openBucks != null) {
+        actions.add(FilledButton.icon(
+          onPressed: openBucks,
+          icon: const Icon(Icons.savings_outlined, size: 17),
+          label: const Text('Open Bucks'),
+          style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+        ));
+      }
+    } else {
+      actions.add(FilledButton.icon(
+        onPressed: _compose,
+        icon: const Icon(Icons.add_a_photo_outlined, size: 17),
+        label: const Text('Share a story'),
+        style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+      ));
+      actions.add(const SizedBox(height: 8));
+      actions.add(OutlinedButton.icon(
+        onPressed: _openFriends,
+        icon: const Icon(Icons.person_add_alt_1, size: 17),
+        label: const Text('Find friends'),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: AppTheme.textDark,
+          side: const BorderSide(color: AppTheme.locked),
+        ),
+      ));
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(32, 24, 32, 40),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 76,
+            height: 76,
+            decoration: BoxDecoration(
+              color: AppTheme.card,
+              shape: BoxShape.circle,
+              border: Border.all(color: AppTheme.primary.withValues(alpha: 0.35)),
+            ),
+            child: const Icon(Icons.auto_awesome_rounded,
+                color: AppTheme.accent, size: 34),
+          ),
+          const SizedBox(height: 16),
+          Text(title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  color: AppTheme.textDark,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800)),
+          const SizedBox(height: 6),
+          Text(body,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  color: AppTheme.textMuted, fontSize: 13, height: 1.35)),
+          const SizedBox(height: 18),
+          ...actions,
+        ],
+      ),
+    );
+  }
+}
+
+class _StoryTile extends StatelessWidget {
+  const _StoryTile({
+    required this.label,
+    required this.avatar,
+    required this.onTap,
+  });
+
+  final String label;
+  final Widget avatar;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 72,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            avatar,
+            const SizedBox(height: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppTheme.textDark,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String _kindLabel(FeedKind kind) => switch (kind) {
+      FeedKind.story => 'Story',
+      FeedKind.saving => 'Savings',
+      FeedKind.goal => 'Savings goal',
+      FeedKind.streak => 'Saving streak',
+      FeedKind.noSpend => 'No-spend',
+      FeedKind.deal => 'Deal',
+      FeedKind.price => 'Price',
+      FeedKind.errand => 'Errand',
+      FeedKind.carpool => 'Carpool',
+      FeedKind.pool => 'Bulk pool',
+      FeedKind.split => 'Split',
+      FeedKind.souSou => 'Sou-sou',
+      FeedKind.meetup => 'Meetup',
+    };
+
+IconData _kindIcon(FeedKind kind) => switch (kind) {
+      FeedKind.story => Icons.auto_stories_rounded,
+      FeedKind.saving => Icons.savings_rounded,
+      FeedKind.goal => Icons.flag_rounded,
+      FeedKind.streak => Icons.local_fire_department_rounded,
+      FeedKind.noSpend => Icons.event_available_rounded,
+      FeedKind.deal => Icons.local_offer_rounded,
+      FeedKind.price => Icons.price_change_rounded,
+      FeedKind.errand => Icons.assignment_turned_in_rounded,
+      FeedKind.carpool => Icons.directions_car_rounded,
+      FeedKind.pool => Icons.inventory_2_rounded,
+      FeedKind.split => Icons.call_split_rounded,
+      FeedKind.souSou => Icons.groups_rounded,
+      FeedKind.meetup => Icons.place_rounded,
+    };
+
+List<Color> _kindGradient(FeedKind kind) => switch (kind) {
+      FeedKind.story => const [Color(0xFF7C3AED), Color(0xFFDB2777)],
+      FeedKind.saving => const [Color(0xFF15803D), Color(0xFF065F46)],
+      FeedKind.goal => const [Color(0xFF7C3AED), Color(0xFF4C1D95)],
+      FeedKind.streak => const [Color(0xFFB45309), Color(0xFF7C2D12)],
+      FeedKind.noSpend => const [Color(0xFF0F766E), Color(0xFF134E4A)],
+      FeedKind.deal => const [Color(0xFFBE123C), Color(0xFF881337)],
+      FeedKind.price => const [Color(0xFF1D4ED8), Color(0xFF1E3A8A)],
+      FeedKind.errand => const [Color(0xFFC2410C), Color(0xFF9A3412)],
+      FeedKind.carpool => const [Color(0xFF0369A1), Color(0xFF0C4A6E)],
+      FeedKind.pool => const [Color(0xFF6D28D9), Color(0xFF4C1D95)],
+      FeedKind.split => const [Color(0xFF0E7490), Color(0xFF155E75)],
+      FeedKind.souSou => const [Color(0xFFA16207), Color(0xFF713F12)],
+      FeedKind.meetup => const [Color(0xFFBE185D), Color(0xFF831843)],
+    };
+
+class _MomentCard extends StatelessWidget {
+  const _MomentCard({
+    super.key,
+    required this.moment,
+    required this.cheered,
+    required this.cheerCount,
+    required this.onCheer,
+    required this.onOpen,
+    required this.onShare,
+  });
+
+  final FeedMoment moment;
+  final bool cheered;
+  final int cheerCount;
+  final VoidCallback onCheer;
+  final VoidCallback onOpen;
+  final VoidCallback onShare;
+
+  Uint8List? _photo() {
+    final raw = moment.imageBase64;
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return decodeStoryImage(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = moment.authorName.trim().isEmpty
+        ? (moment.mine ? 'You' : 'Friend')
+        : moment.authorName.trim();
+    final subtitleBits = <String>[
+      if (moment.place.trim().isNotEmpty) moment.place.trim(),
+      moment.ageLabel,
+    ];
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 0, 12, 14),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: AppTheme.card.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 4, 8),
+            child: Row(
+              children: [
+                UserAvatar(
+                  name: name,
+                  imageBase64:
+                      moment.kind == FeedKind.story ? moment.imageBase64 : null,
+                  size: 38,
+                  ring: moment.kind == FeedKind.story,
+                ),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppTheme.textDark,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (moment.handleLabel.isNotEmpty) ...[
+                            const SizedBox(width: 5),
+                            Flexible(
+                              child: Text(
+                                moment.handleLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: AppTheme.primary,
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        subtitleBits.join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppTheme.textMuted,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: _kindGradient(moment.kind).first
+                        .withValues(alpha: 0.22),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    _kindLabel(moment.kind),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  onPressed: onOpen,
+                  tooltip: 'Open',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.more_horiz, color: AppTheme.textMuted),
+                ),
+              ],
+            ),
+          ),
+          GestureDetector(
+            onTap: onOpen,
+            behavior: HitTestBehavior.opaque,
+            child: _visual(),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 2, 6, 0),
+            child: Row(
+              children: [
+                IconButton(
+                  onPressed: onCheer,
+                  tooltip: cheered ? 'Remove cheer' : 'Cheer',
+                  icon: Icon(
+                    cheered
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
+                    color: cheered
+                        ? const Color(0xFFFF3040)
+                        : AppTheme.textDark,
+                    size: 25,
+                  ),
+                ),
+                if (cheerCount > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: Text(
+                      '$cheerCount',
+                      style: const TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                IconButton(
+                  onPressed: onOpen,
+                  tooltip: 'Open',
+                  icon: const Icon(Icons.chat_bubble_outline_rounded,
+                      color: AppTheme.textDark, size: 22),
+                ),
+                IconButton(
+                  onPressed: onShare,
+                  tooltip: 'Share',
+                  icon: const Icon(Icons.send_outlined,
+                      color: AppTheme.textDark, size: 22),
+                ),
+                const Spacer(),
+                if (moment.badge.isNotEmpty &&
+                    moment.kind != FeedKind.story &&
+                    moment.kind != FeedKind.goal &&
+                    moment.kind != FeedKind.streak &&
+                    moment.kind != FeedKind.noSpend)
+                  Container(
+                    margin: const EdgeInsets.only(right: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: _kindGradient(moment.kind).first
+                          .withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      moment.badge,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: moment.mine ? 'You' : name,
+                        style: const TextStyle(
+                          color: AppTheme.textDark,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      TextSpan(
+                        text: '  ${moment.title}',
+                        style: const TextStyle(
+                          color: AppTheme.textDark,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (moment.body.trim().isNotEmpty) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    moment.body.trim(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 12.5,
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _visual() {
+    final photo = moment.kind == FeedKind.story ? _photo() : null;
+    if (photo != null) {
+      return SizedBox(
+        height: 230,
+        width: double.infinity,
+        child: Image.memory(
+          photo,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (_, __, ___) => _banner(),
+        ),
+      );
+    }
+    return _banner();
+  }
+
+  Widget _banner() {
+    final colors = _kindGradient(moment.kind);
+    final showBadge = moment.badge.isNotEmpty;
+    final headline = showBadge ? moment.badge : moment.title;
+    final subline = showBadge ? moment.title : '';
+    return Container(
+      height: 124,
+      width: double.infinity,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: colors,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Stack(
+        children: [
+          Positioned(
+            right: -26,
+            top: -28,
+            child: Container(
+              width: 120,
+              height: 120,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.08),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 44,
+            bottom: -40,
+            child: Container(
+              width: 96,
+              height: 96,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: Colors.white.withValues(alpha: 0.06),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Icon(_kindIcon(moment.kind),
+                      color: Colors.white, size: 27),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        headline,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: showBadge ? 25 : 18,
+                          fontWeight: FontWeight.w900,
+                          height: 1.1,
+                        ),
+                      ),
+                      if (subline.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          subline,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.86),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

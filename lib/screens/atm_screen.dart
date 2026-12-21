@@ -38,7 +38,10 @@ import 'package:buckme_savings/widgets/story_composer.dart';
 import 'package:buckme_savings/models/social.dart';
 
 class AtmScreen extends StatefulWidget {
-  const AtmScreen({super.key});
+  const AtmScreen({super.key, this.embedded = false});
+
+  /// True when shown inside the tab shell (hides the back arrow).
+  final bool embedded;
 
   @override
   State<AtmScreen> createState() => _AtmScreenState();
@@ -1251,11 +1254,14 @@ class _AtmScreenState extends State<AtmScreen> {
       ),
       child: Row(
         children: [
-          IconButton(
-            onPressed: () => Navigator.pop(context),
-            tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
-          ),
+          if (!widget.embedded)
+            IconButton(
+              onPressed: () => Navigator.pop(context),
+              tooltip: 'Back',
+              icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
+            )
+          else
+            const SizedBox(width: 6),
           Container(
             width: 38,
             height: 38,

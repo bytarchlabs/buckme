@@ -107,6 +107,7 @@ class BackupService {
       'spendZones': spendZones,
       'souSous': souSous,
       'splits': splits,
+      'cheeredMoments': data.cheeredMoments.toList(),
       'receipts': receiptList,
     };
   }
@@ -229,6 +230,10 @@ class BackupService {
     await data.setSplits((decoded['splits'] as List<dynamic>?)
         ?.map((e) => ReceiptSplit.fromJson(e as Map<String, dynamic>))
         .toList() ?? []);
+    await data.setCheeredMoments(
+        (decoded['cheeredMoments'] as List<dynamic>?)
+                ?.map((e) => e.toString()) ??
+            const <String>[]);
 
     final receipts = (decoded['receipts'] as List<dynamic>?)
         ?.map((e) => Receipt.fromJson(e as Map<String, dynamic>))

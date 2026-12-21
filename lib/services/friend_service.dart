@@ -84,6 +84,7 @@ class _Wire {
   static const poolRemove = 'pool_remove';
   static const split = 'split';
   static const splitRemove = 'split_remove';
+  static const cheer = 'cheer';
 }
 
 class FriendService {
@@ -133,6 +134,9 @@ class FriendService {
   /// Receipt split ids removed or dismissed on this phone.
   final Set<String> _splitsRemoved = {};
   final _splitController = StreamController<List<ReceiptSplit>>.broadcast();
+  /// Cheers friends sent us for our moments, keyed by moment id.
+  final Map<String, int> _cheerCounts = {};
+  final _cheerController = StreamController<Map<String, int>>.broadcast();
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -622,6 +626,8 @@ class FriendService {
             from: from,
             createdBy: map['created_by']?.toString(),
           );
+        case _Wire.cheer:
+          _applyCheer(map, from: from);
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -1035,6 +1041,9 @@ class FriendService {
   // ---- errand pings ----
 
   String get _myPeerId => _peerId ?? AppData.instance.peerId;
+
+  /// Our peer id once signaling is open, falling back to the cached one.
+  String get myPeerId => _myPeerId;
 
   /// Live errands (ours and friends'), open first, then accepted, then done.
   List<Errand> get errandsNow {
@@ -2058,6 +2067,55 @@ class FriendService {
         id: id.hashCode.remainder(100000),
       ));
     }
+  }
+
+  // ---- cheers ----
+
+  /// Counts of cheers friends sent for each of our moments.
+  Stream<Map<String, int>> get cheerUpdates => _cheerController.stream;
+
+  int cheerCountFor(String momentId) => _cheerCounts[momentId] ?? 0;
+
+  /// Sends a cheer for a friend's moment directly to its author.
+  ///
+  /// Cheers are private and direct: they are not queued in the gossip relay.
+  Future<bool> cheer({
+    required String peerId,
+    required String momentId,
+    String title = '',
+  }) {
+    if (peerId.isEmpty || momentId.isEmpty) return Future.value(false);
+    if (peerId == _myPeerId) return Future.value(false);
+    return sendTo(peerId, {
+      'type': _Wire.cheer,
+      'moment': momentId,
+      'title': title.trim(),
+      'name': _myName,
+      'username': AppData.instance.userHandle,
+    });
+  }
+
+  void _applyCheer(Map<String, dynamic> map, {String? from}) {
+    final momentId = map['moment']?.toString() ?? '';
+    if (momentId.isEmpty) return;
+    _cheerCounts[momentId] = (_cheerCounts[momentId] ?? 0) + 1;
+    _cheerController.add(Map<String, int>.unmodifiable(_cheerCounts));
+    final known = from == null ? null : _friendByPeer(from);
+    final handle = (map['username']?.toString() ?? '').trim();
+    final rawName = (map['name']?.toString() ?? '').trim();
+    final sender = known != null
+        ? known.displayName
+        : handle.isNotEmpty
+            ? '@$handle'
+            : rawName.isEmpty
+                ? 'A friend'
+                : rawName;
+    final title = map['title']?.toString().trim() ?? '';
+    unawaited(NotificationService.instance.show(
+      title: '$sender cheered your moment',
+      body: title.isEmpty ? 'Someone liked what you shared' : title,
+      id: 'cheer-$momentId'.hashCode.remainder(100000),
+    ));
   }
 
   // ---- gossip relay ----

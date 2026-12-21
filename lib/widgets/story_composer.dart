@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:buckme_savings/models/social.dart';
+import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/services/story_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
@@ -31,6 +32,29 @@ Future<void> showStoryComposer(
       lat: lat,
       lng: lng,
     ),
+  );
+}
+
+/// Opens the story composer for wherever the user is right now.
+///
+/// Uses the shared location cache first; if GPS is not ready yet it asks for
+/// a fix briefly and still opens the composer (a story can be posted without
+/// a pin).
+Future<void> showStoryComposerHere(BuildContext context) async {
+  var pos = LiveLocationService.instance.current;
+  pos ??= await LiveLocationService.instance.start();
+  if (!context.mounted) return;
+  final lat = pos?.latitude ?? 0;
+  final lng = pos?.longitude ?? 0;
+  return showStoryComposer(
+    context,
+    place: StoryPlace.other,
+    placeName: pos == null ? 'Somewhere' : 'Here',
+    address: pos == null
+        ? 'Share where you are'
+        : '${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}',
+    lat: lat,
+    lng: lng,
   );
 }
 
