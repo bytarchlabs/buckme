@@ -9,25 +9,43 @@ import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/location_preview.dart';
 
 /// Plain-text version of a moment for sharing outside the app or in a chat.
+///
+/// Stories and posts share a deep link (buckme://post or buckme://story) so
+/// whoever has BuckMe can open the item itself instead of reading a place
+/// and coordinates.
 String shareMomentText(FeedMoment moment) {
-  final isPost = moment.kind == FeedKind.post;
   final title = moment.title.trim();
+  final body = moment.body.trim();
   final bits = <String>[
-    if (isPost)
-      moment.mine ? 'My public BuckMe post' : '${moment.authorLabel} on BuckMe'
-    else
-      moment.mine
-          ? 'My BuckMe moment'
-          : '${moment.authorLabel} on BuckMe',
     if (title.isNotEmpty) title,
-    if (moment.body.trim().isNotEmpty) moment.body.trim(),
-    if (moment.badge.trim().isNotEmpty && moment.badge.trim() != title)
-      moment.badge.trim(),
-    if (moment.place.trim().isNotEmpty) moment.place.trim(),
+    if (body.isNotEmpty && body != title) body,
   ];
-  return bits.join('\n');
+  final link = shareMomentLink(moment);
+  if (link == null) {
+    if (moment.place.trim().isNotEmpty) bits.add(moment.place.trim());
+    return bits.join('\n');
+  }
+  final author = moment.authorLabel.trim();
+  return [
+    if (author.isNotEmpty && !moment.mine) '$author on BuckMe',
+    if (bits.isNotEmpty) bits.join('\n'),
+    'Open in BuckMe: $link',
+  ].join('\n');
+}
+
+/// The deep link for a moment, or null when it has none (a post that isn't
+/// stored on this phone yet, or other kinds of moments).
+String? shareMomentLink(FeedMoment moment) {
+  if (moment.kind == FeedKind.post && moment.postId.trim().isNotEmpty) {
+    return 'buckme://post?id=${Uri.encodeComponent(moment.postId.trim())}';
+  }
+  if (moment.kind == FeedKind.story && moment.storyId.trim().isNotEmpty) {
+    return 'buckme://story?id=${Uri.encodeComponent(moment.storyId.trim())}';
+  }
+  return null;
 }
 
 /// Share sheet: send a moment to a friend privately, use the system share
@@ -88,6 +106,14 @@ class _ShareMomentSheetState extends State<_ShareMomentSheet> {
     AppToast.success(context, 'Copied to clipboard');
   }
 
+  Future<void> _copyLink() async {
+    final link = shareMomentLink(widget.moment);
+    if (link == null) return;
+    await Clipboard.setData(ClipboardData(text: link));
+    if (!mounted) return;
+    AppToast.success(context, 'Link copied');
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = context.watch<AppData>();
@@ -139,6 +165,63 @@ class _ShareMomentSheetState extends State<_ShareMomentSheet> {
                     ],
                   ),
                   const SizedBox(height: 6),
+                  if (widget.moment.hasCoords) ...[
+                    Row(
+                      children: [
+                        LocationPreview(
+                          lat: widget.moment.lat!,
+                          lng: widget.moment.lng!,
+                          size: 64,
+                          onTap: () {
+                            final nav = Navigator.of(context);
+                            final lat = widget.moment.lat!;
+                            final lng = widget.moment.lng!;
+                            nav.pop();
+                            nav.pushNamed('/atm', arguments: (lat: lat, lng: lng));
+                          },
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                widget.moment.place.trim().isEmpty
+                                    ? 'Location'
+                                    : widget.moment.place.trim(),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: AppTheme.textDark,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${widget.moment.lat!.toStringAsFixed(4)}, '
+                                '${widget.moment.lng!.toStringAsFixed(4)}',
+                                style: const TextStyle(
+                                  color: AppTheme.textMuted,
+                                  fontSize: 10.5,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              const Text(
+                                'Tap the map to open the spot',
+                                style: TextStyle(
+                                  color: AppTheme.primary,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                  ],
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(10),
@@ -165,6 +248,20 @@ class _ShareMomentSheetState extends State<_ShareMomentSheet> {
                           onPressed: _systemShare,
                           icon: const Icon(Icons.ios_share, size: 16),
                           label: const Text('Share via…'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppTheme.textDark,
+                            side: const BorderSide(color: AppTheme.locked),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: shareMomentLink(widget.moment) == null
+                              ? null
+                              : _copyLink,
+                          icon: const Icon(Icons.link, size: 16),
+                          label: const Text('Copy link'),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: AppTheme.textDark,
                             side: const BorderSide(color: AppTheme.locked),

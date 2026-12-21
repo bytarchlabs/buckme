@@ -43,6 +43,10 @@ class FeedMoment {
     this.mine = false,
     this.storyKey = '',
     this.localOnly = false,
+    this.lat,
+    this.lng,
+    this.postId = '',
+    this.storyId = '',
   });
 
   /// Stable id used for cheer tracking.
@@ -93,6 +97,18 @@ class FeedMoment {
 
   /// True for stories saved on this phone only (never shared over peers).
   final bool localOnly;
+
+  /// Coordinates of the place a story or post was shared from, when known.
+  final double? lat;
+  final double? lng;
+
+  /// Raw post id (posts only), for deep links and the post viewer.
+  final String postId;
+
+  /// Raw story id (stories only), for deep links.
+  final String storyId;
+
+  bool get hasCoords => lat != null && lng != null;
 
   DateTime get when => DateTime.fromMillisecondsSinceEpoch(createdAt);
 

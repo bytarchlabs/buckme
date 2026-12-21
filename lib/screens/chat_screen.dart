@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
 import 'package:provider/provider.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/message.dart';
+import 'package:buckme_savings/services/deep_links.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
@@ -309,8 +311,8 @@ class _Bubble extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.end,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              text,
+            _LinkText(
+              text: text,
               style: TextStyle(
                 color: mine ? Colors.white : AppTheme.textDark,
                 fontSize: 13.5,
@@ -348,5 +350,86 @@ class _Bubble extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Message text where buckme:// links are tappable and open the shared
+/// post/story/friend invite right in the app.
+class _LinkText extends StatefulWidget {
+  const _LinkText({required this.text, required this.style});
+
+  final String text;
+  final TextStyle style;
+
+  @override
+  State<_LinkText> createState() => _LinkTextState();
+}
+
+class _LinkTextState extends State<_LinkText> {
+  /// Finds buckme://… words in the text (links never contain spaces).
+  static final RegExp _link = RegExp(r'buckme://[^\s]+');
+
+  /// Punctuation a chat often puts right after a link ("see buckme://post?id=1.").
+  static final RegExp _trailing = RegExp(r'[.,;:!?)\]}>]+$');
+
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  @override
+  void dispose() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+    super.dispose();
+  }
+
+  /// Frees the recognizers of the spans built last frame. Done after the
+  /// frame so the still-mounted text never hit-tests a disposed one.
+  void _scheduleRecognizerCleanup() {
+    final old = List<TapGestureRecognizer>.of(_recognizers);
+    _recognizers.clear();
+    if (old.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final r in old) {
+        r.dispose();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final text = widget.text;
+    final style = widget.style;
+    final matches = _link.allMatches(text).toList();
+    _scheduleRecognizerCleanup();
+    if (matches.isEmpty) return Text(text, style: style);
+    final spans = <InlineSpan>[];
+    var at = 0;
+    for (final m in matches) {
+      if (m.start > at) {
+        spans.add(TextSpan(text: text.substring(at, m.start)));
+      }
+      final raw = m.group(0)!;
+      final link = raw.replaceFirst(_trailing, '');
+      final recognizer = TapGestureRecognizer()
+        ..onTap = () {
+          final nav = Navigator.of(context);
+          openBuckmeLink(nav, Uri.parse(link),
+              onUnavailable: (msg) => ScaffoldMessenger.of(context)
+                  .showSnackBar(SnackBar(content: Text(msg))));
+        };
+      _recognizers.add(recognizer);
+      spans.add(TextSpan(
+        text: raw,
+        style: const TextStyle(
+          fontWeight: FontWeight.w700,
+          decoration: TextDecoration.underline,
+        ),
+        recognizer: recognizer,
+      ));
+      at = m.end;
+    }
+    if (at < text.length) spans.add(TextSpan(text: text.substring(at)));
+    return Text.rich(TextSpan(style: style, children: spans));
   }
 }

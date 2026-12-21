@@ -7,6 +7,7 @@
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/feed.dart';
+import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
@@ -68,6 +69,84 @@ class FeedService {
         return groups[b]!.last.timestamp.compareTo(groups[a]!.last.timestamp);
       });
     return {for (final k in keys) k: groups[k]!};
+  }
+
+  /// Finds a feed moment by the raw post or story id (the id carried in a
+  /// buckme://post or buckme://story deep link). Null when the item has
+  /// expired or isn't on this phone.
+  static FeedMoment? findById(String rawId, {bool story = false}) {
+    final id = rawId.trim();
+    if (id.isEmpty) return null;
+    if (story) {
+      for (final s in AppData.instance.stories) {
+        if (s.id == id) return momentForStory(s);
+      }
+      return null;
+    }
+    for (final p in AppData.instance.posts) {
+      if (p.id == id) return momentForPost(p, isMine: p.mine);
+    }
+    return null;
+  }
+
+  /// Feed card for a single story (used by the viewer and deep links).
+  static FeedMoment momentForStory(Story s) {
+    final data = AppData.instance;
+    final handle = s.mine ? _cleanHandle(data.userHandle) : '';
+    return FeedMoment(
+      id: 'story-${s.id}',
+      kind: FeedKind.story,
+      createdAt: s.timestamp,
+      title: s.placeName.trim().isEmpty ? 'Story' : s.placeName.trim(),
+      body: s.caption.trim(),
+      authorPeerId: s.authorPeerId,
+      authorName: s.mine
+          ? (data.userName.trim().isEmpty ? 'You' : data.userName.trim())
+          : (s.author.trim().isEmpty ? 'Friend' : s.author.trim()),
+      authorHandle: handle,
+      place: s.address.trim(),
+      imageBase64: s.imageBase64,
+      route: '/story-viewer',
+      routeArgs: storyGroupKey(s),
+      mine: s.mine,
+      storyKey: storyGroupKey(s),
+      localOnly: s.mine && !s.isPublic,
+      lat: s.hasCoords ? s.lat : null,
+      lng: s.hasCoords ? s.lng : null,
+      storyId: s.id,
+    );
+  }
+
+  /// Feed card for a single post (used by the post viewer and deep links).
+  static FeedMoment momentForPost(Post p, {bool isMine = false}) {
+    final data = AppData.instance;
+    final rawHandle = _cleanHandle(p.authorHandle);
+    final rawName = p.author.trim();
+    final placeName = p.placeName.trim();
+    final address = p.address.trim();
+    final mine = isMine || p.mine;
+    final handle = mine ? _cleanHandle(data.userHandle) : rawHandle;
+    final name = mine
+        ? (data.userName.trim().isEmpty ? 'You' : data.userName.trim())
+        : (rawHandle.isNotEmpty
+            ? '@$rawHandle'
+            : (rawName.isEmpty ? 'BuckMe user' : rawName));
+    return FeedMoment(
+      id: 'post-${p.id}',
+      kind: FeedKind.post,
+      createdAt: p.timestamp,
+      title: p.text.trim(),
+      body: placeName.isNotEmpty && address.isNotEmpty ? address : '',
+      authorPeerId: p.authorPeerId,
+      authorName: name,
+      authorHandle: handle,
+      place: placeName.isNotEmpty ? placeName : address,
+      imageBase64: p.imageBase64,
+      mine: mine,
+      lat: p.lat,
+      lng: p.lng,
+      postId: p.id,
+    );
   }
 
   /// Everything currently worth showing on the home feed, newest first so
@@ -148,6 +227,9 @@ class FeedService {
         mine: s.mine || author.mine,
         storyKey: storyGroupKey(s),
         localOnly: s.mine && !s.isPublic,
+        lat: s.hasCoords ? s.lat : null,
+        lng: s.hasCoords ? s.lng : null,
+        storyId: s.id,
       ));
     }
 
@@ -158,11 +240,16 @@ class FeedService {
       if (!p.isLive) continue;
       final rawName = p.author.trim();
       final isMine = p.mine || isMinePeer(p.authorPeerId);
+      final rawHandle = _cleanHandle(p.authorHandle);
       final author = isMine
           ? mineAuthor
           : (
-              name: rawName.isEmpty ? 'BuckMe user' : rawName,
-              handle: _cleanHandle(p.authorHandle),
+              // The username identifies the card holder, so prefer it over
+              // a display name on public posts.
+              name: rawHandle.isNotEmpty
+                  ? '@$rawHandle'
+                  : (rawName.isEmpty ? 'BuckMe user' : rawName),
+              handle: rawHandle,
               mine: false,
             );
       final placeName = p.placeName.trim();
@@ -184,6 +271,9 @@ class FeedService {
         place: placeLabel,
         imageBase64: p.imageBase64,
         mine: isMine,
+        lat: p.lat,
+        lng: p.lng,
+        postId: p.id,
       ));
     }
 

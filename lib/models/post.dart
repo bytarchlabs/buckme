@@ -57,6 +57,24 @@ class Post {
   final double? lat;
   final double? lng;
 
+  /// Deep link that opens this post in BuckMe (shared in chats or copied
+  /// anywhere): buckme://post?id=…
+  String get shareLink =>
+      'buckme://post?id=${Uri.encodeComponent(id.trim())}';
+
+  /// Parses a buckme://post?id=… link. Returns the post id, or null when the
+  /// link isn't one.
+  static String? idFromLink(String link) {
+    try {
+      final uri = Uri.parse(link.trim());
+      if (uri.scheme != 'buckme' || uri.host != 'post') return null;
+      final id = uri.queryParameters['id']?.trim() ?? '';
+      return id.isEmpty ? null : id;
+    } catch (_) {
+      return null;
+    }
+  }
+
   DateTime get expiresAt =>
       DateTime.fromMillisecondsSinceEpoch(timestamp).add(lifetime);
 

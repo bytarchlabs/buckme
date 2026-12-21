@@ -48,6 +48,15 @@
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="buckme" android:host="add"/>
             </intent-filter>
+            <!-- Shared posts and stories: buckme://post?id=… and
+                 buckme://story?id=… -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="buckme" android:host="post"/>
+                <data android:scheme="buckme" android:host="story"/>
+            </intent-filter>
         </activity>
         <!-- Android 14+: WorkManager's foreground service needs a dataSync
              type for background downloads to show a notification and keep

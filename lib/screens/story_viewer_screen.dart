@@ -12,6 +12,7 @@ import 'package:buckme_savings/services/story_image.dart';
 import 'package:buckme_savings/services/story_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/location_preview.dart';
 import 'package:buckme_savings/widgets/share_moment_sheet.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 
@@ -25,12 +26,16 @@ class _ViewerStory {
 /// Full-screen, Instagram-style viewer for the 24h stories.
 ///
 /// [startKey] is the story group to open first ("me" for our stories, or the
-/// author's peer id/name). Swiping taps advance through the group and then on
-/// to the next author's stories.
+/// author's peer id/name). [startStoryId] opens one story inside that group
+/// (used by buckme://story deep links). Swiping taps advance through the group
+/// and then on to the next author's stories.
 class StoryViewerScreen extends StatefulWidget {
-  const StoryViewerScreen({super.key, this.startKey});
+  const StoryViewerScreen({super.key, this.startKey, this.startStoryId});
 
   final String? startKey;
+
+  /// Raw story id to show first, when it is still live.
+  final String? startStoryId;
 
   @override
   State<StoryViewerScreen> createState() => _StoryViewerScreenState();
@@ -68,6 +73,7 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> {
     _items.clear();
     final groups = FeedService.storyGroups();
     final startKey = widget.startKey;
+    final startStoryId = widget.startStoryId?.trim() ?? '';
     var startIndex = 0;
     var found = false;
     for (final entry in groups.entries) {
@@ -77,6 +83,14 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> {
       }
       for (final s in entry.value) {
         _items.add(_ViewerStory(story: s, groupKey: entry.key));
+      }
+    }
+    // A deep link points at one story: open exactly that one.
+    if (startStoryId.isNotEmpty) {
+      final i = _items.indexWhere((item) => item.story.id == startStoryId);
+      if (i >= 0) {
+        _index = i;
+        return;
       }
     }
     if (!found) startIndex = 0;
@@ -183,6 +197,9 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> {
       mine: _isMine(s),
       storyKey: group,
       localOnly: _isMine(s) && !s.isPublic,
+      lat: s.hasCoords ? s.lat : null,
+      lng: s.hasCoords ? s.lng : null,
+      storyId: s.id,
     );
   }
 
@@ -469,6 +486,15 @@ class _StoryViewerScreenState extends State<StoryViewerScreen> {
                                 ),
                               ],
                               const Spacer(),
+                              if (story.hasCoords)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 4),
+                                  child: LocationPreview(
+                                    lat: story.lat,
+                                    lng: story.lng,
+                                    size: 40,
+                                  ),
+                                ),
                             ],
                           ),
                           if (story.address.trim().isNotEmpty) ...[

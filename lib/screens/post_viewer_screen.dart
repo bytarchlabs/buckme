@@ -7,6 +7,7 @@ import 'package:buckme_savings/services/post_service.dart';
 import 'package:buckme_savings/services/story_image.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/location_preview.dart';
 import 'package:buckme_savings/widgets/share_moment_sheet.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 
@@ -85,10 +86,14 @@ class _PostViewerScreenState extends State<PostViewerScreen> {
   @override
   Widget build(BuildContext context) {
     final photo = _photo();
-    final name = moment.authorName.trim().isEmpty
-        ? (moment.mine ? 'You' : 'BuckMe user')
-        : moment.authorName.trim();
+    final rawName = moment.authorName.trim();
     final handle = moment.handleLabel;
+    // The username identifies the card holder, so show it once: if the name
+    // already is the handle, the separate handle line is dropped.
+    final name = rawName.isEmpty
+        ? (moment.mine ? 'You' : 'BuckMe')
+        : rawName;
+    final showHandle = handle.isNotEmpty && handle != name;
     final text = moment.title.trim();
     final place = moment.place.trim();
     return Scaffold(
@@ -154,7 +159,7 @@ class _PostViewerScreenState extends State<PostViewerScreen> {
                               ),
                             ),
                           ),
-                          if (handle.isNotEmpty) ...[
+                          if (showHandle) ...[
                             const SizedBox(width: 6),
                             Flexible(
                               child: Text(
@@ -184,25 +189,33 @@ class _PostViewerScreenState extends State<PostViewerScreen> {
                 ),
               ],
             ),
-            if (place.isNotEmpty) ...[
+            if (place.isNotEmpty || moment.hasCoords) ...[
               const SizedBox(height: 12),
               Row(
                 children: [
-                  const Icon(Icons.place_outlined,
-                      color: AppTheme.accent, size: 16),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      place,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppTheme.textDark,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
+                  if (moment.hasCoords)
+                    LocationPreview(
+                      lat: moment.lat!,
+                      lng: moment.lng!,
+                      size: 44,
+                    )
+                  else
+                    const Icon(Icons.place_outlined,
+                        color: AppTheme.accent, size: 16),
+                  const SizedBox(width: 8),
+                  if (place.isNotEmpty)
+                    Expanded(
+                      child: Text(
+                        place,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppTheme.textDark,
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ],

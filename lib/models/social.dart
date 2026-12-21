@@ -163,6 +163,27 @@ class Story {
   /// True while the story is still within its 24 hours.
   bool get isLive => DateTime.now().isBefore(expiresAt);
 
+  /// Deep link that opens this story in BuckMe: buckme://story?id=…
+  String get shareLink =>
+      'buckme://story?id=${Uri.encodeComponent(id.trim())}';
+
+  /// Parses a buckme://story?id=… link. Returns the story id, or null when
+  /// the link isn't one.
+  static String? idFromLink(String link) {
+    try {
+      final uri = Uri.parse(link.trim());
+      if (uri.scheme != 'buckme' || uri.host != 'story') return null;
+      final id = uri.queryParameters['id']?.trim() ?? '';
+      return id.isEmpty ? null : id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// A place is only worth pinning when both coordinates are real.
+  bool get hasCoords =>
+      lat.isFinite && lng.isFinite && (lat != 0 || lng != 0);
+
   Story copyWith({bool? mine, String? imageBase64, bool? isPublic}) => Story(
         id: id,
         author: author,
