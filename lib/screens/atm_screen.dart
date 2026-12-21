@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,10 +41,13 @@ import 'package:buckme_savings/widgets/story_composer.dart';
 import 'package:buckme_savings/models/social.dart';
 
 class AtmScreen extends StatefulWidget {
-  const AtmScreen({super.key, this.embedded = false});
+  const AtmScreen({super.key, this.embedded = false, this.focus});
 
   /// True when shown inside the tab shell (hides the back arrow).
   final bool embedded;
+
+  /// Point to open the map at (a shared story/post location), when known.
+  final ({double lat, double lng})? focus;
 
   @override
   State<AtmScreen> createState() => _AtmScreenState();
@@ -215,7 +219,7 @@ class _AtmScreenState extends State<AtmScreen> {
       _position = _location.current ?? _position;
       _error = _location.error;
     });
-    if (_position != null) _focusOnUser();
+    if (_position != null && widget.focus == null) _focusOnUser();
     CachedTileProvider.prefetch(_userLatLng);
     // Everything lives on this one map: ATMs and bus terminals together.
     final terminals = await BusLocationService.instance.all();
@@ -1489,11 +1493,14 @@ class _AtmScreenState extends State<AtmScreen> {
   }
 
   Widget _buildMap() {
+    // A shared story/post location opens the map right on that point.
+    final focus = widget.focus;
+    final center = focus == null ? _userLatLng : LatLng(focus.lat, focus.lng);
     return SizedBox.expand(
       child: BuckMap(
         mapController: _mapCtrl,
-        initialCenter: _userLatLng,
-        initialZoom: 13,
+        initialCenter: center,
+        initialZoom: focus == null ? 13 : 16,
         userPoint: _userLatLng,
         placingNote: _placingNote || _placingSpendZone,
         placingNoteLabel: _placingSpendZone
@@ -1749,24 +1756,44 @@ class _AtmScreenState extends State<AtmScreen> {
                       ),
                     ),
                   )),
-              // Stories friends and we shared at places, one pin per group.
+              // Stories friends and we shared at places: one pin per story,
+              // never bundled by author, so the map shows exactly where each
+              // one came from.
               ...(() {
                 final out = <Marker>[];
-                for (final entry in FeedService.storyGroups().entries) {
-                  final list = entry.value;
-                  final latest = list.last;
-                  // Only pin stories that carry real coordinates.
-                  if (latest.lat == 0 && latest.lng == 0) continue;
-                  final mine = entry.key == 'me';
+                final stories = AppData.instance.stories
+                    .where((s) => s.hasCoords)
+                    .toList()
+                  ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+                // Stories at the same spot would sit exactly on top of each
+                // other: fan them out a few metres around the point.
+                final seenAt = <String, int>{};
+                for (final s in stories) {
+                  final mine = s.mine;
+                  final key = '${s.lat.toStringAsFixed(5)},'
+                      '${s.lng.toStringAsFixed(5)}';
+                  final n = seenAt[key] ?? 0;
+                  seenAt[key] = n + 1;
+                  var lat = s.lat;
+                  var lng = s.lng;
+                  if (n > 0) {
+                    final angle = n * 2.4;
+                    final radius = 0.00012 * (1 + n ~/ 6);
+                    lat += radius * math.cos(angle);
+                    lng += radius * math.sin(angle);
+                  }
                   out.add(Marker(
-                    point: LatLng(latest.lat, latest.lng),
-                    width: 42,
-                    height: 42,
+                    point: LatLng(lat, lng),
+                    width: 40,
+                    height: 40,
                     child: GestureDetector(
                       onTap: () => Navigator.pushNamed(
                         context,
                         '/story-viewer',
-                        arguments: entry.key,
+                        arguments: {
+                          'group': FeedService.storyGroupKey(s),
+                          'story': s.id,
+                        },
                       ),
                       child: Container(
                         decoration: BoxDecoration(
@@ -1777,37 +1804,9 @@ class _AtmScreenState extends State<AtmScreen> {
                             BoxShadow(color: Colors.black38, blurRadius: 4),
                           ],
                         ),
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            const Center(
-                              child: Icon(Icons.auto_stories,
-                                  color: Colors.white, size: 18),
-                            ),
-                            if (list.length > 1)
-                              Positioned(
-                                right: -3,
-                                top: -3,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 4, vertical: 1),
-                                  decoration: BoxDecoration(
-                                    color: AppTheme.bg,
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    '${list.length}',
-                                    style: TextStyle(
-                                      color: mine
-                                          ? AppTheme.savings
-                                          : AppTheme.warning,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
+                        child: const Center(
+                          child: Icon(Icons.auto_stories,
+                              color: Colors.white, size: 18),
                         ),
                       ),
                     ),

@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/offline_pack_service.dart';
+import 'package:buckme_savings/services/offline_router.dart';
+import 'package:buckme_savings/services/road_map_sync.dart';
 import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/proximity_alert_service.dart';
@@ -56,33 +58,40 @@ import 'package:buckme_savings/widgets/app_gate.dart';
 import 'package:buckme_savings/services/update_service.dart';
 import 'package:buckme_savings/services/tip_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
+import 'package:buckme_savings/services/deep_links.dart';
 import 'package:buckme_savings/services/receipt_store.dart';
 
 /// Lets the background update checker show dialogs on the running app.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
 
-/// Opens a friend invite link's payload on the Friends screen.
-void _openInvite(String link) {
-  final invite = FriendService.parseInvite(link);
-  if (invite == null) return;
-  appNavigatorKey.currentState?.pushNamed('/friends', arguments: invite);
+/// Lets deep links report a link whose content is gone.
+final GlobalKey<ScaffoldMessengerState> appMessengerKey =
+    GlobalKey<ScaffoldMessengerState>();
+
+void _linkUnavailable(String message) {
+  appMessengerKey.currentState?.showSnackBar(SnackBar(content: Text(message)));
 }
 
-/// Listens for buckme:// invite links, from launch and while running.
-Future<void> _handleInviteLinks() async {
+/// Opens a buckme:// link: friend invites and shared posts/stories.
+void _openDeepLink(Uri uri) {
+  final nav = appNavigatorKey.currentState;
+  if (nav == null) return;
+  openBuckmeLink(nav, uri, onUnavailable: _linkUnavailable);
+}
+
+/// Listens for buckme:// links, from launch and while running.
+Future<void> _handleDeepLinks() async {
   final links = AppLinks();
   // While running (and after a cold start, see below).
-  links.uriLinkStream.listen((uri) {
-    if (uri.scheme == FriendService.inviteScheme) _openInvite(uri.toString());
-  });
+  links.uriLinkStream.listen(_openDeepLink);
   // Cold start: the link that launched the app. The navigator only exists
   // after the first frames, so retry briefly before giving up.
   final Uri? initial = await links.getInitialLink();
-  if (initial == null || initial.scheme != FriendService.inviteScheme) return;
+  if (initial == null || initial.scheme != buckmeLinkScheme) return;
   for (var i = 0; i < 40; i++) {
     final nav = appNavigatorKey.currentState;
     if (nav != null && nav.widget.observers.isNotEmpty) {
-      _openInvite(initial.toString());
+      _openDeepLink(initial);
       return;
     }
     await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -99,6 +108,11 @@ Future<void> main() async {
     systemNavigationBarIconBrightness: Brightness.light,
   ));
   await AppData().init();
+  // Prefer the on-device road graph whenever it is already downloaded; the
+  // check is async and must never hold up startup.
+  unawaited(offlineRouterInstance
+      .isReady()
+      .then((ready) => AppData().applyRoutingMode(roadGraphReady: ready)));
   await NotificationService.instance.init();
   // Notification taps open the matching screen (e.g. a tip opens /tips).
   // Retries briefly: a tap that launched the app arrives before the
@@ -113,9 +127,9 @@ Future<void> main() async {
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
   };
-  // Friend invite links (buckme://add?id=…&name=…): from a cold start or
-  // while the app is running, open the Friends screen with the invite.
-  unawaited(_handleInviteLinks());
+  // Friend invites and shared posts/stories (buckme://add, buckme://post,
+  // buckme://story): from a cold start or while the app is running.
+  unawaited(_handleDeepLinks());
   unawaited(LiveLocationService.instance.start());
   unawaited(ProximityAlertService.instance.start());
   unawaited(NoSpendService.instance.start());
@@ -125,6 +139,9 @@ Future<void> main() async {
   // Stay reachable to friends (incoming friend requests and stories) for
   // as long as the app runs.
   unawaited(FriendService.instance.start(name: AppData.instance.userName));
+  // Keep the offline road map downloaded and updated in the background
+  // whenever the phone has internet; notifications report the progress.
+  unawaited(RoadMapSync.instance.start());
   runApp(const BuckMeApp());
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(UpdateService.instance.autoCheckAndInstall(appNavigatorKey));
@@ -143,6 +160,7 @@ class BuckMeApp extends StatelessWidget {
       title: 'BuckMe',
       debugShowCheckedModeBanner: false,
       navigatorKey: appNavigatorKey,
+      scaffoldMessengerKey: appMessengerKey,
       theme: AppTheme.dark,
       initialRoute: '/splash',
       onGenerateRoute: (settings) {
@@ -166,9 +184,17 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/story-viewer': {
             final group = query['group'];
+            final story = query['story'];
             final arg = settings.arguments;
+            final argMap = arg is Map
+                ? arg.map((k, v) => MapEntry(k.toString(), v))
+                : const <String, Object?>{};
             page = StoryViewerScreen(
-              startKey: group ?? (arg is String ? arg : null),
+              startKey: group ??
+                  argMap['group']?.toString() ??
+                  (arg is String ? arg : null),
+              startStoryId:
+                  story ?? argMap['story']?.toString(),
             );
             break;
           }
@@ -216,7 +242,11 @@ class BuckMeApp extends StatelessWidget {
             page = const TransactionsScreen();
             break;
           case '/atm':
-            page = const AtmScreen();
+            page = AtmScreen(
+              focus: settings.arguments is ({double lat, double lng})
+                  ? settings.arguments as ({double lat, double lng})
+                  : null,
+            );
             break;
           case '/settings':
             page = const SettingsScreen();

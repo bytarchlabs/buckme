@@ -196,6 +196,8 @@ class _FeedScreenState extends State<FeedScreen> {
     final data = context.watch<AppData>();
     final moments = FeedService.build();
     final filtered = moments.where((m) {
+      // Stories live in the tray at the top, like Instagram, not in the feed.
+      if (m.kind == FeedKind.story) return false;
       return switch (_filter) {
         _FeedFilter.all => true,
         _FeedFilter.friends => !m.mine && m.kind != FeedKind.post,
@@ -466,7 +468,7 @@ class _FeedScreenState extends State<FeedScreen> {
     final body = switch (_filter) {
       _FeedFilter.friends =>
         'Add friends over the peer network to see the deals, pools, '
-            'errands and stories they share here.',
+            'errands and posts they share here.',
       _FeedFilter.publicPosts =>
         'Public posts from anyone on BuckMe pop up here for 24 hours. '
             'Write one to get the feed going - no friendship needed.',
@@ -474,8 +476,8 @@ class _FeedScreenState extends State<FeedScreen> {
         'Savings deposits, goal progress, deals, pools and splits '
             'show up here as you use BuckMe.',
       _FeedFilter.all =>
-        'Share a public post or a story, or add friends to fill your feed '
-            'with savings moments and updates.',
+        'Share a public post, or add friends to fill your feed with '
+            'savings moments and updates. Stories live in the tray above.',
     };
     final actions = <Widget>[];
     if (_filter == _FeedFilter.friends) {
@@ -826,9 +828,14 @@ class _MomentCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final name = moment.authorName.trim().isEmpty
+    final rawName = moment.authorName.trim();
+    // The username identifies the card holder, so never show it twice:
+    // when the name already is the handle ("@sam"), the handle chip hides.
+    final handle = moment.handleLabel;
+    final name = rawName.isEmpty
         ? (moment.mine ? 'You' : 'Friend')
-        : moment.authorName.trim();
+        : rawName;
+    final showHandle = handle.isNotEmpty && handle != name;
     final subtitleBits = <String>[
       if (moment.kind == FeedKind.story)
         moment.localOnly ? 'Local only' : 'Public',
@@ -876,11 +883,11 @@ class _MomentCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (moment.handleLabel.isNotEmpty) ...[
+                          if (showHandle) ...[
                             const SizedBox(width: 5),
                             Flexible(
                               child: Text(
-                                moment.handleLabel,
+                                handle,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
