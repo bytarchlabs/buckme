@@ -1,4 +1,4 @@
-import 'dart:io' show File;
+import 'dart:io' show Directory, File;
 
 import 'package:geo_route_finder/geo_route_finder.dart';
 import 'package:latlong2/latlong.dart';
@@ -94,7 +94,7 @@ class _NativeOfflineRouter implements OfflineRouter {
       final dir = await _dir();
       var total = 0;
       await for (final entity in dir.list()) {
-        if (entity is File) total += await entity.length();
+        if (entity is File) total += (await entity.length()).toInt();
       }
       return total;
     } catch (_) {
