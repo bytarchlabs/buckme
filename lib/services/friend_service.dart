@@ -40,9 +40,17 @@ import 'package:buckme_savings/services/route_cache_service.dart';
 
 /// A peer seen on the local network.
 class NearbyFriend {
-  NearbyFriend({required this.peerId, required this.name, required this.seenAt});
+  NearbyFriend({
+    required this.peerId,
+    required this.name,
+    this.username = '',
+    required this.seenAt,
+  });
   final String peerId;
   final String name;
+
+  /// The peer's own username (without @), when they have set one.
+  final String username;
   final DateTime seenAt;
 
   bool get fresh => DateTime.now().difference(seenAt).inSeconds < 30;
@@ -186,17 +194,25 @@ class FriendService {
   String inviteLink() {
     final id = _peerId ?? AppData.instance.peerId;
     final name = Uri.encodeComponent(_myName);
-    return '$inviteScheme://add?id=${Uri.encodeComponent(id)}&name=$name';
+    final handle = Uri.encodeComponent(AppData.instance.userHandle);
+    return '$inviteScheme://add?id=${Uri.encodeComponent(id)}&name=$name'
+        '${handle.isEmpty ? '' : '&handle=$handle'}';
   }
 
-  /// Parses a buckme://add?id=…&name=… link. Returns null when it isn't one.
-  static ({String peerId, String name})? parseInvite(String link) {
+  /// Parses a buckme://add?id=…&name=…&handle=… link. Returns null when it
+  /// isn't one.
+  static ({String peerId, String name, String handle})? parseInvite(
+      String link) {
     try {
       final uri = Uri.parse(link.trim());
       if (uri.scheme != inviteScheme || uri.host != 'add') return null;
       final id = uri.queryParameters['id'] ?? '';
       if (id.isEmpty) return null;
-      return (peerId: id, name: uri.queryParameters['name'] ?? 'Friend');
+      return (
+        peerId: id,
+        name: uri.queryParameters['name'] ?? 'Friend',
+        handle: uri.queryParameters['handle'] ?? '',
+      );
     } catch (_) {
       return null;
     }
@@ -479,9 +495,11 @@ class FriendService {
           break;
         case _Wire.friendRequest:
           final name = map['name']?.toString() ?? 'Friend';
+          final username = map['username']?.toString() ?? '';
           final friend = Friend(
             id: from,
             name: name,
+            username: username,
             peerId: from,
             lastSeen: DateTime.now().millisecondsSinceEpoch,
           );
@@ -491,14 +509,17 @@ class FriendService {
           unawaited(sendTo(from, {
             'type': _Wire.friendAccept,
             'name': _myName,
+            'username': AppData.instance.userHandle,
           }));
         case _Wire.friendAccept:
           final name = map['name']?.toString() ?? 'Friend';
+          final username = map['username']?.toString() ?? '';
           final known = _friendByPeer(from);
           final friend = (known ??
                   Friend(id: from, name: name, peerId: from))
               .copyWith(
             name: known == null ? name : known.name,
+            username: username.isEmpty ? known?.username : username,
             pending: false,
             lastSeen: DateTime.now().millisecondsSinceEpoch,
           );
@@ -663,18 +684,27 @@ class FriendService {
   }
 
   /// Adds a friend by peer id and sends the introduction.
-  Future<bool> addFriend(String peerId, {String? name}) async {
+  Future<bool> addFriend(String peerId, {String? name, String? username}) async {
     if (peerId.trim().isEmpty || peerId == _peerId) return false;
     final ok = await sendTo(peerId.trim(), {
       'type': _Wire.friendRequest,
       'name': _myName,
+      'username': AppData.instance.userHandle,
     });
     if (!ok) return false;
     final existing = _friendByPeer(peerId.trim());
+    final handle =
+        username == null || username.trim().isEmpty ? existing?.username : username;
     _upsertFriend((existing ??
-            Friend(id: peerId.trim(), name: name ?? 'Friend', peerId: peerId.trim()))
+            Friend(
+              id: peerId.trim(),
+              name: name ?? 'Friend',
+              username: username ?? '',
+              peerId: peerId.trim(),
+            ))
         .copyWith(
       name: name ?? existing?.name,
+      username: handle,
       pending: existing?.pending ?? true,
       lastSeen: DateTime.now().millisecondsSinceEpoch,
     ));
@@ -1749,7 +1779,7 @@ class FriendService {
     for (final f in picked) {
       shares.add(SplitShare(
         peerId: f.peerId,
-        name: f.name.trim().isEmpty ? 'Friend' : f.name.trim(),
+        name: f.handle.isEmpty ? f.name.trim() : f.handle,
         amount: nextCents() / 100,
       ));
     }
@@ -2187,20 +2217,26 @@ class FriendService {
       'battery': battery,
       'charging': charging,
       'no_streak': NoSpendService.instance.currentStreak,
+      'username': AppData.instance.userHandle,
     };
+  }
+
+  /// Sends our presence right away (e.g. after changing our username).
+  Future<void> publishPresence() async {
+    final status = await _myPresence();
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.presence, ...status}));
+      } catch (_) {}
+    }
   }
 
   /// Sends our presence to every connected friend every 30 s and marks
   /// friends we haven't heard from recently as offline.
   void _startHeartbeat() {
     _heartbeatTimer ??= Timer.periodic(const Duration(seconds: 30), (_) async {
-      final status = await _myPresence();
-      for (final conn in _connections.values) {
-        if (!conn.isOpen) continue;
-        try {
-          conn.send(jsonEncode({'type': _Wire.presence, ...status}));
-        } catch (_) {}
-      }
+      await publishPresence();
       // Keep the group's meetup ETAs fresh while a pin is active.
       unawaited(publishMyEta());
       // Same for event rooms: share our live pin every 30 s.
@@ -2236,6 +2272,12 @@ class FriendService {
       charging: map['charging'] as bool? ?? false,
       noSpendStreak: rawStreak < 0 ? 0 : rawStreak,
     );
+    // Pick up a username that changed since we added them.
+    final handle = map['username']?.toString() ?? '';
+    final known = _friendByPeer(peerId);
+    if (known != null && handle.isNotEmpty && handle != known.username) {
+      _upsertFriend(known.copyWith(username: handle));
+    }
     _presenceController.add(presenceNow);
   }
 
@@ -2264,6 +2306,7 @@ class FriendService {
             _nearby[id] = NearbyFriend(
               peerId: id,
               name: msg['name']?.toString() ?? 'BuckMe user',
+              username: msg['username']?.toString() ?? '',
               seenAt: DateTime.now(),
             );
             _nearbyController.add(nearbyNow);
@@ -2278,7 +2321,11 @@ class FriendService {
       void announce() {
         final id = _peerId;
         if (id == null) return;
-        final payload = utf8.encode(jsonEncode({'id': id, 'name': _myName}));
+        final payload = utf8.encode(jsonEncode({
+          'id': id,
+          'name': _myName,
+          'username': AppData.instance.userHandle,
+        }));
         for (final target in _broadcastTargets()) {
           try {
             _beacon!.send(payload, target, beaconPort);

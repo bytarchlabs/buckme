@@ -12,6 +12,7 @@ class Friend {
     required this.id,
     required this.name,
     required this.peerId,
+    this.username = '',
     this.lastSeen,
     this.pending = false,
   });
@@ -19,6 +20,10 @@ class Friend {
   /// Stable local id (uuid or the peer id itself).
   final String id;
   final String name;
+
+  /// The friend's own username (without the leading @), shared over the peer
+  /// network. Empty when they haven't set one.
+  final String username;
 
   /// The friend's peer id on the signaling network.
   final String peerId;
@@ -29,9 +34,35 @@ class Friend {
   /// True when the friend hasn't accepted / connected yet.
   final bool pending;
 
-  Friend copyWith({String? name, int? lastSeen, bool? pending}) => Friend(
+  /// "@name" when a username is set, otherwise the plain name.
+  String get displayName {
+    if (handle.isNotEmpty) return handle;
+    final n = name.trim();
+    return n.isEmpty ? 'Friend' : n;
+  }
+
+  /// "@name" when set, else empty.
+  String get handle {
+    final h = username.trim();
+    return h.isEmpty ? '' : '@$h';
+  }
+
+  /// "Maria @maria.b" (or just the name when there is no username).
+  String get fullLabel {
+    final n = name.trim().isEmpty ? 'Friend' : name.trim();
+    return handle.isEmpty ? n : '$n $handle';
+  }
+
+  Friend copyWith({
+    String? name,
+    String? username,
+    int? lastSeen,
+    bool? pending,
+  }) =>
+      Friend(
         id: id,
         name: name ?? this.name,
+        username: username ?? this.username,
         peerId: peerId,
         lastSeen: lastSeen ?? this.lastSeen,
         pending: pending ?? this.pending,
@@ -40,6 +71,7 @@ class Friend {
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
+        'username': username,
         'peer_id': peerId,
         'last_seen': lastSeen,
         'pending': pending,
@@ -48,6 +80,7 @@ class Friend {
   factory Friend.fromJson(Map<String, dynamic> j) => Friend(
         id: j['id']?.toString() ?? '',
         name: j['name']?.toString() ?? '',
+        username: j['username']?.toString() ?? '',
         peerId: j['peer_id']?.toString() ?? '',
         lastSeen: (j['last_seen'] as num?)?.toInt(),
         pending: j['pending'] as bool? ?? false,

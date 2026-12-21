@@ -14,6 +14,7 @@ import 'package:buckme_savings/services/story_image.dart';
 import 'package:buckme_savings/services/story_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/username_dialog.dart';
 
 /// Friends over the peer network, with the stories they share at places
 /// (ATMs, terminals).
@@ -21,7 +22,7 @@ class FriendsScreen extends StatefulWidget {
   const FriendsScreen({super.key, this.invite});
 
   /// Invite from a buckme://add link or QR code, handled on open.
-  final ({String peerId, String name})? invite;
+  final ({String peerId, String name, String handle})? invite;
 
   @override
   State<FriendsScreen> createState() => _FriendsScreenState();
@@ -66,7 +67,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
     if (invite != null) {
       // After the first frame: the screen isn't interactive yet in init.
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _confirmInvite(invite.peerId, invite.name);
+        _confirmInvite(invite.peerId, invite.name, invite.handle);
       });
     }
   }
@@ -111,6 +112,19 @@ class _FriendsScreenState extends State<FriendsScreen> {
     if (id == null) return;
     await Clipboard.setData(ClipboardData(text: id));
     if (mounted) AppToast.success(context, 'Your friend code copied');
+  }
+
+  /// Edits the handle friends see next to our name.
+  Future<void> _editUsername() async {
+    final v = await showUsernameDialog(context);
+    if (v == null || !mounted) return;
+    await AppData.instance.setUserHandle(v);
+    // Share the new handle with friends right away.
+    unawaited(FriendService.instance.publishPresence());
+    if (mounted) {
+      setState(() {});
+      AppToast.success(context, 'You are @$v');
+    }
   }
 
   Future<void> _shareInvite() async {
@@ -194,14 +208,15 @@ class _FriendsScreenState extends State<FriendsScreen> {
   }
 
   /// Asks before adding a friend from an invite link.
-  Future<void> _confirmInvite(String peerId, String name) async {
+  Future<void> _confirmInvite(String peerId, String name, String handle) async {
+    final label = handle.trim().isEmpty ? name : '@${handle.trim()}';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.card,
         title: const Text('Add friend?',
             style: TextStyle(color: AppTheme.textDark)),
-        content: Text('$name wants to be your friend on BuckMe.',
+        content: Text('$label wants to be your friend on BuckMe.',
             style: const TextStyle(color: AppTheme.textMuted)),
         actions: [
           TextButton(
@@ -213,11 +228,11 @@ class _FriendsScreenState extends State<FriendsScreen> {
         ],
       ),
     );
-    if (ok == true) await _add(peerId, name: name);
+    if (ok == true) await _add(peerId, name: name, username: handle);
   }
 
-  Future<void> _add(String peerId, {String? name}) async {
-    final ok = await _svc.addFriend(peerId, name: name);
+  Future<void> _add(String peerId, {String? name, String? username}) async {
+    final ok = await _svc.addFriend(peerId, name: name, username: username);
     if (!mounted) return;
     if (ok) {
       AppToast.success(context, 'Friend request sent');
@@ -231,9 +246,9 @@ class _FriendsScreenState extends State<FriendsScreen> {
     final sent = await _svc.nudge(f.peerId);
     if (!mounted) return;
     if (sent) {
-      AppToast.success(context, 'Nudged ${f.name}');
+      AppToast.success(context, 'Nudged ${f.displayName}');
     } else {
-      AppToast.warning(context, '${f.name} isn\'t reachable right now');
+      AppToast.warning(context, '${f.displayName} isn\'t reachable right now');
     }
   }
 
@@ -343,6 +358,22 @@ class _FriendsScreenState extends State<FriendsScreen> {
               SelectableText(_svc.peerId!,
                   style: const TextStyle(
                       color: AppTheme.primary, fontSize: 12)),
+            const SizedBox(height: 8),
+            _row(
+              leading: const Icon(Icons.alternate_email,
+                  color: AppTheme.savings, size: 18),
+              title: AppData.instance.userHandle.isEmpty
+                  ? 'Pick your username'
+                  : '@${AppData.instance.userHandle}',
+              subtitle: 'Friends see this next to your name',
+              trailing: TextButton(
+                onPressed: _editUsername,
+                child: Text(
+                  AppData.instance.userHandle.isEmpty ? 'Set' : 'Change',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ),
             if (_svc.relayLoaded && _svc.relayPending > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
@@ -407,10 +438,13 @@ class _FriendsScreenState extends State<FriendsScreen> {
                 _row(
                   leading: const Icon(Icons.wifi_tethering,
                       color: AppTheme.savings, size: 18),
-                  title: n.name,
+                  title: n.username.trim().isEmpty
+                      ? n.name
+                      : '@${n.username.trim()}',
                   subtitle: n.peerId,
                   trailing: TextButton(
-                    onPressed: () => _add(n.peerId, name: n.name),
+                    onPressed: () => _add(n.peerId,
+                        name: n.name, username: n.username),
                     child: const Text('Add'),
                   ),
                 ),
@@ -446,7 +480,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                         ),
                     ],
                   ),
-                  title: f.name,
+                  title: f.fullLabel,
                   subtitle: _presenceLine(f),
                   trailing: Row(
                     mainAxisSize: MainAxisSize.min,

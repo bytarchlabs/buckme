@@ -64,6 +64,7 @@ class BackupService {
       'exportedAt': DateTime.now().toIso8601String(),
       'bank': data.bank,
       'userName': data.userName,
+      'userHandle': data.userHandle,
       'accountNumber': data.accountNumber,
       'checkingBalance': data.checkingBalance,
       'savingsBalance': data.savingsBalance,
@@ -138,6 +139,7 @@ class BackupService {
 
     await data.setBank(decoded['bank']?.toString() ?? '');
     await data.setUserName(decoded['userName']?.toString() ?? 'User');
+    await data.setUserHandle(decoded['userHandle']?.toString() ?? '');
     await data.setAccountNumber(decoded['accountNumber']?.toString() ?? '');
     await data.setCheckingBalance((decoded['checkingBalance'] as num?)?.toDouble() ?? 0.0);
     await data.setSavingsBalance((decoded['savingsBalance'] as num?)?.toDouble() ?? 0.0);

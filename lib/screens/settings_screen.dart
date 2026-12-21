@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -5,9 +7,11 @@ import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
+import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/bus_reminder_service.dart';
 import 'package:buckme_savings/services/receipt_store.dart';
+import 'package:buckme_savings/widgets/username_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -84,6 +88,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: Icons.person,
               title: 'Cardholder',
               trailing: Text(data.bank.isEmpty ? 'USER' : data.bank.toUpperCase(), style: const TextStyle(color: AppTheme.textMuted)),
+            ),
+            _Tile(
+              icon: Icons.alternate_email,
+              title: 'Username',
+              trailing: Text(
+                data.userHandle.isEmpty ? 'Not set' : '@${data.userHandle}',
+                style: TextStyle(
+                    color: data.userHandle.isEmpty
+                        ? AppTheme.textMuted
+                        : AppTheme.savings),
+              ),
+              onTap: () => _editUsername(context, data),
             ),
             const SizedBox(height: 8),
             _Section(title: 'Preferences'),
@@ -562,6 +578,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _modelError = e.toString().replaceFirst('Exception: ', '');
       });
     });
+  }
+
+  /// Edits the user's handle, the @name friends see for them.
+  Future<void> _editUsername(BuildContext context, AppData data) async {
+    final v = await showUsernameDialog(context);
+    if (v == null || !context.mounted) return;
+    await data.setUserHandle(v);
+    // Share the new handle with friends right away.
+    unawaited(FriendService.instance.publishPresence());
+    if (context.mounted) AppToast.success(context, 'You are @$v');
   }
 
   Future<void> _configurePin(BuildContext context, AppData data) async {

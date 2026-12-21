@@ -172,7 +172,11 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                         for (final f in friends)
                           FilterChip(
                             label: Text(
-                              f.name.trim().isEmpty ? 'Friend' : f.name.trim(),
+                              f.handle.isNotEmpty
+                                  ? f.handle
+                                  : (f.name.trim().isEmpty
+                                      ? 'Friend'
+                                      : f.name.trim()),
                               style: TextStyle(
                                 fontSize: 11,
                                 color: selected.contains(f.peerId)

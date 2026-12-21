@@ -220,8 +220,10 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/friends':
             page = FriendsScreen(
-              invite: settings.arguments is ({String peerId, String name})
-                  ? settings.arguments as ({String peerId, String name})
+              invite: settings.arguments
+                      is ({String peerId, String name, String handle})
+                  ? settings.arguments
+                      as ({String peerId, String name, String handle})
                   : null,
             );
             break;

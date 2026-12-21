@@ -58,7 +58,7 @@ class _SouSouScreenState extends State<SouSouScreen> {
     var error = '';
     final friendNames = <String>[];
     for (final f in AppData.instance.friends) {
-      final n = f.name.trim();
+      final n = f.handle.isNotEmpty ? f.handle : f.name.trim();
       if (n.isNotEmpty && !friendNames.contains(n)) friendNames.add(n);
     }
     const periodLabels = ['Weekly', 'Every 2 weeks', 'Monthly'];

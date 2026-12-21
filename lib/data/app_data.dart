@@ -37,6 +37,7 @@ class AppData extends ChangeNotifier {
   // ---- cached values ----
   String _bank = '';
   String _userName = 'User';
+  String _userHandle = '';
   String _accountNumber = '';
 
   double _checkingBalance = 0.0;
@@ -235,6 +236,7 @@ class AppData extends ChangeNotifier {
   void _loadAll() {
     _bank = _prefs!.getString('bank_name') ?? '';
     _userName = _prefs!.getString('user_name') ?? 'User';
+    _userHandle = _prefs!.getString('user_handle') ?? '';
     _accountNumber = _prefs!.getString('account_number') ?? '';
 
     _checkingBalance = (_prefs!.getDouble('checking_balance') ?? 0.0);
@@ -320,6 +322,23 @@ class AppData extends ChangeNotifier {
     _userName = v;
     await _prefs!.setString('user_name', v);
     notifyListeners();
+  }
+
+  /// The user's own handle (without @), shown to friends. Empty = none yet.
+  String get userHandle => _userHandle;
+
+  Future<void> setUserHandle(String v) async {
+    _userHandle = normalizeHandle(v);
+    await _prefs!.setString('user_handle', _userHandle);
+    notifyListeners();
+  }
+
+  /// Lowercases a handle and strips @ / spaces so it is safe to share.
+  static String normalizeHandle(String raw) {
+    var h = raw.trim().toLowerCase();
+    if (h.startsWith('@')) h = h.substring(1);
+    h = h.replaceAll(RegExp(r'[^a-z0-9._-]'), '');
+    return h.length > 20 ? h.substring(0, 20) : h;
   }
 
   Future<void> setAccountNumber(String v) async {
@@ -721,6 +740,7 @@ class AppData extends ChangeNotifier {
   Future<void> clearAll() async {
     _bank = '';
     _userName = 'User';
+    _userHandle = '';
     _accountNumber = '';
     _checkingBalance = 0.0;
     _savingsBalance = 0.0;
