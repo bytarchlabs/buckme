@@ -14,10 +14,11 @@ import 'package:buckme_savings/services/story_image.dart';
 import 'package:buckme_savings/services/tip_store.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/post_composer.dart';
 import 'package:buckme_savings/widgets/story_composer.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 
-enum _FeedFilter { all, friends, money }
+enum _FeedFilter { all, friends, publicPosts, money }
 
 /// Instagram-style home feed: stories at the top, then a stream of money
 /// moments from the user's own data and friends' shared updates.
@@ -45,6 +46,7 @@ class _FeedScreenState extends State<FeedScreen> {
     final svc = FriendService.instance;
     _subs.add(svc.friendUpdates.listen((_) => _bump()));
     _subs.add(svc.incomingStories.listen((_) => _bump()));
+    _subs.add(svc.incomingPosts.listen((_) => _bump()));
     _subs.add(svc.cheerUpdates.listen((_) => _bump()));
     // Keeps "5m" age labels and expired stories fresh while the tab is open.
     _clock = Timer.periodic(const Duration(minutes: 1), (_) => _bump());
@@ -81,18 +83,28 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   Future<void> _share(FeedMoment m) async {
+    final isPost = m.kind == FeedKind.post;
+    final title = m.title.trim();
     final bits = <String>[
-      if (m.mine) 'My BuckMe moment' else '${m.authorName} on BuckMe',
-      m.title,
+      if (isPost)
+        m.mine
+            ? 'My public BuckMe post'
+            : '${m.authorLabel} on BuckMe'
+      else
+        m.mine
+            ? 'My BuckMe moment'
+            : '${m.authorName} on BuckMe',
+      if (title.isNotEmpty) title,
       if (m.body.trim().isNotEmpty) m.body.trim(),
-      if (m.badge.trim().isNotEmpty && m.badge.trim() != m.title.trim())
-        m.badge.trim(),
+      if (m.badge.trim().isNotEmpty && m.badge.trim() != title) m.badge.trim(),
       if (m.place.trim().isNotEmpty) m.place.trim(),
     ];
     try {
       await SharePlus.instance.share(ShareParams(
         text: bits.join('\n'),
-        subject: m.mine ? 'My BuckMe moment' : 'BuckMe moment',
+        subject: isPost
+            ? (m.mine ? 'My BuckMe post' : 'BuckMe post')
+            : (m.mine ? 'My BuckMe moment' : 'BuckMe moment'),
       ));
     } catch (_) {
       if (mounted) AppToast.info(context, 'Sharing is not available');
@@ -100,13 +112,36 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   void _open(FeedMoment m) {
+    if (m.kind == FeedKind.post) {
+      Navigator.pushNamed(context, '/post-viewer', arguments: m);
+      return;
+    }
     final route = m.route;
     if (route == null || route.isEmpty) return;
     Navigator.pushNamed(context, route, arguments: m.routeArgs);
   }
 
-  Future<void> _compose() async {
+  Future<void> _showCreateSheet() async {
+    final choice = await showModalBottomSheet<_CreateChoice>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const _CreateSheet(),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == _CreateChoice.story) {
+      await _composeStory();
+    } else {
+      await _composePost();
+    }
+  }
+
+  Future<void> _composeStory() async {
     await showStoryComposerHere(context);
+    _bump();
+  }
+
+  Future<void> _composePost() async {
+    await showPostComposer(context);
     _bump();
   }
 
@@ -140,7 +175,8 @@ class _FeedScreenState extends State<FeedScreen> {
     final filtered = moments.where((m) {
       return switch (_filter) {
         _FeedFilter.all => true,
-        _FeedFilter.friends => !m.mine,
+        _FeedFilter.friends => !m.mine && m.kind != FeedKind.post,
+        _FeedFilter.publicPosts => m.kind == FeedKind.post,
         _FeedFilter.money => m.isMoney,
       };
     }).toList();
@@ -215,8 +251,8 @@ class _FeedScreenState extends State<FeedScreen> {
           ),
           const Spacer(),
           IconButton(
-            onPressed: _compose,
-            tooltip: 'Share a story',
+            onPressed: _showCreateSheet,
+            tooltip: 'Create story or post',
             icon: const Icon(Icons.add_circle_outline_rounded,
                 color: AppTheme.textDark, size: 26),
           ),
@@ -269,7 +305,7 @@ class _FeedScreenState extends State<FeedScreen> {
               ring: true,
             ),
       onTap: mine == null
-          ? _compose
+          ? _composeStory
           : () => Navigator.pushNamed(context, '/story-viewer',
               arguments: 'me'),
     ));
@@ -343,12 +379,16 @@ class _FeedScreenState extends State<FeedScreen> {
                     size: 15,
                     color: selected ? Colors.white : AppTheme.textMuted),
                 const SizedBox(width: 5),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: selected ? Colors.white : AppTheme.textMuted,
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? Colors.white : AppTheme.textMuted,
+                    ),
                   ),
                 ),
               ],
@@ -364,6 +404,7 @@ class _FeedScreenState extends State<FeedScreen> {
         children: [
           chip('All', Icons.grid_view_rounded, _FeedFilter.all),
           chip('Friends', Icons.people_outline_rounded, _FeedFilter.friends),
+          chip('Public', Icons.public_rounded, _FeedFilter.publicPosts),
           chip('Money', Icons.savings_outlined, _FeedFilter.money),
         ],
       ),
@@ -373,6 +414,7 @@ class _FeedScreenState extends State<FeedScreen> {
   Widget _emptyState() {
     final title = switch (_filter) {
       _FeedFilter.friends => 'No friend moments yet',
+      _FeedFilter.publicPosts => 'No public posts yet',
       _FeedFilter.money => 'No money moments yet',
       _FeedFilter.all => 'Your feed is quiet',
     };
@@ -380,12 +422,15 @@ class _FeedScreenState extends State<FeedScreen> {
       _FeedFilter.friends =>
         'Add friends over the peer network to see the deals, pools, '
             'errands and stories they share here.',
+      _FeedFilter.publicPosts =>
+        'Public posts from anyone on BuckMe pop up here for 24 hours. '
+            'Write one to get the feed going - no friendship needed.',
       _FeedFilter.money =>
         'Savings deposits, goal progress, deals, pools and splits '
             'show up here as you use BuckMe.',
       _FeedFilter.all =>
-        'Share a story or add friends to fill your feed with savings '
-            'moments and updates.',
+        'Share a public post or a story, or add friends to fill your feed '
+            'with savings moments and updates.',
     };
     final actions = <Widget>[];
     if (_filter == _FeedFilter.friends) {
@@ -393,6 +438,13 @@ class _FeedScreenState extends State<FeedScreen> {
         onPressed: _openFriends,
         icon: const Icon(Icons.person_add_alt_1, size: 17),
         label: const Text('Find friends'),
+        style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+      ));
+    } else if (_filter == _FeedFilter.publicPosts) {
+      actions.add(FilledButton.icon(
+        onPressed: _composePost,
+        icon: const Icon(Icons.public_rounded, size: 17),
+        label: const Text('Write a public post'),
         style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
       ));
     } else if (_filter == _FeedFilter.money) {
@@ -407,9 +459,9 @@ class _FeedScreenState extends State<FeedScreen> {
       }
     } else {
       actions.add(FilledButton.icon(
-        onPressed: _compose,
-        icon: const Icon(Icons.add_a_photo_outlined, size: 17),
-        label: const Text('Share a story'),
+        onPressed: _showCreateSheet,
+        icon: const Icon(Icons.add_circle_outline_rounded, size: 17),
+        label: const Text('Share a post or story'),
         style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
       ));
       actions.add(const SizedBox(height: 8));
@@ -459,6 +511,152 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 }
 
+enum _CreateChoice { story, post }
+
+class _CreateSheet extends StatelessWidget {
+  const _CreateSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.of(context).padding.bottom;
+    return Container(
+      padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottom),
+      decoration: const BoxDecoration(
+        color: AppTheme.bg,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppTheme.locked,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Text(
+            'Create',
+            style: TextStyle(
+              color: AppTheme.textDark,
+              fontSize: 17,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 2),
+          const Text(
+            'Stories and posts both disappear after 24 hours.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+          ),
+          const SizedBox(height: 14),
+          _CreateOption(
+            icon: Icons.auto_stories_rounded,
+            colors: const [Color(0xFF7C3AED), Color(0xFFDB2777)],
+            title: 'Story',
+            subtitle: 'Add a photo or note at a place. Shared with friends '
+                'for 24 hours.',
+            onTap: () => Navigator.pop(context, _CreateChoice.story),
+          ),
+          const SizedBox(height: 10),
+          _CreateOption(
+            icon: Icons.public_rounded,
+            colors: const [Color(0xFF0284C7), Color(0xFF3730A3)],
+            title: 'Public post',
+            subtitle: 'Share text or a photo with everyone on BuckMe. Public '
+                '- no friendship needed - and live for 24 hours.',
+            onTap: () => Navigator.pop(context, _CreateChoice.post),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CreateOption extends StatelessWidget {
+  const _CreateOption({
+    required this.icon,
+    required this.colors,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final List<Color> colors;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppTheme.card.withValues(alpha: 0.8),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: colors,
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: Colors.white, size: 23),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(
+                        color: AppTheme.textMuted,
+                        fontSize: 11.5,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 4),
+              const Icon(Icons.chevron_right_rounded,
+                  color: AppTheme.textMuted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _StoryTile extends StatelessWidget {
   const _StoryTile({
     required this.label,
@@ -502,6 +700,7 @@ class _StoryTile extends StatelessWidget {
 
 String _kindLabel(FeedKind kind) => switch (kind) {
       FeedKind.story => 'Story',
+      FeedKind.post => 'Post',
       FeedKind.saving => 'Savings',
       FeedKind.goal => 'Savings goal',
       FeedKind.streak => 'Saving streak',
@@ -518,6 +717,7 @@ String _kindLabel(FeedKind kind) => switch (kind) {
 
 IconData _kindIcon(FeedKind kind) => switch (kind) {
       FeedKind.story => Icons.auto_stories_rounded,
+      FeedKind.post => Icons.public_rounded,
       FeedKind.saving => Icons.savings_rounded,
       FeedKind.goal => Icons.flag_rounded,
       FeedKind.streak => Icons.local_fire_department_rounded,
@@ -534,6 +734,7 @@ IconData _kindIcon(FeedKind kind) => switch (kind) {
 
 List<Color> _kindGradient(FeedKind kind) => switch (kind) {
       FeedKind.story => const [Color(0xFF7C3AED), Color(0xFFDB2777)],
+      FeedKind.post => const [Color(0xFF0284C7), Color(0xFF3730A3)],
       FeedKind.saving => const [Color(0xFF15803D), Color(0xFF065F46)],
       FeedKind.goal => const [Color(0xFF7C3AED), Color(0xFF4C1D95)],
       FeedKind.streak => const [Color(0xFFB45309), Color(0xFF7C2D12)],
@@ -731,6 +932,7 @@ class _MomentCard extends StatelessWidget {
                 const Spacer(),
                 if (moment.badge.isNotEmpty &&
                     moment.kind != FeedKind.story &&
+                    moment.kind != FeedKind.post &&
                     moment.kind != FeedKind.goal &&
                     moment.kind != FeedKind.streak &&
                     moment.kind != FeedKind.noSpend)
@@ -755,71 +957,123 @@ class _MomentCard extends StatelessWidget {
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: moment.mine ? 'You' : name,
-                        style: const TextStyle(
-                          color: AppTheme.textDark,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      TextSpan(
-                        text: '  ${moment.title}',
-                        style: const TextStyle(
-                          color: AppTheme.textDark,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+          if (moment.kind == FeedKind.post && moment.title.trim().isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: Text(
+                moment.title.trim(),
+                maxLines: 8,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppTheme.textDark,
+                  fontSize: 13.5,
+                  height: 1.35,
                 ),
-                if (moment.body.trim().isNotEmpty) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    moment.body.trim(),
+              ),
+            )
+          else if (moment.kind == FeedKind.post)
+            const SizedBox(height: 10)
+          else
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: moment.mine ? 'You' : name,
+                          style: const TextStyle(
+                            color: AppTheme.textDark,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        TextSpan(
+                          text: '  ${moment.title}',
+                          style: const TextStyle(
+                            color: AppTheme.textDark,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 12.5,
-                      height: 1.3,
-                    ),
                   ),
+                  if (moment.body.trim().isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      moment.body.trim(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppTheme.textMuted,
+                        fontSize: 12.5,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
-          ),
         ],
       ),
     );
   }
 
   Widget _visual() {
-    final photo = moment.kind == FeedKind.story ? _photo() : null;
+    final isPost = moment.kind == FeedKind.post;
+    final photo =
+        (moment.kind == FeedKind.story || isPost) ? _photo() : null;
     if (photo != null) {
       return SizedBox(
-        height: 230,
+        height: isPost ? 270 : 230,
         width: double.infinity,
         child: Image.memory(
           photo,
           fit: BoxFit.cover,
           gaplessPlayback: true,
-          errorBuilder: (_, __, ___) => _banner(),
+          errorBuilder: (_, __, ___) =>
+              isPost ? _postPhotoFallback() : _banner(),
         ),
       );
     }
+    if (isPost) return const SizedBox.shrink();
     return _banner();
+  }
+
+  Widget _postPhotoFallback() {
+    final colors = _kindGradient(FeedKind.post);
+    return Container(
+      height: 140,
+      width: double.infinity,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          colors: colors,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: const Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.public_rounded, color: Colors.white, size: 30),
+          SizedBox(height: 6),
+          Text(
+            'Public post photo',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _banner() {

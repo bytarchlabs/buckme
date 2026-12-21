@@ -29,6 +29,7 @@ import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/meetup.dart';
+import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/models/presence.dart';
 import 'package:buckme_savings/models/receipt_split.dart';
 import 'package:buckme_savings/models/relay.dart';
@@ -62,6 +63,7 @@ class _Wire {
   static const friendRequest = 'friend_request';
   static const friendAccept = 'friend_accept';
   static const story = 'story';
+  static const post = 'post';
   static const presence = 'presence';
   static const nudge = 'nudge';
   static const meetup = 'meetup';
@@ -147,6 +149,10 @@ class FriendService {
   final _nearbyController =
       StreamController<List<NearbyFriend>>.broadcast();
   final _storyController = StreamController<Story>.broadcast();
+  /// Public posts received from any peer (friend or not) or via the relay.
+  final _postController = StreamController<Post>.broadcast();
+  /// Post ids already handled this run, so direct + relayed copies alert once.
+  final Set<String> _postsSeen = {};
   final _friendController = StreamController<Friend>.broadcast();
   final _presenceController =
       StreamController<Map<String, FriendPresence>>.broadcast();
@@ -181,6 +187,9 @@ class FriendService {
 
   /// Stories friends sent us.
   Stream<Story> get incomingStories => _storyController.stream;
+
+  /// Public posts received from any phone (no friendship needed).
+  Stream<Post> get incomingPosts => _postController.stream;
 
   /// Friends that were added/updated by an incoming message.
   Stream<Friend> get friendUpdates => _friendController.stream;
@@ -435,6 +444,8 @@ class FriendService {
       _connections[conn.peerId] = conn;
       _markOnline(conn.peerId);
       _pushSplitsTo(conn.peerId);
+      // Hand cached gossip (including public posts) to peers that reach us.
+      unawaited(_ensureRelayLoaded().then((_) => _forwardRelay()));
     });
   }
 
@@ -548,6 +559,14 @@ class FriendService {
               _upsertFriend(known.copyWith(
                   lastSeen: DateTime.now().millisecondsSinceEpoch));
             }
+          }
+        case _Wire.post:
+          final json = map['post'];
+          if (json is Map) {
+            unawaited(_applyIncomingPost(
+              Post.fromJson(Map<String, dynamic>.from(json)),
+              from: from,
+            ));
           }
         case _Wire.meetup:
           final pin = MeetupPin.fromJson(map);
@@ -738,6 +757,61 @@ class FriendService {
     // Also gossip it, so friends who are offline now get it later.
     await _relayMessage({'type': 'story', 'story': story.toJson()});
     return sent;
+  }
+
+  /// Shares a public [post] with everyone reachable: open connections, saved
+  /// friends and nearby phones (no friendship required). It also enters the
+  /// gossip relay so any connected peer keeps passing it along.
+  ///
+  /// Returns how many phones received it directly. The post is queued for the
+  /// relay either way, so offline peers pick it up when they reconnect.
+  Future<int> sharePost(Post post) async {
+    _postsSeen.add(post.id);
+    final myId = _peerId ?? AppData.instance.peerId;
+    final message = {'type': _Wire.post, 'post': post.toJson()};
+    final encoded = jsonEncode(message);
+
+    // Gossip first: open peers get it immediately and forward it onward.
+    await _relayMessage({'type': 'post', 'post': post.toJson()});
+
+    final sentTo = <String>{};
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      final peerId = conn.peerId;
+      if (peerId.isEmpty || peerId == myId) continue;
+      try {
+        conn.send(encoded);
+        sentTo.add(peerId);
+      } catch (_) {}
+    }
+
+    // Reach friends and nearby phones that aren't connected yet. None of
+    // this requires a friendship on the receiving side.
+    final targets = <String>{};
+    for (final friend in AppData.instance.friends) {
+      if (friend.pending) continue;
+      final peerId = friend.peerId.trim();
+      if (peerId.isNotEmpty && peerId != myId) targets.add(peerId);
+    }
+    for (final nearby in nearbyNow) {
+      final peerId = nearby.peerId.trim();
+      if (peerId.isNotEmpty && peerId != myId) targets.add(peerId);
+    }
+    targets.removeAll(sentTo);
+    if (targets.isNotEmpty) {
+      final delivered = await Future.wait(targets.map((peerId) async {
+        try {
+          final conn = await connect(peerId);
+          if (conn == null || !conn.isOpen) return null;
+          conn.send(encoded);
+          return peerId;
+        } catch (_) {
+          return null;
+        }
+      }));
+      sentTo.addAll(delivered.whereType<String>());
+    }
+    return sentTo.length;
   }
 
   // ---- event rooms ----
@@ -2118,6 +2192,78 @@ class FriendService {
     ));
   }
 
+  // ---- public posts ----
+
+  /// Rejects oversized photos from untrusted peers (a degraded photo is tens
+  /// of KB; anything near this limit is not a normal post).
+  static const int _maxPostImageChars = 400000;
+
+  static String _cleanPostHandle(String raw) =>
+      raw.trim().replaceFirst(RegExp(r'^@+'), '');
+
+  Future<void> _saveIncomingPost(Post post) async {
+    final list = List<Post>.from(AppData.instance.allPosts)
+      ..removeWhere((p) => p.id == post.id)
+      ..insert(0, post.copyWith(mine: false));
+    await AppData.instance.setPosts(list);
+  }
+
+  /// Validates and saves a public post from any peer (friends and strangers
+  /// alike). Public posts never create a friend entry.
+  Future<void> _applyIncomingPost(Post incoming, {String? from}) async {
+    final postId = incoming.id.trim();
+    if (postId.isEmpty) return;
+    final myId = _peerId ?? AppData.instance.peerId;
+    final authorPeer = incoming.authorPeerId.trim().isNotEmpty
+        ? incoming.authorPeerId.trim()
+        : (from ?? '');
+    if ((myId.isNotEmpty && authorPeer == myId) ||
+        (from != null && myId.isNotEmpty && from == myId)) {
+      return;
+    }
+    if (_postsSeen.contains(postId) ||
+        AppData.instance.allPosts.any((p) => p.id == postId)) {
+      _postsSeen.add(postId);
+      return;
+    }
+    var image = incoming.imageBase64;
+    if (image != null && (image.isEmpty || image.length > _maxPostImageChars)) {
+      image = null;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final rawName = incoming.author.trim();
+    final rawHandle = _cleanPostHandle(incoming.authorHandle);
+    final clean = Post(
+      id: postId,
+      author: rawName.length > 60 ? rawName.substring(0, 60) : rawName,
+      authorHandle:
+          rawHandle.length > 30 ? rawHandle.substring(0, 30) : rawHandle,
+      authorPeerId: authorPeer,
+      text: incoming.text.trim(),
+      timestamp: incoming.timestamp > now + 300000 ? now : incoming.timestamp,
+      imageBase64: image,
+    );
+    if (!clean.isValid || !clean.isLive) return;
+    _postsSeen.add(postId);
+    await _saveIncomingPost(clean);
+    if (_postController.isClosed) return;
+    _postController.add(clean);
+    final handle = clean.authorHandle;
+    final name = clean.author.trim();
+    final who = handle.isNotEmpty
+        ? '@$handle'
+        : name.isNotEmpty
+            ? name
+            : 'Someone';
+    final flat = clean.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    final preview = flat.isEmpty ? 'Shared a photo' : flat;
+    unawaited(NotificationService.instance.show(
+      title: '$who posted publicly',
+      body: preview.length > 90 ? '${preview.substring(0, 90)}…' : preview,
+      id: 'post-$postId'.hashCode.remainder(100000),
+    ));
+  }
+
   // ---- gossip relay ----
 
   /// Ids keep being remembered for [RelayEnvelope.lifetime], then drop off.
@@ -2187,6 +2333,13 @@ class FriendService {
           final story =
               Story.fromJson(Map<String, dynamic>.from(json)).copyWith(mine: false);
           if (story.isLive) _storyController.add(story);
+        }
+      case 'post':
+        final json = payload['post'];
+        if (json is Map) {
+          unawaited(_applyIncomingPost(
+            Post.fromJson(Map<String, dynamic>.from(json)),
+          ));
         }
       case 'meetup':
         final pin = MeetupPin.fromJson(payload);

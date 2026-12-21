@@ -11,6 +11,7 @@ import 'package:buckme_savings/models/bulk_pool.dart';
 import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/errand.dart';
+import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/event_room.dart';
@@ -76,6 +77,7 @@ class AppData extends ChangeNotifier {
   // ---- friends & stories ----
   List<Friend> _friends = [];
   List<Story> _stories = [];
+  List<Post> _posts = [];
   String _peerId = '';
   MeetupPin? _meetup;
   List<Trail> _trails = [];
@@ -134,6 +136,12 @@ class AppData extends ChangeNotifier {
 
   /// Every stored story, expired ones included (for housekeeping only).
   List<Story> get allStories => _stories;
+
+  /// Public posts still live (younger than 24 hours).
+  List<Post> get posts => _posts.where((p) => p.isLive).toList();
+
+  /// Every stored post, expired ones included (for housekeeping only).
+  List<Post> get allPosts => _posts;
   String get peerId => _peerId;
 
   /// The active meetup pin shared with friends, if any.
@@ -279,6 +287,8 @@ class AppData extends ChangeNotifier {
     final storedStories =
         Story.decode(_prefs!.getString('stories') ?? '');
     _stories = storedStories.where((s) => s.isLive).toList();
+    final storedPosts = Post.decode(_prefs!.getString('posts') ?? '');
+    _posts = storedPosts.where((p) => p.isLive && p.isValid).toList();
     _peerId = _prefs!.getString('peer_id') ?? '';
     _meetup = MeetupPin.decode(_prefs!.getString('meetup') ?? '');
     if (_meetup != null && !_meetup!.isLive) {
@@ -297,9 +307,12 @@ class AppData extends ChangeNotifier {
     _splits = ReceiptSplit.decode(_prefs!.getString('splits') ?? '');
     _cheeredMoments =
         (_prefs!.getStringList('cheered_moments') ?? const <String>[]).toSet();
-    // Persist the purge so expired stories don't come back next launch.
+    // Persist the purge so expired stories/posts don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
+    }
+    if (_posts.length != storedPosts.length) {
+      _prefs!.setString('posts', Post.encode(_posts));
     }
 
     notifyListeners();
@@ -532,6 +545,12 @@ class AppData extends ChangeNotifier {
   Future<void> setStories(List<Story> v) async {
     _stories = v;
     await _prefs!.setString('stories', Story.encode(v));
+    notifyListeners();
+  }
+
+  Future<void> setPosts(List<Post> v) async {
+    _posts = v.where((p) => p.isLive && p.isValid).toList();
+    await _prefs!.setString('posts', Post.encode(_posts));
     notifyListeners();
   }
 
@@ -801,6 +820,7 @@ class AppData extends ChangeNotifier {
     _appPin = '';
     _friends = [];
     _stories = [];
+    _posts = [];
     _peerId = '';
     _meetup = null;
     _trails = [];

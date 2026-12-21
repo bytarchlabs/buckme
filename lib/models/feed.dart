@@ -8,6 +8,7 @@
 /// What kind of moment a feed card shows.
 enum FeedKind {
   story,
+  post,
   saving,
   goal,
   streak,
@@ -68,7 +69,7 @@ class FeedMoment {
   /// Place / store / destination label.
   final String place;
 
-  /// Small JPEG for story moments.
+  /// Small JPEG for story and public post moments.
   final String? imageBase64;
 
   /// Amount in dollars for money moments.

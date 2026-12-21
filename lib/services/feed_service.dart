@@ -23,6 +23,9 @@ class FeedService {
   /// Maximum number of price entries shown as moments.
   static const int maxPrices = 8;
 
+  /// Maximum number of public posts mixed into the feed.
+  static const int maxPosts = 20;
+
   static String _fmt(double v) {
     if (v >= 1000) {
       return v.toStringAsFixed(0).replaceAllMapped(
@@ -143,6 +146,34 @@ class FeedService {
         routeArgs: storyGroupKey(s),
         mine: s.mine || author.mine,
         storyKey: storyGroupKey(s),
+      ));
+    }
+
+    // ---- public posts (24h, no friendship needed) ----
+    final posts = data.posts.toList()
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    for (final p in posts.take(maxPosts)) {
+      if (!p.isLive) continue;
+      final rawName = p.author.trim();
+      final isMine = p.mine || isMinePeer(p.authorPeerId);
+      final author = isMine
+          ? mineAuthor
+          : (
+              name: rawName.isEmpty ? 'BuckMe user' : rawName,
+              handle: _cleanHandle(p.authorHandle),
+              mine: false,
+            );
+      moments.add(FeedMoment(
+        id: 'post-${p.id}',
+        kind: FeedKind.post,
+        createdAt: p.timestamp,
+        title: p.text.trim(),
+        authorPeerId: isMine ? me : p.authorPeerId,
+        authorName: author.name,
+        authorHandle: author.handle,
+        place: 'Public',
+        imageBase64: p.imageBase64,
+        mine: isMine,
       ));
     }
 

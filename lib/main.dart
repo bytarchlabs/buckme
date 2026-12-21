@@ -10,11 +10,13 @@ import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/proximity_alert_service.dart';
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/models/feed.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/screens/splash_screen.dart';
 import 'package:buckme_savings/screens/onboarding_screen.dart';
 import 'package:buckme_savings/screens/home_screen.dart';
 import 'package:buckme_savings/screens/story_viewer_screen.dart';
+import 'package:buckme_savings/screens/post_viewer_screen.dart';
 import 'package:buckme_savings/screens/checking_screen.dart';
 import 'package:buckme_savings/screens/savings_screen.dart';
 import 'package:buckme_savings/screens/buck_yourself_screen.dart';
@@ -160,6 +162,16 @@ class BuckMeApp extends StatelessWidget {
                   : null,
             );
             break;
+          case '/post-viewer': {
+            final arg = settings.arguments;
+            page = arg is FeedMoment
+                ? PostViewerScreen(moment: arg)
+                : const Scaffold(
+                    backgroundColor: AppTheme.bg,
+                    body: SizedBox.shrink(),
+                  );
+            break;
+          }
           case '/checking':
             page = const CheckingScreen();
             break;

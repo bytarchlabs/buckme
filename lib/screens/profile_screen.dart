@@ -13,6 +13,7 @@ import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/story_image.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/post_composer.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 import 'package:buckme_savings/widgets/username_dialog.dart';
 
@@ -31,6 +32,7 @@ class ProfileScreen extends StatefulWidget {
 class _ProfileScreenState extends State<ProfileScreen> {
   StreamSubscription<dynamic>? _friendSub;
   StreamSubscription<dynamic>? _storySub;
+  StreamSubscription<dynamic>? _postSub;
   StreamSubscription<dynamic>? _cheerSub;
 
   @override
@@ -39,6 +41,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final svc = FriendService.instance;
     _friendSub = svc.friendUpdates.listen((_) => _bump());
     _storySub = svc.incomingStories.listen((_) => _bump());
+    _postSub = svc.incomingPosts.listen((_) => _bump());
     _cheerSub = svc.cheerUpdates.listen((_) => _bump());
   }
 
@@ -46,6 +49,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void dispose() {
     _friendSub?.cancel();
     _storySub?.cancel();
+    _postSub?.cancel();
     _cheerSub?.cancel();
     super.dispose();
   }
@@ -80,7 +84,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
+  Future<void> _composePost() async {
+    await showPostComposer(context);
+    _bump();
+  }
+
   void _openMoment(FeedMoment m) {
+    if (m.kind == FeedKind.post) {
+      Navigator.pushNamed(context, '/post-viewer', arguments: m);
+      return;
+    }
     final route = m.route;
     if (route == null || route.isEmpty) return;
     Navigator.pushNamed(context, route, arguments: m.routeArgs);
@@ -277,6 +290,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
               children: [
                 _sectionTitle('Your moments', pad: false),
                 const Spacer(),
+                Tooltip(
+                  message: 'Write a public post lasting 24 hours',
+                  child: TextButton.icon(
+                    onPressed: _composePost,
+                    icon: const Icon(Icons.public_rounded, size: 15),
+                    label: const Text('New post'),
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppTheme.accent,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 32),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
                 Text(
                   '${mine.length}',
                   style: const TextStyle(
@@ -311,8 +343,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                     SizedBox(height: 4),
                     Text(
-                      'Save something or share a story and it will appear in '
-                      'your grid.',
+                      'Save something or share a story or public post and it '
+                      'will appear in your grid.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
                     ),
@@ -449,6 +481,7 @@ class _MomentTile extends StatelessWidget {
 
   static String _kindLabel(FeedKind kind) => switch (kind) {
         FeedKind.story => 'Story',
+        FeedKind.post => 'Public post',
         FeedKind.saving => 'Saved',
         FeedKind.goal => 'Goal',
         FeedKind.streak => 'Streak',
@@ -465,6 +498,7 @@ class _MomentTile extends StatelessWidget {
 
   static IconData _kindIcon(FeedKind kind) => switch (kind) {
         FeedKind.story => Icons.auto_stories_rounded,
+        FeedKind.post => Icons.public_rounded,
         FeedKind.saving => Icons.savings_rounded,
         FeedKind.goal => Icons.flag_rounded,
         FeedKind.streak => Icons.local_fire_department_rounded,
@@ -481,6 +515,7 @@ class _MomentTile extends StatelessWidget {
 
   static List<Color> _kindGradient(FeedKind kind) => switch (kind) {
         FeedKind.story => const [Color(0xFF7C3AED), Color(0xFFDB2777)],
+        FeedKind.post => const [Color(0xFF0284C7), Color(0xFF3730A3)],
         FeedKind.saving => const [Color(0xFF15803D), Color(0xFF065F46)],
         FeedKind.goal => const [Color(0xFF7C3AED), Color(0xFF4C1D95)],
         FeedKind.streak => const [Color(0xFFB45309), Color(0xFF7C2D12)],
@@ -507,7 +542,10 @@ class _MomentTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final photo = moment.kind == FeedKind.story ? _photo() : null;
+    final photo = (moment.kind == FeedKind.story ||
+            moment.kind == FeedKind.post)
+        ? _photo()
+        : null;
     return GestureDetector(
       onTap: onTap,
       child: ClipRRect(
