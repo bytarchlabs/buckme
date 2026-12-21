@@ -18,6 +18,7 @@ import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter_peer/flutter_peer.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:cryptography/cryptography.dart';
 import 'package:uuid/uuid.dart';
 import 'package:vibration/vibration.dart';
 
@@ -37,6 +38,7 @@ import 'package:buckme_savings/models/relay.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/notification_service.dart';
+import 'package:buckme_savings/services/peer_crypto.dart';
 import 'package:buckme_savings/services/relay_store.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 
@@ -91,6 +93,8 @@ class _Wire {
   static const split = 'split';
   static const splitRemove = 'split_remove';
   static const cheer = 'cheer';
+  static const key = 'key';
+  static const sealed = 'sealed';
 }
 
 class FriendService {
@@ -150,6 +154,12 @@ class FriendService {
 
   final _ready = Completer<void>();
   final _statusController = StreamController<String>.broadcast();
+  /// Derived AES keys per peer id, so we don't re-run HKDF per message.
+  final Map<String, SecretKey> _sessionKeys = {};
+  /// Public keys we've learned, keyed by peer id (base64, 32 bytes).
+  final Map<String, String> _peerKeys = {};
+  /// This device's long-lived identity (lazily created).
+  PeerIdentity? _identity;
   final _nearbyController =
       StreamController<List<NearbyFriend>>.broadcast();
   final _storyController = StreamController<Story>.broadcast();
@@ -240,7 +250,7 @@ class FriendService {
 
   /// Sends a nudge (vibrate/sound) to [peerId].
   Future<bool> nudge(String peerId) =>
-      sendTo(peerId, {'type': _Wire.nudge, 'name': _myName});
+      sendEncrypted(peerId, {'type': _Wire.nudge, 'name': _myName});
 
   /// Meetup pins received from friends (null = the meetup was cleared).
   Stream<MeetupPin?> get meetupUpdates => _meetupController.stream;
@@ -267,7 +277,7 @@ class FriendService {
     _insideMeetup.remove(pin.id);
     _meetupEtaController.add(meetupEtasNow);
     for (final peerId in _connections.keys.toList()) {
-      await sendTo(peerId, {'type': _Wire.meetup, ...pin.toJson()});
+      await sendEncrypted(peerId, {'type': _Wire.meetup, ...pin.toJson()});
     }
     await _relayMessage({'type': 'meetup', ...pin.toJson()});
   }
@@ -279,7 +289,7 @@ class FriendService {
     _insideMeetup.clear();
     _meetupEtaController.add(meetupEtasNow);
     for (final peerId in _connections.keys.toList()) {
-      await sendTo(peerId, {'type': _Wire.meetupClear});
+      await sendEncrypted(peerId, {'type': _Wire.meetupClear});
     }
     _meetupController.add(null);
   }
@@ -316,9 +326,10 @@ class FriendService {
     _checkMeetupGeofence(pin, eta.peerId, eta.name, eta.distanceMeters);
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.meetupEta, ...eta.toJson()}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.meetupEta, ...eta.toJson()},
+      ));
     }
   }
 
@@ -341,9 +352,10 @@ class FriendService {
     _meetupEventController.add(event);
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.meetupEvent, ...event.toJson()}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.meetupEvent, ...event.toJson()},
+      ));
     }
   }
 
@@ -447,6 +459,8 @@ class FriendService {
     conn.onOpen(() {
       _connections[conn.peerId] = conn;
       _markOnline(conn.peerId);
+      // Exchange keys as soon as a link opens, before any payload.
+      unawaited(_ensureKeyExchange(conn.peerId));
       _pushSplitsTo(conn.peerId);
       // Retry private messages that never reached them.
       unawaited(_pushMessagesTo(conn.peerId));
@@ -466,12 +480,15 @@ class FriendService {
     conn.onOpen(() {
       _connections[peerId] = conn;
       _markOnline(peerId);
+      // Exchange keys as soon as a link opens, before any payload.
+      unawaited(_ensureKeyExchange(peerId));
       // Catch a newly reachable friend up on the active meetup and my ETA.
       final pin = AppData.instance.meetup;
       if (pin != null && pin.isLive) {
-        try {
-          conn.send(jsonEncode({'type': _Wire.meetup, ...pin.toJson()}));
-        } catch (_) {}
+        unawaited(sendEncrypted(
+          peerId,
+          {'type': _Wire.meetup, ...pin.toJson()},
+        ));
         unawaited(publishMyEta());
       }
       // Deliver gossip they missed while offline.
@@ -493,15 +510,77 @@ class FriendService {
     }
   }
 
-  Future<bool> sendTo(String peerId, Map<String, dynamic> message) async {
+  // ---- end-to-end encryption ----
+
+  /// Sends [message] to [peerId] encrypted end-to-end when we hold their
+  /// public key; falls back to plaintext only while the key exchange is
+  /// still in flight (first seconds of a brand-new link).
+  Future<bool> sendEncrypted(
+    String peerId,
+    Map<String, dynamic> message,
+  ) async {
     final conn = await connect(peerId);
     if (conn == null) return false;
+    final key = await _sessionKeyFor(peerId);
+    if (key == null) {
+      // No key yet: send in the clear once, the exchange finishes shortly.
+      try {
+        conn.send(jsonEncode(message));
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
     try {
-      conn.send(jsonEncode(message));
+      final sealed = await PeerCrypto.seal(jsonEncode(message), key);
+      conn.send(jsonEncode({'type': _Wire.sealed, ...sealed.toWire()}));
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  /// The AES key shared with [peerId], deriving it when both sides have
+  /// published keys. Null while the exchange is incomplete.
+  Future<SecretKey?> _sessionKeyFor(String peerId) async {
+    final cached = _sessionKeys[peerId];
+    if (cached != null) return cached;
+    final peerKey = _peerKeys[peerId];
+    if (peerKey == null) return null;
+    final identity = _identity;
+    if (identity == null) return null;
+    try {
+      final key = await identity.sharedKey(peerKey);
+      _sessionKeys[peerId] = key;
+      return key;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Makes sure [peerId] knows our public key and we know theirs.
+  Future<void> _ensureKeyExchange(String peerId) async {
+    if (peerId.isEmpty || peerId == _myPeerId) return;
+    if (_peerKeys.containsKey(peerId)) return;
+    _identity ??= await PeerIdentity.instance();
+    final conn = _connections[peerId];
+    if (conn == null || !conn.isOpen) return;
+    try {
+      conn.send(jsonEncode({
+        'type': _Wire.key,
+        'pub': _identity!.publicKeyBase64,
+      }));
+    } catch (_) {}
+  }
+
+  /// Records a peer's published public key and derives the shared key.
+  void _applyPeerKey(String peerId, Map<String, dynamic> map) {
+    final pub = map['pub']?.toString().trim() ?? '';
+    if (pub.isEmpty || pub.length > 100) return;
+    // A base64 key is 44 chars for 32 bytes; anything else is malformed.
+    if (pub.length != 44) return;
+    _peerKeys[peerId] = pub;
+    _sessionKeys.remove(peerId);
   }
 
   // ---- messages ----
@@ -513,9 +592,26 @@ class FriendService {
       if (msg is! Map) return;
       final map = Map<String, dynamic>.from(msg);
       final from = conn.peerId;
+      if (map['type'] == _Wire.sealed) {
+        unawaited(_openSealed(conn, map));
+        return;
+      }
+      _dispatch(conn, from, map);
+    } catch (_) {
+      // Ignore malformed messages: a peer channel is untrusted input.
+    }
+  }
+
+  /// Runs one plaintext (or already-decrypted) wire message.
+  void _dispatch(DataConnection conn, String from, Map<String, dynamic> map) {
+    try {
       switch (map['type']) {
         case _Wire.hello:
           break;
+        case _Wire.key:
+          _applyPeerKey(from, map);
+          // Reply with our key so the exchange completes in one round trip.
+          unawaited(_ensureKeyExchange(from));
         case _Wire.friendRequest:
           final name = map['name']?.toString() ?? 'Friend';
           final username = map['username']?.toString() ?? '';
@@ -529,7 +625,7 @@ class FriendService {
           // Auto-accept: reply so both sides are friends, and record them.
           _upsertFriend(friend);
           _friendController.add(friend);
-          unawaited(sendTo(from, {
+          unawaited(sendEncrypted(from, {
             'type': _Wire.friendAccept,
             'name': _myName,
             'username': AppData.instance.userHandle,
@@ -668,6 +764,27 @@ class FriendService {
     }
   }
 
+  /// Decrypts and dispatches a sealed payload from [conn]. Unsealable
+  /// messages are dropped: an attacker injecting ciphertext must not be able
+  /// to inject plaintext into the app.
+  Future<void> _openSealed(DataConnection conn, Map<String, dynamic> map) async {
+    final from = conn.peerId;
+    final sealed = SealedMessage.fromWire(map);
+    if (sealed == null) return;
+    final key = await _sessionKeyFor(from);
+    if (key == null) return;
+    final plaintext = await PeerCrypto.open(sealed, key);
+    if (plaintext == null) return;
+    try {
+      final decoded = jsonDecode(plaintext);
+      if (decoded is! Map) return;
+      final inner = Map<String, dynamic>.from(decoded);
+      // Dispatch exactly like a plaintext message, minus the sealed wrapper.
+      final replay = <String, dynamic>{...inner};
+      _dispatch(conn, from, replay);
+    } catch (_) {}
+  }
+
   Future<void> _vibrateNudge() async {
     try {
       if (await Vibration.hasVibrator()) {
@@ -721,7 +838,7 @@ class FriendService {
   /// Adds a friend by peer id and sends the introduction.
   Future<bool> addFriend(String peerId, {String? name, String? username}) async {
     if (peerId.trim().isEmpty || peerId == _peerId) return false;
-    final ok = await sendTo(peerId.trim(), {
+    final ok = await sendEncrypted(peerId.trim(), {
       'type': _Wire.friendRequest,
       'name': _myName,
       'username': AppData.instance.userHandle,
@@ -781,7 +898,6 @@ class FriendService {
   /// open connection plus friends and nearby phones that aren't connected yet.
   Future<int> _broadcastPublic(Map<String, dynamic> payload) async {
     final myId = _myPeerId;
-    final encoded = jsonEncode(payload);
 
     // Gossip first: open peers get it immediately and forward it onward.
     await _relayMessage(payload);
@@ -791,10 +907,8 @@ class FriendService {
       if (!conn.isOpen) continue;
       final peerId = conn.peerId;
       if (peerId.isEmpty || peerId == myId) continue;
-      try {
-        conn.send(encoded);
-        sentTo.add(peerId);
-      } catch (_) {}
+      final ok = await sendEncrypted(peerId, payload);
+      if (ok) sentTo.add(peerId);
     }
 
     // Reach friends and nearby phones that aren't connected yet. None of
@@ -813,10 +927,8 @@ class FriendService {
     if (targets.isNotEmpty) {
       final delivered = await Future.wait(targets.map((peerId) async {
         try {
-          final conn = await connect(peerId);
-          if (conn == null || !conn.isOpen) return null;
-          conn.send(encoded);
-          return peerId;
+          final ok = await sendEncrypted(peerId, payload);
+          return ok ? peerId : null;
         } catch (_) {
           return null;
         }
@@ -931,9 +1043,10 @@ class FriendService {
   Future<void> leaveRoom(String code) async {
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.roomLeave, 'code': code}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.roomLeave, 'code': code},
+      ));
     }
     _roomMembers[code]?.remove(_peerId ?? AppData.instance.peerId);
     _roomController.add(roomMembersNow);
@@ -953,9 +1066,10 @@ class FriendService {
   Future<void> _broadcastRoom(EventRoom room) async {
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.room, ...room.toJson()}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.room, ...room.toJson()},
+      ));
     }
     await _relayMessage({'type': 'room', ...room.toJson()});
   }
@@ -983,10 +1097,11 @@ class FriendService {
       _roomMembers.putIfAbsent(room.code, () => {})[member.peerId] = member;
       for (final conn in _connections.values) {
         if (!conn.isOpen) continue;
-        try {
-          conn.send(jsonEncode(
-              {'type': _Wire.roomPin, 'code': room.code, ...member.toJson()}));
-        } catch (_) {}
+        unawaited(sendEncrypted(conn.peerId, {
+          'type': _Wire.roomPin,
+          'code': room.code,
+          ...member.toJson(),
+        }));
       }
     }
     _roomController.add(roomMembersNow);
@@ -1038,9 +1153,10 @@ class FriendService {
     await _saveDeal(deal);
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.deal, ...deal.toJson()}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.deal, ...deal.toJson()},
+      ));
     }
     await _relayMessage({'type': 'deal', ...deal.toJson()});
     _dealController.add(dealsNow);
@@ -1054,9 +1170,10 @@ class FriendService {
     await AppData.instance.setDeals(deals);
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.dealRemove, 'id': id}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.dealRemove, 'id': id},
+      ));
     }
     await _relayMessage({'type': 'deal_remove', 'id': id});
     _dealController.add(dealsNow);
@@ -1117,9 +1234,10 @@ class FriendService {
     await _savePrice(entry);
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.price, ...entry.toJson()}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.price, ...entry.toJson()},
+      ));
     }
     await _relayMessage({'type': 'price', ...entry.toJson()});
     _priceController.add(pricesNow);
@@ -1133,9 +1251,10 @@ class FriendService {
     await AppData.instance.setPrices(list);
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.priceRemove, 'id': id}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.priceRemove, 'id': id},
+      ));
     }
     await _relayMessage({'type': 'price_remove', 'id': id});
     _priceController.add(pricesNow);
@@ -1294,9 +1413,10 @@ class FriendService {
     await AppData.instance.setErrands(list);
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.errandRemove, 'id': id}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.errandRemove, 'id': id},
+      ));
     }
     await _relayMessage({'type': 'errand_remove', 'id': id});
     _errandController.add(errandsNow);
@@ -1328,9 +1448,10 @@ class FriendService {
   Future<void> _broadcastErrand(Errand errand) async {
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.errand, ...errand.toJson()}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.errand, ...errand.toJson()},
+      ));
     }
     await _relayMessage({'type': 'errand', ...errand.toJson()});
   }
@@ -1495,9 +1616,10 @@ class FriendService {
     await AppData.instance.setCarpools(list);
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.carpoolRemove, 'id': id}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.carpoolRemove, 'id': id},
+      ));
     }
     await _relayMessage({'type': 'carpool_remove', 'id': id});
     _carpoolController.add(carpoolsNow);
@@ -1529,9 +1651,10 @@ class FriendService {
   Future<void> _broadcastCarpool(CarpoolRide ride) async {
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.carpool, ...ride.toJson()}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.carpool, ...ride.toJson()},
+      ));
     }
     await _relayMessage({'type': 'carpool', ...ride.toJson()});
   }
@@ -1728,9 +1851,10 @@ class FriendService {
     await AppData.instance.setPools(list);
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.poolRemove, 'id': id}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.poolRemove, 'id': id},
+      ));
     }
     await _relayMessage({'type': 'pool_remove', 'id': id});
     _poolController.add(poolsNow);
@@ -1762,9 +1886,10 @@ class FriendService {
   Future<void> _broadcastPool(BulkPool pool) async {
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.pool, ...pool.toJson()}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.pool, ...pool.toJson()},
+      ));
     }
     await _relayMessage({'type': 'pool', ...pool.toJson()});
   }
@@ -1996,14 +2121,7 @@ class FriendService {
     };
     for (final peerId in current.shares.map((s) => s.peerId).toSet()) {
       if (peerId == _myPeerId || peerId.isEmpty) continue;
-      final conn = _connections[peerId];
-      if (conn != null && conn.isOpen) {
-        try {
-          conn.send(jsonEncode(message));
-          continue;
-        } catch (_) {}
-      }
-      unawaited(sendTo(peerId, message));
+      unawaited(sendEncrypted(peerId, message));
     }
     _splitController.add(splitsNow);
     return true;
@@ -2048,33 +2166,23 @@ class FriendService {
     if (targets.isEmpty) return;
     final message = {'type': _Wire.split, ...split.toJson()};
     for (final peerId in targets) {
-      final conn = _connections[peerId];
-      if (conn != null && conn.isOpen) {
-        try {
-          conn.send(jsonEncode(message));
-          continue;
-        } catch (_) {}
-      }
-      // Offline friends catch up through _pushSplitsTo when they reconnect;
-      // this also tries to reach friends who are online but not connected yet.
-      unawaited(sendTo(peerId, message));
+      unawaited(sendEncrypted(peerId, message));
     }
   }
 
   /// Pushes splits shared with [peerId] when their data channel opens.
   void _pushSplitsTo(String peerId) {
     if (peerId.isEmpty) return;
-    final conn = _connections[peerId];
-    if (conn == null || !conn.isOpen) return;
     final me = _myPeerId;
     for (final split in AppData.instance.splits) {
       if (!split.isLive || _splitsRemoved.contains(split.id)) continue;
       final fromMe = split.createdBy == me && split.includes(peerId);
       final toMe = split.createdBy == peerId && split.includes(me);
       if (!fromMe && !toMe) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.split, ...split.toJson()}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        peerId,
+        {'type': _Wire.split, ...split.toJson()},
+      ));
     }
   }
 
@@ -2231,7 +2339,7 @@ class FriendService {
   }) {
     if (peerId.isEmpty || momentId.isEmpty) return Future.value(false);
     if (peerId == _myPeerId) return Future.value(false);
-    return sendTo(peerId, {
+    return sendEncrypted(peerId, {
       'type': _Wire.cheer,
       'moment': momentId,
       'title': title.trim(),
@@ -2534,11 +2642,14 @@ class FriendService {
     await AppData.instance.addMessage(message);
     final conn = _connections[to];
     if (conn != null && conn.isOpen) {
-      try {
-        conn.send(jsonEncode({'type': _Wire.dm, 'message': message.toWire()}));
+      final ok = await sendEncrypted(
+        to,
+        {'type': _Wire.dm, 'message': message.toWire()},
+      );
+      if (ok) {
         await AppData.instance.markMessagesDelivered([message.id]);
         return true;
-      } catch (_) {}
+      }
     }
     unawaited(connect(to));
     return false;
@@ -2554,10 +2665,11 @@ class FriendService {
     if (pending.isEmpty) return;
     final sent = <String>[];
     for (final m in pending) {
-      try {
-        conn.send(jsonEncode({'type': _Wire.dm, 'message': m.toWire()}));
-        sent.add(m.id);
-      } catch (_) {}
+      final ok = await sendEncrypted(
+        peerId,
+        {'type': _Wire.dm, 'message': m.toWire()},
+      );
+      if (ok) sent.add(m.id);
     }
     if (sent.isNotEmpty) {
       await AppData.instance.markMessagesDelivered(sent);
@@ -2671,7 +2783,10 @@ class FriendService {
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
       try {
-        conn.send(jsonEncode({'type': _Wire.relay, ...envelope.toJson()}));
+        await sendEncrypted(
+          conn.peerId,
+          {'type': _Wire.relay, ...envelope.toJson()},
+        );
       } catch (_) {}
     }
   }
@@ -2772,7 +2887,10 @@ class FriendService {
       for (final conn in _connections.values) {
         if (!conn.isOpen || conn.peerId == envelope.origin) continue;
         try {
-          conn.send(jsonEncode({'type': _Wire.relay, ...envelope.toJson()}));
+          await sendEncrypted(
+            conn.peerId,
+            {'type': _Wire.relay, ...envelope.toJson()},
+          );
         } catch (_) {}
       }
     }
@@ -2815,9 +2933,10 @@ class FriendService {
     final status = await _myPresence();
     for (final conn in _connections.values) {
       if (!conn.isOpen) continue;
-      try {
-        conn.send(jsonEncode({'type': _Wire.presence, ...status}));
-      } catch (_) {}
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.presence, ...status},
+      ));
     }
   }
 

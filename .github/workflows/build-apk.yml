@@ -50,6 +50,9 @@ jobs:
       - name: Analyze
         run: flutter analyze --no-fatal-infos
 
+      - name: Test
+        run: flutter test
+
       - name: Build APK
         # Retry: Maven Central intermittently rate-limits (HTTP 429) when
         # Gradle resolves dependencies on shared CI runners.
