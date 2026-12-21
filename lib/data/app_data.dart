@@ -7,6 +7,7 @@ import 'package:buckme_savings/data/prefs_listener.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/commute.dart';
+import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/social.dart';
@@ -76,6 +77,7 @@ class AppData extends ChangeNotifier {
   List<DealPin> _deals = [];
   List<PriceEntry> _prices = [];
   List<Errand> _errands = [];
+  List<CarpoolRide> _carpools = [];
 
   // ---- getters ----
   String get bank => _bank;
@@ -139,6 +141,9 @@ class AppData extends ChangeNotifier {
 
   /// Errand pings from this phone and friends (live ones only).
   List<Errand> get errands => _errands;
+
+  /// Carpool rides on the radar (live ones only).
+  List<CarpoolRide> get carpools => _carpools;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -255,6 +260,7 @@ class AppData extends ChangeNotifier {
     _deals = DealPin.decode(_prefs!.getString('deals') ?? '');
     _prices = PriceEntry.decode(_prefs!.getString('prices') ?? '');
     _errands = Errand.decode(_prefs!.getString('errands') ?? '');
+    _carpools = CarpoolRide.decode(_prefs!.getString('carpools') ?? '');
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -518,6 +524,12 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setCarpools(List<CarpoolRide> v) async {
+    _carpools = v.where((c) => c.isLive).toList();
+    await _prefs!.setString('carpools', CarpoolRide.encode(_carpools));
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -689,6 +701,7 @@ class AppData extends ChangeNotifier {
     _deals = [];
     _prices = [];
     _errands = [];
+    _carpools = [];
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();

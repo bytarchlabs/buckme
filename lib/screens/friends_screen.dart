@@ -268,6 +268,8 @@ class _FriendsScreenState extends State<FriendsScreen> {
   int get _openErrandCount =>
       FriendService.instance.errandsNow.where((e) => e.isOpen).length;
 
+  int get _carpoolCount => FriendService.instance.carpoolsNow.length;
+
   /// "Online · Walking · 82%", or "Offline", for one friend.
   String _presenceLine(Friend f) {
     final p = _presence[f.peerId];
@@ -489,6 +491,37 @@ class _FriendsScreenState extends State<FriendsScreen> {
                     color: AppTheme.textMuted, size: 18),
                 onTap: () async {
                   await Navigator.pushNamed(context, '/errands');
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+            const SizedBox(height: 18),
+            _section('Carpool radar'),
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.directions_car,
+                    color: AppTheme.primary, size: 20),
+                title: const Text('Carpool radar',
+                    style: TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  _carpoolCount == 0
+                      ? 'Offer empty seats or catch a ride with friends'
+                      : '$_carpoolCount ride${_carpoolCount == 1 ? '' : 's'} on the radar',
+                  style:
+                      const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                ),
+                trailing: const Icon(Icons.chevron_right,
+                    color: AppTheme.textMuted, size: 18),
+                onTap: () async {
+                  await Navigator.pushNamed(context, '/carpool');
                   if (mounted) setState(() {});
                 },
               ),

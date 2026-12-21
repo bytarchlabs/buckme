@@ -22,6 +22,7 @@ import 'package:uuid/uuid.dart';
 import 'package:vibration/vibration.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/errand.dart';
@@ -66,6 +67,8 @@ class _Wire {
   static const priceRemove = 'price_remove';
   static const errand = 'errand';
   static const errandRemove = 'errand_remove';
+  static const carpool = 'carpool';
+  static const carpoolRemove = 'carpool_remove';
 }
 
 class FriendService {
@@ -106,6 +109,9 @@ class FriendService {
   /// Errand ids removed or dismissed on this phone.
   final Set<String> _errandsRemoved = {};
   final _errandController = StreamController<List<Errand>>.broadcast();
+  /// Carpool ride ids removed or dismissed on this phone.
+  final Set<String> _carpoolsRemoved = {};
+  final _carpoolController = StreamController<List<CarpoolRide>>.broadcast();
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -563,6 +569,10 @@ class FriendService {
           _applyErrand(map);
         case _Wire.errandRemove:
           _applyErrandRemove(map['id']?.toString() ?? '');
+        case _Wire.carpool:
+          _applyCarpool(map);
+        case _Wire.carpoolRemove:
+          _applyCarpoolRemove(map['id']?.toString() ?? '');
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -1177,6 +1187,212 @@ class FriendService {
     _errandController.add(errandsNow);
   }
 
+  // ---- carpool radar ----
+
+  /// Live rides on the radar, ours and friends'.
+  List<CarpoolRide> get carpoolsNow {
+    final list = AppData.instance.carpools
+        .where((c) => c.isLive && !_carpoolsRemoved.contains(c.id))
+        .toList();
+    list.sort((a, b) {
+      final ta = a.departAt ?? (a.createdAt + 86400000);
+      final tb = b.departAt ?? (b.createdAt + 86400000);
+      return ta.compareTo(tb);
+    });
+    return list;
+  }
+
+  /// Emits the radar list whenever a ride is offered, updated or removed.
+  Stream<List<CarpoolRide>> get carpoolUpdates => _carpoolController.stream;
+
+  /// Offers empty seats, sends the ride to every friend and gossips it.
+  Future<CarpoolRide> offerRide({
+    required String fromLabel,
+    double? fromLat,
+    double? fromLng,
+    required String toLabel,
+    double? toLat,
+    double? toLng,
+    int? departAt,
+    int seats = 3,
+    String note = '',
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final ride = CarpoolRide(
+      id: 'ride-$now-${toLabel.hashCode}',
+      driverPeer: _myPeerId,
+      driverName: _myName,
+      fromLabel: fromLabel.trim(),
+      fromLat: fromLat,
+      fromLng: fromLng,
+      toLabel: toLabel.trim(),
+      toLat: toLat,
+      toLng: toLng,
+      departAt: departAt,
+      seats: seats.clamp(1, 8).toInt(),
+      note: note.trim(),
+      createdAt: now,
+      updatedAt: now,
+    );
+    _carpoolsRemoved.remove(ride.id);
+    await _saveCarpool(ride);
+    await _broadcastCarpool(ride);
+    _carpoolController.add(carpoolsNow);
+    return ride;
+  }
+
+  /// Claims a free seat on someone's ride.
+  Future<bool> claimSeat(String id) async {
+    final current = _carpoolById(id);
+    if (current == null || !current.isLive || current.isFull) return false;
+    if (current.hasRider(_myPeerId)) return true;
+    final rider = CarpoolRider(
+      peerId: _myPeerId,
+      name: _myName,
+      at: DateTime.now().millisecondsSinceEpoch,
+    );
+    final updated = current.copyWith(
+      riders: [...current.riders, rider],
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _saveCarpool(updated);
+    await _broadcastCarpool(updated);
+    _carpoolController.add(carpoolsNow);
+    return true;
+  }
+
+  /// Gives up a seat the rider no longer needs.
+  Future<bool> releaseSeat(String id) async {
+    final current = _carpoolById(id);
+    if (current == null || !current.hasRider(_myPeerId)) return false;
+    final updated = current.copyWith(
+      riders: current.riders.where((r) => r.peerId != _myPeerId).toList(),
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _saveCarpool(updated);
+    await _broadcastCarpool(updated);
+    _carpoolController.add(carpoolsNow);
+    return true;
+  }
+
+  /// Cancels one of our rides everywhere it reached.
+  Future<void> removeCarpool(String id) async {
+    _carpoolsRemoved.add(id);
+    final list = List<CarpoolRide>.from(AppData.instance.carpools)
+      ..removeWhere((c) => c.id == id);
+    await AppData.instance.setCarpools(list);
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.carpoolRemove, 'id': id}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'carpool_remove', 'id': id});
+    _carpoolController.add(carpoolsNow);
+  }
+
+  /// Hides a friend's ride on this phone without telling anyone else.
+  Future<void> dismissCarpool(String id) async {
+    _carpoolsRemoved.add(id);
+    final list = List<CarpoolRide>.from(AppData.instance.carpools)
+      ..removeWhere((c) => c.id == id);
+    await AppData.instance.setCarpools(list);
+    _carpoolController.add(carpoolsNow);
+  }
+
+  CarpoolRide? _carpoolById(String id) {
+    for (final c in AppData.instance.carpools) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  Future<void> _saveCarpool(CarpoolRide ride) async {
+    final list = List<CarpoolRide>.from(AppData.instance.carpools)
+      ..removeWhere((c) => c.id == ride.id)
+      ..insert(0, ride);
+    await AppData.instance.setCarpools(list);
+  }
+
+  Future<void> _broadcastCarpool(CarpoolRide ride) async {
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.carpool, ...ride.toJson()}));
+      } catch (_) {}
+    }
+    await _relayMessage({'type': 'carpool', ...ride.toJson()});
+  }
+
+  void _applyCarpool(Map<String, dynamic> map) {
+    final ride = CarpoolRide.fromJson(map);
+    if (ride.id.isEmpty ||
+        ride.driverPeer.isEmpty ||
+        ride.fromLabel.trim().isEmpty ||
+        ride.toLabel.trim().isEmpty ||
+        ride.seats <= 0) {
+      return;
+    }
+    if (_carpoolsRemoved.contains(ride.id)) return;
+    final existing = _carpoolById(ride.id);
+    if (!ride.isLive) {
+      if (existing != null) {
+        final list = List<CarpoolRide>.from(AppData.instance.carpools)
+          ..removeWhere((c) => c.id == ride.id);
+        unawaited(AppData.instance.setCarpools(list));
+        _carpoolController.add(carpoolsNow);
+      }
+      return;
+    }
+    if (existing != null && existing.updatedAt >= ride.updatedAt) return;
+    final list = List<CarpoolRide>.from(AppData.instance.carpools)
+      ..removeWhere((c) => c.id == ride.id)
+      ..insert(0, ride);
+    unawaited(AppData.instance.setCarpools(list));
+    _carpoolController.add(carpoolsNow);
+    final mine = ride.driverPeer == _myPeerId;
+    final notifId = ride.id.hashCode.remainder(100000);
+    if (existing == null && !mine) {
+      unawaited(NotificationService.instance.show(
+        title: '${ride.driverName} is driving to ${ride.toLabel}',
+        body: '${ride.seatsLeft} seat${ride.seatsLeft == 1 ? '' : 's'} '
+            'free · from ${ride.fromLabel}',
+        id: notifId,
+      ));
+    } else if (existing != null && mine) {
+      final added =
+          ride.riders.where((r) => !existing.hasRider(r.peerId)).toList();
+      if (added.isNotEmpty) {
+        unawaited(NotificationService.instance.show(
+          title: added.length == 1
+              ? '${added.first.name} grabbed a seat'
+              : '${added.length} friends grabbed seats',
+          body: 'Your ride to ${ride.toLabel} · ${ride.seatsLeft} left',
+          id: notifId,
+        ));
+      }
+    }
+  }
+
+  void _applyCarpoolRemove(String id) {
+    if (id.isEmpty) return;
+    _carpoolsRemoved.add(id);
+    final existing = _carpoolById(id);
+    if (existing == null) return;
+    final list = List<CarpoolRide>.from(AppData.instance.carpools)
+      ..removeWhere((c) => c.id == id);
+    unawaited(AppData.instance.setCarpools(list));
+    _carpoolController.add(carpoolsNow);
+    if (existing.driverPeer != _myPeerId && existing.hasRider(_myPeerId)) {
+      unawaited(NotificationService.instance.show(
+        title: 'Ride cancelled',
+        body: '${existing.driverName} cancelled the ride to '
+            '${existing.toLabel}',
+        id: id.hashCode.remainder(100000),
+      ));
+    }
+  }
+
   // ---- gossip relay ----
 
   /// Ids keep being remembered for [RelayEnvelope.lifetime], then drop off.
@@ -1273,6 +1489,10 @@ class FriendService {
         _applyErrand(payload);
       case 'errand_remove':
         _applyErrandRemove(payload['id']?.toString() ?? '');
+      case 'carpool':
+        _applyCarpool(payload);
+      case 'carpool_remove':
+        _applyCarpoolRemove(payload['id']?.toString() ?? '');
     }
   }
 

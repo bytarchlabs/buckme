@@ -13,6 +13,7 @@ import 'package:buckme_savings/models/atm.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/event_room.dart';
+import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/trail.dart';
@@ -76,6 +77,9 @@ class _AtmScreenState extends State<AtmScreen> {
   /// Errand pings from friends and this phone.
   List<Errand> _errands = [];
   StreamSubscription<List<Errand>>? _errandSub;
+  /// Rides on the carpool radar.
+  List<CarpoolRide> _carpools = [];
+  StreamSubscription<List<CarpoolRide>>? _carpoolSub;
   /// A saved trail being replayed on the map.
   List<LatLng> _replayPoints = [];
 
@@ -164,6 +168,10 @@ class _AtmScreenState extends State<AtmScreen> {
     _errandSub = FriendService.instance.errandUpdates.listen((list) {
       if (mounted) setState(() => _errands = list);
     });
+    _carpools = FriendService.instance.carpoolsNow;
+    _carpoolSub = FriendService.instance.carpoolUpdates.listen((list) {
+      if (mounted) setState(() => _carpools = list);
+    });
     _init();
   }
 
@@ -216,6 +224,7 @@ class _AtmScreenState extends State<AtmScreen> {
     _roomUpdateSub?.cancel();
     _dealSub?.cancel();
     _errandSub?.cancel();
+    _carpoolSub?.cancel();
     _sheetCtrl.dispose();
     super.dispose();
   }
@@ -1374,6 +1383,17 @@ class _AtmScreenState extends State<AtmScreen> {
               strokeWidth: 4,
               borderColor: Colors.black54,
             ),
+          // Pickup → destination lines for rides on the carpool radar.
+          ..._carpools
+              .where((c) => c.isLive && c.hasFromPin && c.hasToPin)
+              .map((c) => AnimatedPolylineLayer(
+                    points: [
+                      LatLng(c.fromLat!, c.fromLng!),
+                      LatLng(c.toLat!, c.toLng!),
+                    ],
+                    color: AppTheme.primary.withValues(alpha: 0.65),
+                    strokeWidth: 3,
+                  )),
         ],
         layers: [
           MarkerLayer(
@@ -1451,6 +1471,55 @@ class _AtmScreenState extends State<AtmScreen> {
                     ),
                   ),
                 );
+              }),
+              // Carpool radar: pickup and destination pins.
+              ..._carpools.where((c) => c.isLive).expand((c) {
+                final out = <Marker>[];
+                if (c.hasFromPin) {
+                  out.add(Marker(
+                    point: LatLng(c.fromLat!, c.fromLng!),
+                    width: 40,
+                    height: 40,
+                    child: GestureDetector(
+                      onTap: () => _showCarpool(c),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppTheme.primary,
+                          border: Border.all(color: Colors.white, width: 2),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 4),
+                          ],
+                        ),
+                        child: const Icon(Icons.directions_car,
+                            color: Colors.white, size: 18),
+                      ),
+                    ),
+                  ));
+                }
+                if (c.hasToPin) {
+                  out.add(Marker(
+                    point: LatLng(c.toLat!, c.toLng!),
+                    width: 40,
+                    height: 40,
+                    child: GestureDetector(
+                      onTap: () => _showCarpool(c),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: AppTheme.savings,
+                          border: Border.all(color: Colors.white, width: 2),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 4),
+                          ],
+                        ),
+                        child: const Icon(Icons.flag,
+                            color: Colors.white, size: 18),
+                      ),
+                    ),
+                  ));
+                }
+                return out;
               }),
               // Live pins of people in the event rooms we've joined.
               ...(() {
@@ -1891,6 +1960,8 @@ class _AtmScreenState extends State<AtmScreen> {
         ..._buildDealsSection(),
         const SizedBox(height: 16),
         ..._buildErrandsSection(),
+        const SizedBox(height: 16),
+        ..._buildCarpoolsSection(),
       ],
     );
   }
@@ -2775,6 +2846,416 @@ class _AtmScreenState extends State<AtmScreen> {
                           side: BorderSide.none,
                           visualDensity: VisualDensity.compact,
                           onPressed: () => _errandComplete(e),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        }),
+    ];
+  }
+
+  // ---- carpool radar ----
+
+  void _refreshCarpools() {
+    if (mounted) setState(() => _carpools = FriendService.instance.carpoolsNow);
+  }
+
+  double? _carpoolDistance(CarpoolRide c) {
+    if (!c.hasFromPin) return null;
+    return const Distance()
+        .as(LengthUnit.Meter, _userLatLng, LatLng(c.fromLat!, c.fromLng!))
+        .toDouble();
+  }
+
+  Future<void> _carpoolClaim(CarpoolRide c) async {
+    final ok = await FriendService.instance.claimSeat(c.id);
+    if (!mounted) return;
+    _refreshCarpools();
+    if (ok) {
+      AppToast.success(context, 'Seat claimed with ${c.driverName}');
+    } else {
+      AppToast.warning(context, 'No seats left on that ride');
+    }
+  }
+
+  Future<void> _carpoolRelease(CarpoolRide c) async {
+    await FriendService.instance.releaseSeat(c.id);
+    if (!mounted) return;
+    _refreshCarpools();
+    AppToast.info(context, 'Seat released');
+  }
+
+  Future<void> _carpoolCancel(CarpoolRide c) async {
+    await FriendService.instance.removeCarpool(c.id);
+    if (!mounted) return;
+    _refreshCarpools();
+    AppToast.info(context, 'Ride cancelled');
+  }
+
+  Future<void> _carpoolHide(CarpoolRide c) async {
+    await FriendService.instance.dismissCarpool(c.id);
+    if (!mounted) return;
+    _refreshCarpools();
+    AppToast.info(context, 'Ride hidden on this phone');
+  }
+
+  Future<void> _openCarpool() async {
+    await Navigator.pushNamed(context, '/carpool');
+    _refreshCarpools();
+  }
+
+  void _showCarpool(CarpoolRide c) {
+    final mine = c.driverPeer == _myPeer;
+    final rider = c.hasRider(_myPeer);
+    final dist = _carpoolDistance(c);
+    final distLabel = dist == null
+        ? ''
+        : dist < 950
+            ? '${dist.toStringAsFixed(0)} m away'
+            : '${(dist / 1000).toStringAsFixed(1)} km away';
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: AppTheme.card,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: const BoxDecoration(
+                      color: AppTheme.primary, shape: BoxShape.circle),
+                  child: const Icon(Icons.directions_car,
+                      color: Colors.white, size: 17),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(mine ? 'Your ride' : '${c.driverName}\'s ride',
+                          style: const TextStyle(
+                              color: AppTheme.textDark,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16)),
+                      Text(
+                        '${c.departLabel} · ${c.seatsLeft} of ${c.seats} '
+                        'seat${c.seats == 1 ? '' : 's'} free'
+                        '${distLabel.isEmpty ? '' : ' · $distLabel'}',
+                        style: const TextStyle(
+                            color: AppTheme.textMuted, fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.trip_origin,
+                    color: AppTheme.savings, size: 13),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(c.fromLabel,
+                      style: const TextStyle(
+                          color: AppTheme.textDark, fontSize: 13)),
+                ),
+              ],
+            ),
+            const Padding(
+              padding: EdgeInsets.only(left: 5, top: 2, bottom: 2),
+              child: Icon(Icons.more_vert, color: AppTheme.textMuted, size: 12),
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.flag, color: AppTheme.primary, size: 13),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(c.toLabel,
+                      style: const TextStyle(
+                          color: AppTheme.textDark, fontSize: 13)),
+                ),
+              ],
+            ),
+            if (c.riders.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Riding: ${c.riders.map((r) => r.peerId == _myPeer ? 'You' : r.name).join(', ')}',
+                style: const TextStyle(
+                    color: AppTheme.textDark,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 12.5),
+              ),
+            ],
+            if (c.note.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(c.note,
+                  style: const TextStyle(
+                      color: AppTheme.textDark, fontSize: 13, height: 1.35)),
+            ],
+            const SizedBox(height: 8),
+            Text(
+              'Posted by ${mine ? 'you' : c.driverName} · ${c.leftLabel}',
+              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                if (c.hasFromPin)
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      try {
+                        _mapCtrl.move(LatLng(c.fromLat!, c.fromLng!), 15);
+                      } catch (_) {}
+                    },
+                    icon: const Icon(Icons.my_location, size: 15),
+                    label: const Text('Pickup'),
+                  ),
+                if (!mine && !rider && !c.isFull)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.savings,
+                        foregroundColor: Colors.white),
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await _carpoolClaim(c);
+                    },
+                    icon: const Icon(Icons.event_seat, size: 15),
+                    label: const Text('Claim seat'),
+                  ),
+                if (!mine && rider)
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.warning,
+                        foregroundColor: Colors.white),
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await _carpoolRelease(c);
+                    },
+                    icon: const Icon(Icons.event_seat, size: 15),
+                    label: const Text('Leave seat'),
+                  ),
+                if (mine)
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await _carpoolCancel(c);
+                    },
+                    icon: const Icon(Icons.delete_outline, size: 15),
+                    label: const Text('Cancel ride'),
+                  )
+                else
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await _carpoolHide(c);
+                    },
+                    icon: const Icon(Icons.visibility_off, size: 15),
+                    label: const Text('Hide'),
+                  ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildCarpoolsSection() {
+    final live = _carpools.where((c) => c.isLive).toList()
+      ..sort((a, b) {
+        final da = _carpoolDistance(a);
+        final db = _carpoolDistance(b);
+        if (da != null && db != null) {
+          final byDist = da.compareTo(db);
+          if (byDist != 0) return byDist;
+        } else if (da != null) {
+          return -1;
+        } else if (db != null) {
+          return 1;
+        }
+        final ta = a.departAt ?? (a.createdAt + 86400000);
+        final tb = b.departAt ?? (b.createdAt + 86400000);
+        return ta.compareTo(tb);
+      });
+    return [
+      Row(
+        children: [
+          const Icon(Icons.directions_car, color: AppTheme.primary, size: 18),
+          const SizedBox(width: 8),
+          const Expanded(
+            child: Text('Carpool radar',
+                style: TextStyle(
+                    color: AppTheme.textDark,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14)),
+          ),
+          TextButton.icon(
+            onPressed: _openCarpool,
+            icon:
+                const Icon(Icons.open_in_new, size: 14, color: AppTheme.primary),
+            label: const Text('Open',
+                style: TextStyle(color: AppTheme.primary, fontSize: 12)),
+          ),
+        ],
+      ),
+      const Text(
+        'Friends with empty seats heading your way. Claim a seat or post your '
+        'own ride. Rides leave the radar after 8 hours.',
+        style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+      ),
+      const SizedBox(height: 8),
+      if (live.isEmpty)
+        const Text(
+            'No rides on the radar right now. Driving somewhere? Offer a seat.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 12))
+      else
+        ...live.map((c) {
+          final mine = c.driverPeer == _myPeer;
+          final rider = c.hasRider(_myPeer);
+          final dist = _carpoolDistance(c);
+          return InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => _showCarpool(c),
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12),
+                border: rider
+                    ? Border.all(color: AppTheme.savings.withValues(alpha: 0.5))
+                    : mine
+                        ? Border.all(
+                            color: AppTheme.accent.withValues(alpha: 0.5))
+                        : null,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.directions_car,
+                          color: AppTheme.primary, size: 16),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(mine ? 'Your ride' : c.driverName,
+                            style: const TextStyle(
+                                color: AppTheme.textDark,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13)),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppTheme.savings.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(c.departLabel,
+                            style: const TextStyle(
+                                color: AppTheme.savings,
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${c.fromLabel} → ${c.toLabel} · '
+                    '${c.seatsLeft} of ${c.seats} seat${c.seats == 1 ? '' : 's'} free'
+                    '${dist == null ? '' : dist < 950 ? ' · ${dist.toStringAsFixed(0)} m' : ' · ${(dist / 1000).toStringAsFixed(1)} km'}'
+                    ' · ${c.leftLabel}',
+                    style:
+                        const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                  ),
+                  if (c.note.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(c.note,
+                        style: const TextStyle(
+                            color: AppTheme.textDark, fontSize: 12)),
+                  ],
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      if (c.hasFromPin)
+                        ActionChip(
+                          avatar: const Icon(Icons.my_location,
+                              color: AppTheme.savings, size: 13),
+                          label: const Text('Pickup',
+                              style: TextStyle(fontSize: 10)),
+                          backgroundColor:
+                              AppTheme.savings.withValues(alpha: 0.10),
+                          side: BorderSide.none,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            try {
+                              _mapCtrl.move(
+                                  LatLng(c.fromLat!, c.fromLng!), 15);
+                            } catch (_) {}
+                          },
+                        ),
+                      if (!mine && !rider && !c.isFull)
+                        ActionChip(
+                          avatar: const Icon(Icons.event_seat,
+                              color: AppTheme.savings, size: 13),
+                          label: const Text('Claim seat',
+                              style: TextStyle(fontSize: 10)),
+                          backgroundColor:
+                              AppTheme.savings.withValues(alpha: 0.10),
+                          side: BorderSide.none,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _carpoolClaim(c),
+                        ),
+                      if (!mine && rider)
+                        ActionChip(
+                          avatar: const Icon(Icons.event_seat,
+                              color: AppTheme.warning, size: 13),
+                          label: const Text('Leave seat',
+                              style: TextStyle(fontSize: 10)),
+                          backgroundColor:
+                              AppTheme.warning.withValues(alpha: 0.10),
+                          side: BorderSide.none,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _carpoolRelease(c),
+                        ),
+                      if (!mine && !rider && c.isFull)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 6),
+                          child: Text('Full',
+                              style: TextStyle(
+                                  color: AppTheme.textMuted,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold)),
+                        ),
+                      if (mine)
+                        ActionChip(
+                          avatar: const Icon(Icons.delete_outline,
+                              color: AppTheme.warning, size: 13),
+                          label: const Text('Cancel',
+                              style: TextStyle(fontSize: 10)),
+                          backgroundColor:
+                              AppTheme.warning.withValues(alpha: 0.10),
+                          side: BorderSide.none,
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _carpoolCancel(c),
                         ),
                     ],
                   ),
