@@ -2925,6 +2925,7 @@ class FriendService {
       'charging': charging,
       'no_streak': NoSpendService.instance.currentStreak,
       'username': AppData.instance.userHandle,
+      'availability': AppData.instance.availability,
     };
   }
 
@@ -2979,6 +2980,7 @@ class FriendService {
       battery: (map['battery'] as num?)?.toInt(),
       charging: map['charging'] as bool? ?? false,
       noSpendStreak: rawStreak < 0 ? 0 : rawStreak,
+      availability: (map['availability']?.toString() ?? '').trim(),
     );
     // Pick up a username that changed since we added them.
     final handle = map['username']?.toString() ?? '';

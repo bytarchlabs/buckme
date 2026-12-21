@@ -41,6 +41,7 @@ class AppData extends ChangeNotifier {
   String _bank = '';
   String _userName = 'User';
   String _userHandle = '';
+  String _availability = '';
   String _accountNumber = '';
 
   double _checkingBalance = 0.0;
@@ -295,6 +296,7 @@ class AppData extends ChangeNotifier {
     _bank = _prefs!.getString('bank_name') ?? '';
     _userName = _prefs!.getString('user_name') ?? 'User';
     _userHandle = _prefs!.getString('user_handle') ?? '';
+    _availability = _prefs!.getString('availability') ?? '';
     _accountNumber = _prefs!.getString('account_number') ?? '';
 
     _checkingBalance = (_prefs!.getDouble('checking_balance') ?? 0.0);
@@ -401,6 +403,22 @@ class AppData extends ChangeNotifier {
   Future<void> setUserHandle(String v) async {
     _userHandle = normalizeHandle(v);
     await _prefs!.setString('user_handle', _userHandle);
+    notifyListeners();
+  }
+
+  // ---- availability (Who's Free) ----
+
+  /// What the user tells friends they're doing right now. Empty = no
+  /// explicit status; friends just see the automatic presence.
+  String get availability => _availability;
+
+  /// Sets the free-text availability status and pushes it to friends.
+  Future<void> setAvailability(String v) async {
+    _availability = v.trim();
+    if (_availability.length > 80) {
+      _availability = _availability.substring(0, 80);
+    }
+    await _prefs!.setString('availability', _availability);
     notifyListeners();
   }
 
@@ -921,6 +939,7 @@ class AppData extends ChangeNotifier {
     _bank = '';
     _userName = 'User';
     _userHandle = '';
+    _availability = '';
     _accountNumber = '';
     _checkingBalance = 0.0;
     _savingsBalance = 0.0;

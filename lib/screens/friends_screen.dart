@@ -142,6 +142,92 @@ class _FriendsScreenState extends State<FriendsScreen> {
     }
   }
 
+  /// Picks (or clears) what friends see as my availability. Quick chips plus
+  /// a custom message.
+  Future<void> _editAvailability() async {
+    final controller = TextEditingController(
+      text: AppData.instance.availability,
+    );
+    const chips = ['Available', 'Busy', 'Working', 'Studying', 'Going out'];
+    final result = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppTheme.card,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text("What's your status?",
+                  style: TextStyle(
+                      color: AppTheme.textDark,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold)),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final chip in chips)
+                    ActionChip(
+                      label: Text(chip),
+                      backgroundColor: AppTheme.bg,
+                      labelStyle: const TextStyle(
+                          color: AppTheme.textDark, fontSize: 12),
+                      onPressed: () => Navigator.pop(ctx, chip),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: controller,
+                maxLength: 80,
+                style: const TextStyle(
+                    color: AppTheme.textDark, fontSize: 13),
+                decoration: const InputDecoration(
+                  hintText: 'or write something…',
+                  hintStyle:
+                      TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                  filled: true,
+                  fillColor: AppTheme.bg,
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, ''),
+                    child: const Text('Clear',
+                        style: TextStyle(color: AppTheme.warning)),
+                  ),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: () =>
+                        Navigator.pop(ctx, controller.text.trim()),
+                    style: FilledButton.styleFrom(
+                        backgroundColor: AppTheme.primary),
+                    child: const Text('Save'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    await AppData.instance.setAvailability(result);
+    unawaited(_svc.publishPresence());
+    if (mounted) {
+      AppToast.success(
+          context, result.isEmpty ? 'Status cleared' : 'Status: $result');
+    }
+  }
+
   void _showQr() {
     final link = _svc.inviteLink();
     showModalBottomSheet(
@@ -276,11 +362,12 @@ class _FriendsScreenState extends State<FriendsScreen> {
     final p = _presence[f.peerId];
     if (p == null || !p.online) return 'Offline';
     final parts = <String>[
-      'Online',
+      if (p.availability.isNotEmpty) p.availability,
       if (p.activity != FriendActivity.unknown) FriendPresence.label(p.activity),
       if (p.battery != null) '${p.battery}%${p.charging ? ' ⚡' : ''}',
       if (p.noSpendStreak > 0) '${p.noSpendStreak}d no-spend',
     ];
+    if (parts.isEmpty) return 'Online';
     return parts.join(' · ');
   }
 
@@ -385,6 +472,37 @@ class _FriendsScreenState extends State<FriendsScreen> {
                   ],
                 ),
               ),
+            const SizedBox(height: 14),
+            _row(
+              leading: const Icon(Icons.waving_hand_rounded,
+                  color: AppTheme.warning, size: 18),
+              title: AppData.instance.availability.isEmpty
+                  ? "Set what's free friends see"
+                  : AppData.instance.availability,
+              subtitle: 'Your availability · tap to change',
+              trailing: TextButton(
+                onPressed: _editAvailability,
+                child: Text(
+                  AppData.instance.availability.isEmpty ? 'Set' : 'Change',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ),
+            _row(
+              leading: const Icon(Icons.alternate_email,
+                  color: AppTheme.savings, size: 18),
+              title: AppData.instance.userHandle.isEmpty
+                  ? 'Pick your username'
+                  : '@${AppData.instance.userHandle}',
+              subtitle: 'Friends see this next to your name',
+              trailing: TextButton(
+                onPressed: _editUsername,
+                child: Text(
+                  AppData.instance.userHandle.isEmpty ? 'Set' : 'Change',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ),
             const SizedBox(height: 14),
             _section('Add a friend'),
             Row(
