@@ -4,12 +4,9 @@
 // reflects the latest balances, stories, deals, pools and so on. Feed moments
 // link back into the screens where the user can act on them.
 
-import 'dart:math' as math;
-
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/feed.dart';
-import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
@@ -73,7 +70,8 @@ class FeedService {
     return {for (final k in keys) k: groups[k]!};
   }
 
-  /// Everything currently worth showing on the home feed, newest first.
+  /// Everything currently worth showing on the home feed, newest first so
+  /// posts and stories read from most to least recent.
   static List<FeedMoment> build() {
     final data = AppData.instance;
     final me = FriendService.instance.myPeerId;
@@ -520,98 +518,14 @@ class FeedService {
       ));
     }
 
-    moments.sort(_compareMoments);
+    moments.sort((a, b) {
+      final byTime = b.createdAt.compareTo(a.createdAt);
+      if (byTime != 0) return byTime;
+      return a.id.compareTo(b.id);
+    });
     if (moments.length > maxMoments) {
       return moments.sublist(0, maxMoments);
     }
     return moments;
-  }
-
-  static const Map<FeedKind, double> _kindWeight = {
-    FeedKind.story: 0.85,
-    FeedKind.post: 0.80,
-    FeedKind.saving: 0.75,
-    FeedKind.goal: 0.65,
-    FeedKind.streak: 0.60,
-    FeedKind.noSpend: 0.55,
-    FeedKind.deal: 0.70,
-    FeedKind.price: 0.55,
-    FeedKind.errand: 0.65,
-    FeedKind.carpool: 0.60,
-    FeedKind.pool: 0.60,
-    FeedKind.split: 0.60,
-    FeedKind.souSou: 0.50,
-    FeedKind.meetup: 0.70,
-  };
-
-  /// Deterministic Instagram-style ranking: recency, affinity (mine beats
-  /// friends, which beat public; recent DMs and online presence add weight),
-  /// engagement (cheered / cheers received), kind weight and photo bonus.
-  static int _compareMoments(FeedMoment a, FeedMoment b) {
-    final diff = _momentScore(b).compareTo(_momentScore(a));
-    if (diff != 0) return diff;
-    final byTime = b.createdAt.compareTo(a.createdAt);
-    if (byTime != 0) return byTime;
-    return a.id.compareTo(b.id);
-  }
-
-  static double _momentScore(FeedMoment m) {
-    final data = AppData.instance;
-    final friendSvc = FriendService.instance;
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final ageHours =
-        ((now - m.createdAt).clamp(0, 1 << 50)) / 3600000.0;
-    final recency = math.exp(-ageHours / 18.0);
-
-    // Affinity: own > friend > public.
-    double affinity;
-    final peerId = m.authorPeerId.trim();
-    if (m.mine) {
-      affinity = 1.0;
-    } else if (peerId.isNotEmpty &&
-        data.friends.any((f) => f.peerId == peerId)) {
-      affinity = 0.8;
-    } else if (m.kind == FeedKind.story) {
-      // Incoming stories on this phone came from friends.
-      affinity = 0.75;
-    } else {
-      affinity = 0.45;
-    }
-    if (!m.mine && peerId.isNotEmpty) {
-      // Recent private conversation pulls that person's moments closer.
-      var dmCount = 0;
-      DirectMessage? latest;
-      for (final msg in data.messages) {
-        if (msg.peerId != peerId) continue;
-        dmCount++;
-        if (latest == null || msg.timestamp > latest.timestamp) {
-          latest = msg;
-        }
-      }
-      if (latest != null) {
-        final dmAgeHours =
-            ((now - latest.timestamp).clamp(0, 1 << 50)) / 3600000.0;
-        final dmRecency = math.exp(-dmAgeHours / 72.0);
-        affinity += math.min(dmCount, 10) * 0.012 + dmRecency * 0.08;
-      }
-      final presence = friendSvc.presenceOf(peerId);
-      if (presence != null && presence.online) affinity += 0.06;
-    }
-    affinity = affinity.clamp(0.0, 1.0);
-
-    // Engagement: cheering and cheers received from friends.
-    var engagement = 0.0;
-    if (data.isCheered(m.id)) engagement += 0.5;
-    final cheers = friendSvc.cheerCountFor(m.id);
-    if (cheers > 0) engagement += math.min(cheers, 10) * 0.12;
-    engagement = engagement.clamp(0.0, 1.0);
-
-    final kind = _kindWeight[m.kind] ?? 0.5;
-    final media = m.hasImage ? 1.0 : 0.0;
-    return recency * 0.50 +
-        affinity * 0.24 +
-        engagement * 0.10 +
-        kind * 0.11 +
-        media * 0.05;
   }
 }

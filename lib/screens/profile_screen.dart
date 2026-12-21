@@ -110,6 +110,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   @override
   Widget build(BuildContext context) {
     final data = context.watch<AppData>();
+    // `build()` returns moments newest first, so the grid (and the feed)
+    // runs from most to least recent.
     final moments = FeedService.build();
     final mine = moments.where((m) => m.mine).toList();
     final noSpend = NoSpendService.instance.stats;
