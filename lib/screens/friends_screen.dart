@@ -279,6 +279,8 @@ class _FriendsScreenState extends State<FriendsScreen> {
 
   int get _spendZoneCount => AppData.instance.spendZones.length;
 
+  int get _splitCount => FriendService.instance.splitsNow.length;
+
   /// "Online · Walking · 82%", or "Offline", for one friend.
   String _presenceLine(Friend f) {
     final p = _presence[f.peerId];
@@ -596,6 +598,37 @@ class _FriendsScreenState extends State<FriendsScreen> {
                     color: AppTheme.textMuted, size: 18),
                 onTap: () async {
                   await Navigator.pushNamed(context, '/no-spend');
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+            const SizedBox(height: 18),
+            _section('Receipt splitting'),
+            Container(
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: ListTile(
+                dense: true,
+                leading: const Icon(Icons.call_split,
+                    color: AppTheme.accent, size: 20),
+                title: const Text('Split receipts',
+                    style: TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  _splitCount == 0
+                      ? 'Split a bill with friends and track who paid you back'
+                      : '$_splitCount live split${_splitCount == 1 ? '' : 's'} with friends',
+                  style:
+                      const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                ),
+                trailing: const Icon(Icons.chevron_right,
+                    color: AppTheme.textMuted, size: 18),
+                onTap: () async {
+                  await Navigator.pushNamed(context, '/receipt-split');
                   if (mounted) setState(() {});
                 },
               ),

@@ -238,6 +238,18 @@ class _ReceiptTile extends StatelessWidget {
               ),
             ),
             IconButton(
+              tooltip: 'Split with friends',
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+              icon: const Icon(Icons.call_split, color: AppTheme.accent, size: 19),
+              onPressed: () => Navigator.pushNamed(context, '/receipt-split',
+                  arguments: receipt),
+            ),
+            IconButton(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
               icon: const Icon(Icons.delete_outline, color: AppTheme.textMuted, size: 20),
               onPressed: () => onDelete(),
             ),

@@ -43,6 +43,7 @@ import 'package:buckme_savings/screens/errands_screen.dart';
 import 'package:buckme_savings/screens/carpool_screen.dart';
 import 'package:buckme_savings/screens/bulk_pool_screen.dart';
 import 'package:buckme_savings/screens/no_spend_screen.dart';
+import 'package:buckme_savings/screens/receipt_split_screen.dart';
 import 'package:buckme_savings/screens/sou_sou_screen.dart';
 import 'package:buckme_savings/screens/commute_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
@@ -51,6 +52,7 @@ import 'package:buckme_savings/widgets/app_gate.dart';
 import 'package:buckme_savings/services/update_service.dart';
 import 'package:buckme_savings/services/tip_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
+import 'package:buckme_savings/services/receipt_store.dart';
 
 /// Lets the background update checker show dialogs on the running app.
 final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
@@ -244,6 +246,13 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/sou-sou':
             page = const SouSouScreen();
+            break;
+          case '/receipt-split':
+            page = ReceiptSplitScreen(
+              receipt: settings.arguments is Receipt
+                  ? settings.arguments as Receipt
+                  : null,
+            );
             break;
           case '/commute':
             page = const CommuteScreen();

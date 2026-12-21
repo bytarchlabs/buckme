@@ -15,6 +15,7 @@ import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/price_entry.dart';
+import 'package:buckme_savings/models/receipt_split.dart';
 import 'package:buckme_savings/models/sou_sou.dart';
 import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
@@ -85,6 +86,7 @@ class AppData extends ChangeNotifier {
   List<BulkPool> _pools = [];
   List<SpendZone> _spendZones = [];
   List<SouSou> _souSous = [];
+  List<ReceiptSplit> _splits = [];
 
   // ---- getters ----
   String get bank => _bank;
@@ -161,6 +163,9 @@ class AppData extends ChangeNotifier {
 
   /// Rotating savings clubs tracked on this phone.
   List<SouSou> get souSous => _souSous;
+
+  /// Receipt splits shared with friends (live ones only).
+  List<ReceiptSplit> get splits => _splits;
 
   // ---- derived helpers (Phase 1 features) ----
 
@@ -282,6 +287,7 @@ class AppData extends ChangeNotifier {
     _pools = BulkPool.decode(_prefs!.getString('pools') ?? '');
     _spendZones = SpendZone.decode(_prefs!.getString('spend_zones') ?? '');
     _souSous = SouSou.decode(_prefs!.getString('sou_sous') ?? '');
+    _splits = ReceiptSplit.decode(_prefs!.getString('splits') ?? '');
     // Persist the purge so expired stories don't come back next launch.
     if (_stories.length != storedStories.length) {
       _prefs!.setString('stories', Story.encode(_stories));
@@ -575,6 +581,12 @@ class AppData extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setSplits(List<ReceiptSplit> v) async {
+    _splits = v.where((s) => s.isValid && s.isLive).toList();
+    await _prefs!.setString('splits', ReceiptSplit.encode(_splits));
+    notifyListeners();
+  }
+
   Future<void> setCommute(List<CommuteTrip> trips, {double? totalCost, double? totalMinutes}) async {
     _commute = trips;
     _commuteTotalCost = totalCost ?? _commuteTotalCost;
@@ -751,6 +763,7 @@ class AppData extends ChangeNotifier {
     _pools = [];
     _spendZones = [];
     _souSous = [];
+    _splits = [];
     await RelayStore.instance.clear();
     await _prefs!.clear();
     notifyListeners();

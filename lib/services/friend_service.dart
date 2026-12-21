@@ -30,6 +30,7 @@ import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/presence.dart';
+import 'package:buckme_savings/models/receipt_split.dart';
 import 'package:buckme_savings/models/relay.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
@@ -73,6 +74,8 @@ class _Wire {
   static const carpoolRemove = 'carpool_remove';
   static const pool = 'pool';
   static const poolRemove = 'pool_remove';
+  static const split = 'split';
+  static const splitRemove = 'split_remove';
 }
 
 class FriendService {
@@ -119,6 +122,9 @@ class FriendService {
   /// Bulk pool ids removed or dismissed on this phone.
   final Set<String> _poolsRemoved = {};
   final _poolController = StreamController<List<BulkPool>>.broadcast();
+  /// Receipt split ids removed or dismissed on this phone.
+  final Set<String> _splitsRemoved = {};
+  final _splitController = StreamController<List<ReceiptSplit>>.broadcast();
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -408,6 +414,7 @@ class FriendService {
     conn.onOpen(() {
       _connections[conn.peerId] = conn;
       _markOnline(conn.peerId);
+      _pushSplitsTo(conn.peerId);
     });
   }
 
@@ -434,6 +441,8 @@ class FriendService {
       unawaited(_ensureRelayLoaded().then((_) => _forwardRelay()));
       // Catch a newly reachable friend up on the rooms we're in.
       unawaited(publishRoomPins());
+      // Same for private receipt splits involving us both.
+      _pushSplitsTo(peerId);
       if (!opened.isCompleted) opened.complete(true);
     });
     conn.onData((data) => _handleMessage(conn, data));
@@ -584,6 +593,14 @@ class FriendService {
           _applyPool(map);
         case _Wire.poolRemove:
           _applyPoolRemove(map['id']?.toString() ?? '');
+        case _Wire.split:
+          _applySplit(map, from: from);
+        case _Wire.splitRemove:
+          _applySplitRemove(
+            map['id']?.toString() ?? '',
+            from: from,
+            createdBy: map['created_by']?.toString(),
+          );
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -1670,6 +1687,349 @@ class FriendService {
     }
   }
 
+  // ---- receipt splits over data channels ----
+
+  /// Live receipt splits involving this phone, newest first.
+  List<ReceiptSplit> get splitsNow {
+    final list = AppData.instance.splits
+        .where((s) => s.isLive && !_splitsRemoved.contains(s.id))
+        .toList();
+    list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return list;
+  }
+
+  /// Emits the split list whenever a split or share status changes.
+  Stream<List<ReceiptSplit>> get splitUpdates => _splitController.stream;
+
+  /// Splits [total] evenly between [friends] and (unless [includeMe] is false)
+  /// us, then sends each participant their share directly over the peer data
+  /// channel. Returns null when there is nobody to split with or the amount
+  /// is too small to give everyone a positive share.
+  Future<ReceiptSplit?> createSplit({
+    required String merchant,
+    required double total,
+    String receiptId = '',
+    String note = '',
+    bool includeMe = true,
+    required List<Friend> friends,
+  }) async {
+    final title = merchant.trim();
+    if (title.isEmpty || total <= 0 || !total.isFinite) return null;
+    final me = _myPeerId;
+    if (me.isEmpty) return null;
+    final picked = <Friend>[];
+    final seen = <String>{me};
+    for (final f in friends) {
+      if (f.pending || f.peerId.isEmpty) continue;
+      if (seen.add(f.peerId)) picked.add(f);
+    }
+    if (picked.isEmpty) return null;
+    final count = picked.length + (includeMe ? 1 : 0);
+    final totalCents = (total * 100).round();
+    final per = totalCents ~/ count;
+    if (totalCents <= 0 || per <= 0) return null;
+    var remainder = totalCents - per * count;
+    int nextCents() {
+      final c = per + (remainder > 0 ? 1 : 0);
+      if (remainder > 0) remainder--;
+      return c;
+    }
+
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final shares = <SplitShare>[];
+    if (includeMe) {
+      shares.add(SplitShare(
+        peerId: me,
+        name: _myName,
+        amount: nextCents() / 100,
+        paid: true,
+        paidAt: now,
+      ));
+    }
+    for (final f in picked) {
+      shares.add(SplitShare(
+        peerId: f.peerId,
+        name: f.name.trim().isEmpty ? 'Friend' : f.name.trim(),
+        amount: nextCents() / 100,
+      ));
+    }
+    final split = ReceiptSplit(
+      id: 'split-$now-${title.hashCode}-${picked.length}',
+      receiptId: receiptId,
+      merchant: title,
+      total: totalCents / 100,
+      note: note.trim(),
+      createdBy: me,
+      createdByName: _myName,
+      createdAt: now,
+      updatedAt: now,
+      shares: shares,
+    );
+    if (!split.isValid) return null;
+    _splitsRemoved.remove(split.id);
+    await _saveSplit(split);
+    unawaited(_deliverSplit(split));
+    _splitController.add(splitsNow);
+    return split;
+  }
+
+  /// Marks one share paid or unpaid. The creator can update any friend's
+  /// share; a participant can only update their own.
+  Future<bool> markSplitPaid(String id, String sharePeerId, bool paid) async {
+    final current = _splitById(id);
+    if (current == null || !current.isLive) return false;
+    final me = _myPeerId;
+    if (current.createdBy != me && sharePeerId != me) return false;
+    final share = current.shareFor(sharePeerId);
+    if (share == null || share.peerId == current.createdBy) return false;
+    if (share.paid == paid) return true;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final shares = current.shares
+        .map((s) => s.peerId == sharePeerId
+            ? s.copyWith(paid: paid, paidAt: paid ? now : null)
+            : s)
+        .toList();
+    final updatedAt = now > current.updatedAt ? now : current.updatedAt + 1;
+    final updated = current.copyWith(shares: shares, updatedAt: updatedAt);
+    await _saveSplit(updated);
+    unawaited(_deliverSplit(updated));
+    _splitController.add(splitsNow);
+    return true;
+  }
+
+  /// The creator removes a split for everyone on it.
+  Future<bool> removeSplit(String id) async {
+    final current = _splitById(id);
+    if (current == null || current.createdBy != _myPeerId) return false;
+    _splitsRemoved.add(id);
+    final list = List<ReceiptSplit>.from(AppData.instance.splits)
+      ..removeWhere((s) => s.id == id);
+    await AppData.instance.setSplits(list);
+    final message = {
+      'type': _Wire.splitRemove,
+      'id': id,
+      'created_by': _myPeerId,
+    };
+    for (final peerId in current.shares.map((s) => s.peerId).toSet()) {
+      if (peerId == _myPeerId || peerId.isEmpty) continue;
+      final conn = _connections[peerId];
+      if (conn != null && conn.isOpen) {
+        try {
+          conn.send(jsonEncode(message));
+          continue;
+        } catch (_) {}
+      }
+      unawaited(sendTo(peerId, message));
+    }
+    _splitController.add(splitsNow);
+    return true;
+  }
+
+  /// Hides a split on this phone without telling the creator.
+  Future<void> dismissSplit(String id) async {
+    if (id.isEmpty) return;
+    _splitsRemoved.add(id);
+    final list = List<ReceiptSplit>.from(AppData.instance.splits)
+      ..removeWhere((s) => s.id == id);
+    await AppData.instance.setSplits(list);
+    _splitController.add(splitsNow);
+  }
+
+  ReceiptSplit? _splitById(String id) {
+    for (final s in AppData.instance.splits) {
+      if (s.id == id) return s;
+    }
+    return null;
+  }
+
+  Future<void> _saveSplit(ReceiptSplit split) async {
+    final list = List<ReceiptSplit>.from(AppData.instance.splits)
+      ..removeWhere((s) => s.id == split.id)
+      ..insert(0, split);
+    await AppData.instance.setSplits(list);
+  }
+
+  /// Sends [split] directly over the data channel to the people involved:
+  /// participants when we are the creator, the creator when we are a guest.
+  Future<void> _deliverSplit(ReceiptSplit split) async {
+    final me = _myPeerId;
+    final targets = <String>{};
+    if (split.createdBy == me) {
+      for (final s in split.shares) {
+        if (s.peerId != me) targets.add(s.peerId);
+      }
+    } else if (split.includes(me)) {
+      targets.add(split.createdBy);
+    }
+    if (targets.isEmpty) return;
+    final message = {'type': _Wire.split, ...split.toJson()};
+    for (final peerId in targets) {
+      final conn = _connections[peerId];
+      if (conn != null && conn.isOpen) {
+        try {
+          conn.send(jsonEncode(message));
+          continue;
+        } catch (_) {}
+      }
+      // Offline friends catch up through _pushSplitsTo when they reconnect;
+      // this also tries to reach friends who are online but not connected yet.
+      unawaited(sendTo(peerId, message));
+    }
+  }
+
+  /// Pushes splits shared with [peerId] when their data channel opens.
+  void _pushSplitsTo(String peerId) {
+    if (peerId.isEmpty) return;
+    final conn = _connections[peerId];
+    if (conn == null || !conn.isOpen) return;
+    final me = _myPeerId;
+    for (final split in AppData.instance.splits) {
+      if (!split.isLive || _splitsRemoved.contains(split.id)) continue;
+      final fromMe = split.createdBy == me && split.includes(peerId);
+      final toMe = split.createdBy == peerId && split.includes(me);
+      if (!fromMe && !toMe) continue;
+      try {
+        conn.send(jsonEncode({'type': _Wire.split, ...split.toJson()}));
+      } catch (_) {}
+    }
+  }
+
+  void _removeLocalSplit(String id) {
+    final existing = _splitById(id);
+    if (existing == null) return;
+    final list = List<ReceiptSplit>.from(AppData.instance.splits)
+      ..removeWhere((s) => s.id == id);
+    unawaited(AppData.instance.setSplits(list));
+    _splitController.add(splitsNow);
+  }
+
+  void _applySplit(Map<String, dynamic> map, {String? from}) {
+    final incoming = ReceiptSplit.fromJson(map);
+    if (!incoming.isValid) return;
+    final me = _myPeerId;
+    if (_splitsRemoved.contains(incoming.id)) return;
+    // Only the creator may define or change a split for a guest; a guest can
+    // only send updates about a split they are part of, back to the creator.
+    if (from != null && from != me) {
+      if (incoming.createdBy == me) {
+        if (!incoming.includes(from)) return;
+      } else if (from != incoming.createdBy) {
+        return;
+      }
+    }
+    if (incoming.createdBy != me && !incoming.includes(me)) return;
+    if (!incoming.isLive) {
+      _removeLocalSplit(incoming.id);
+      return;
+    }
+    final existing = _splitById(incoming.id);
+    final mine = incoming.createdBy == me;
+    final notifId = incoming.id.hashCode.remainder(100000);
+    if (existing == null) {
+      // A friend introducing a split to us must be its creator.
+      if (!mine && from != null && from != incoming.createdBy) return;
+      final list = List<ReceiptSplit>.from(AppData.instance.splits)
+        ..removeWhere((s) => s.id == incoming.id)
+        ..insert(0, incoming);
+      unawaited(AppData.instance.setSplits(list));
+      _splitController.add(splitsNow);
+      if (!mine) {
+        final myShare = incoming.shareFor(me);
+        unawaited(NotificationService.instance.show(
+          title: '${incoming.createdByName} split a receipt',
+          body: '${incoming.title} · \$${incoming.total.toStringAsFixed(2)}'
+              '${myShare == null ? '' : ' · your share \$${myShare.amount.toStringAsFixed(2)}'}',
+          id: notifId,
+        ));
+      }
+      return;
+    }
+    if (mine) {
+      if (from == null || from == me) return;
+      // A participant can only report their own share; merge just that slice
+      // and send the creator-authoritative split back to everyone.
+      final incomingShare = incoming.shareFor(from);
+      final currentShare = existing.shareFor(from);
+      if (incomingShare == null || currentShare == null) return;
+      if (currentShare.paid == incomingShare.paid) return;
+      final shares = existing.shares
+          .map((s) => s.peerId == from
+              ? s.copyWith(
+                  paid: incomingShare.paid,
+                  paidAt: incomingShare.paid ? incomingShare.paidAt : null)
+              : s)
+          .toList();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final latest = existing.updatedAt > incoming.updatedAt
+          ? existing.updatedAt
+          : incoming.updatedAt;
+      final updatedAt = now > latest ? now : latest + 1;
+      final merged = existing.copyWith(shares: shares, updatedAt: updatedAt);
+      unawaited(_saveSplit(merged));
+      _splitController.add(splitsNow);
+      unawaited(_deliverSplit(merged));
+      unawaited(NotificationService.instance.show(
+        title: incomingShare.paid
+            ? '${currentShare.name} paid their share'
+            : '${currentShare.name} marked their share unpaid',
+        body: '\$${currentShare.amount.toStringAsFixed(2)} · ${merged.title} · '
+            '\$${merged.paidTotal.toStringAsFixed(2)} of '
+            '\$${merged.friendsTotal.toStringAsFixed(2)} paid',
+        id: notifId,
+      ));
+      return;
+    }
+    // Creator-authoritative update for a split we are taking part in.
+    if (from != null && from != incoming.createdBy) return;
+    if (incoming.updatedAt <= existing.updatedAt) return;
+    final list = List<ReceiptSplit>.from(AppData.instance.splits)
+      ..removeWhere((s) => s.id == incoming.id)
+      ..insert(0, incoming);
+    unawaited(AppData.instance.setSplits(list));
+    _splitController.add(splitsNow);
+    final before = existing.shareFor(me);
+    final after = incoming.shareFor(me);
+    if (before != null && after != null && before.paid != after.paid) {
+      unawaited(NotificationService.instance.show(
+        title: after.paid
+            ? '${incoming.createdByName} marked your share paid'
+            : '${incoming.createdByName} marked your share unpaid',
+        body: '\$${after.amount.toStringAsFixed(2)} · ${incoming.title}',
+        id: notifId,
+      ));
+    } else if (!existing.allPaid && incoming.allPaid) {
+      unawaited(NotificationService.instance.show(
+        title: 'Receipt split settled',
+        body: 'Everyone paid their share of '
+            '\$${incoming.total.toStringAsFixed(2)} at ${incoming.title}',
+        id: notifId,
+      ));
+    }
+  }
+
+  void _applySplitRemove(String id, {String? from, String? createdBy}) {
+    if (id.isEmpty) return;
+    final existing = _splitById(id);
+    if (existing != null) {
+      final fromCreator = from == existing.createdBy ||
+          (from == null && createdBy == existing.createdBy);
+      if (!fromCreator) return;
+    }
+    _splitsRemoved.add(id);
+    if (existing == null) return;
+    final list = List<ReceiptSplit>.from(AppData.instance.splits)
+      ..removeWhere((s) => s.id == id);
+    unawaited(AppData.instance.setSplits(list));
+    _splitController.add(splitsNow);
+    if (existing.createdBy != _myPeerId) {
+      unawaited(NotificationService.instance.show(
+        title: 'Receipt split removed',
+        body: '${existing.createdByName} removed ${existing.title}',
+        id: id.hashCode.remainder(100000),
+      ));
+    }
+  }
+
   // ---- gossip relay ----
 
   /// Ids keep being remembered for [RelayEnvelope.lifetime], then drop off.
@@ -1774,6 +2134,13 @@ class FriendService {
         _applyPool(payload);
       case 'pool_remove':
         _applyPoolRemove(payload['id']?.toString() ?? '');
+      case 'split':
+        _applySplit(payload);
+      case 'split_remove':
+        _applySplitRemove(
+          payload['id']?.toString() ?? '',
+          createdBy: payload['created_by']?.toString(),
+        );
     }
   }
 
