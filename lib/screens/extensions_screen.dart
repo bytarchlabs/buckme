@@ -7,7 +7,6 @@ import 'package:file_picker/file_picker.dart';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'package:buckme_savings/extensions/manager.dart';
-import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
@@ -261,22 +260,22 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
   }
 
   Widget _empty() {
-    return Center(
+    return const Center(
       child: Padding(
-        padding: const EdgeInsets.all(32),
+        padding: EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.extension_outlined,
+            Icon(Icons.extension_outlined,
                 color: AppTheme.textMuted, size: 48),
-            const SizedBox(height: 12),
-            const Text('No extensions yet',
+            SizedBox(height: 12),
+            Text('No extensions yet',
                 style: TextStyle(
                     color: AppTheme.textDark,
                     fontSize: 16,
                     fontWeight: FontWeight.w700)),
-            const SizedBox(height: 6),
-            const Text(
+            SizedBox(height: 6),
+            Text(
               'Extensions are small Dart apps that run inside BuckMe with '
               'the permissions you approve. Install a bundle from a '
               'developer you trust.',
@@ -339,7 +338,7 @@ class _ExtensionCard extends StatelessWidget {
           children: [
             Switch(
               value: extension.enabled,
-              activeColor: AppTheme.primary,
+              activeThumbColor: AppTheme.primary,
               onChanged: (_) => onToggle?.call(),
             ),
             IconButton(
