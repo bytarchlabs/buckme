@@ -220,6 +220,17 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                 color: AppTheme.textDark,
                 fontSize: 18,
                 fontWeight: FontWeight.w800)),
+        actions: [
+          IconButton(
+            tooltip: 'Marketplace',
+            onPressed: () async {
+              await Navigator.pushNamed(context, '/marketplace');
+              await _reload();
+            },
+            icon: const Icon(Icons.storefront_outlined,
+                color: AppTheme.textMuted, size: 22),
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _installing ? null : _install,

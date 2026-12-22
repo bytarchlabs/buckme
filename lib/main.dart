@@ -51,6 +51,7 @@ import 'package:buckme_savings/screens/help_screen.dart';
 import 'package:buckme_savings/screens/safety_screen.dart';
 import 'package:buckme_savings/screens/extensions_screen.dart';
 import 'package:buckme_savings/screens/extension_screen.dart';
+import 'package:buckme_savings/screens/marketplace_screen.dart';
 import 'package:buckme_savings/screens/carpool_screen.dart';
 import 'package:buckme_savings/screens/bulk_pool_screen.dart';
 import 'package:buckme_savings/screens/no_spend_screen.dart';
@@ -331,6 +332,9 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/extensions':
             page = const ExtensionsScreen();
+            break;
+          case '/marketplace':
+            page = const MarketplaceScreen();
             break;
           case '/extension': {
             final id = settings.arguments is String
