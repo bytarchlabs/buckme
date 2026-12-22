@@ -78,6 +78,10 @@ class ExtensionManager {
   List<InstalledExtension> _installed = [];
   bool _loaded = false;
 
+  /// Permissions the user has explicitly revoked, as
+  /// `<extensionId>:<permissionName>` keys.
+  Set<String> _revokedKeys = {};
+
   List<InstalledExtension> get installed => List.unmodifiable(_installed);
 
   /// Re-reads the store (called by the manager screen on return).
@@ -111,6 +115,9 @@ class ExtensionManager {
       }
     }
     _installed = list;
+    _revokedKeys =
+        (prefs.getStringList('extension_revoked_permissions') ?? const [])
+            .toSet();
     _loaded = true;
   }
 
@@ -180,17 +187,55 @@ class ExtensionManager {
   Future<void> uninstall(String id) async {
     await _ensureLoaded();
     _installed.removeWhere((e) => e.manifest.id == id);
+    _revokedKeys.removeWhere((key) => key.startsWith('$id:'));
+    await _saveRevoked();
     await _save();
   }
 
-  /// Grants for an extension, recomputed from its manifest (so revoking a
-  /// permission means editing the manifest, which only an update does).
-  ExtensionGrants grantsFor(String id) {
+  /// Permissions the user has explicitly revoked, per extension id. A
+  /// revoked permission is removed from the effective grants even though
+  /// the manifest still declares it; restoring it gives it back.
+
+  /// Revokes one permission for [id]. Returns false when the extension
+  /// never had it.
+  Future<bool> revokePermission(String id, ExtensionPermission permission) async {
+    await _ensureLoaded();
     final ext = byId(id);
-    if (ext == null) {
-      return const ExtensionGrants({});
-    }
-    return ExtensionGrants(ext.manifest.permissions.toSet());
+    if (ext == null) return false;
+    if (!ext.manifest.permissions.contains(permission)) return false;
+    _revokedKeys.add('$id:${permission.wireName}');
+    await _saveRevoked();
+    return true;
+  }
+
+  /// Restores a revoked permission.
+  Future<void> restorePermission(String id, ExtensionPermission permission) async {
+    await _ensureLoaded();
+    _revokedKeys.remove('$id:${permission.wireName}');
+    await _saveRevoked();
+  }
+
+  Future<void> _saveRevoked() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList('extension_revoked_permissions', _revokedKeys.toList());
+  }
+
+  /// Grants for an extension: its manifest permissions minus the ones the
+  /// user revoked. Safe to call before an explicit load (the runtime calls
+  /// it when rendering).
+  Future<ExtensionGrants> grantsFor(String id) async {
+    await _ensureLoaded();
+    return grantsForSync(id);
+  }
+
+  /// Synchronous grants, for UI that has already loaded the manager.
+  ExtensionGrants grantsForSync(String id) {
+    final ext = byId(id);
+    if (ext == null) return const ExtensionGrants({});
+    final effective = ext.manifest.permissions
+        .where((p) => !_revokedKeys.contains('$id:${p.wireName}'))
+        .toSet();
+    return ExtensionGrants(effective);
   }
 
   /// A standalone installer for testing: writes a bundle to disk and reads

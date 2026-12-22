@@ -57,9 +57,11 @@ class ExtensionRuntime {
   /// Renders [manifest]'s entrypoint from [sources] inside the host widget
   /// tree. Throws [ExtensionLoadException] with a user-safe message when
   /// the extension fails to load; the raw error goes to the extension log.
+  /// [grants] are the effective permissions (manifest minus revocations).
   Widget build({
     required ExtensionManifest manifest,
     required Map<String, String> sources,
+    required ExtensionGrants grants,
     required BuildContext context,
   }) {
     final entrySource = sources[manifest.entrypoint];
@@ -69,7 +71,7 @@ class ExtensionRuntime {
     }
     final api = ExtensionHostApi(
       extensionId: manifest.id,
-      grants: ExtensionGrants(manifest.permissions.toSet()),
+      grants: grants,
     );
     try {
       final interpreter = _runner.interpreter;

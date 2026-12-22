@@ -205,18 +205,6 @@ void main() {
         ...manifestFor('com.example.weather', '1.0.0'),
         ...manifestFor('com.example.aardvark', '1.0.0'),
       };
-      String releaseFor(String id, String v) => jsonEncode([
-            {
-              'tag_name': '$id@$v',
-              'assets': [
-                {
-                  'name': 'manifest.json',
-                  'browser_download_url':
-                      'https://example.com/$id-$v.json',
-                }
-              ],
-            }
-          ]);
       final client = StubClient({
         'https://api.github.com/repos/alice/extensions/releases?per_page=100':
             jsonEncode([

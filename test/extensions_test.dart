@@ -316,6 +316,97 @@ void main() {
       await ExtensionManager.instance.reload();
       expect(ExtensionManager.instance.byId('com.example.weather'), isNotNull);
     });
+
+    test('revoking a permission removes it from the effective grants',
+        () async {
+      final sources = bundle();
+      await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries) e.key: sha256Of(e.value),
+        },
+      );
+      // The manifest grants network and notifications.
+      expect(
+          ExtensionManager.instance
+              .grantsForSync('com.example.weather')
+              .allows(ExtensionPermission.network),
+          isTrue);
+      expect(
+          await ExtensionManager.instance.revokePermission(
+              'com.example.weather', ExtensionPermission.network),
+          isTrue);
+      final grants =
+          ExtensionManager.instance.grantsForSync('com.example.weather');
+      expect(grants.allows(ExtensionPermission.network), isFalse);
+      // The other grant is untouched.
+      expect(grants.allows(ExtensionPermission.notifications), isTrue);
+      // Restoring gives it back.
+      await ExtensionManager.instance.restorePermission(
+          'com.example.weather', ExtensionPermission.network);
+      expect(
+          ExtensionManager.instance
+              .grantsForSync('com.example.weather')
+              .allows(ExtensionPermission.network),
+          isTrue);
+    });
+
+    test('revoking a permission the extension never had is a no-op', () async {
+      final sources = bundle();
+      await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries) e.key: sha256Of(e.value),
+        },
+      );
+      expect(
+          await ExtensionManager.instance.revokePermission(
+              'com.example.weather', ExtensionPermission.storage),
+          isFalse);
+    });
+
+    test('revocations persist across a reload', () async {
+      final sources = bundle();
+      await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries) e.key: sha256Of(e.value),
+        },
+      );
+      await ExtensionManager.instance.revokePermission(
+          'com.example.weather', ExtensionPermission.network);
+      await ExtensionManager.instance.reload();
+      expect(
+          ExtensionManager.instance
+              .grantsForSync('com.example.weather')
+              .allows(ExtensionPermission.network),
+          isFalse);
+    });
+
+    test('uninstalling clears the revocations', () async {
+      final sources = bundle();
+      await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries) e.key: sha256Of(e.value),
+        },
+      );
+      await ExtensionManager.instance.revokePermission(
+          'com.example.weather', ExtensionPermission.network);
+      await ExtensionManager.instance.uninstall('com.example.weather');
+      // Reinstalling starts with a clean grant set.
+      await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries) e.key: sha256Of(e.value),
+        },
+      );
+      expect(
+          ExtensionManager.instance
+              .grantsForSync('com.example.weather')
+              .allows(ExtensionPermission.network),
+          isTrue);
+    });
   });
 }
 

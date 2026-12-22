@@ -48,9 +48,12 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
     }
     setState(() => _title = ext.manifest.name);
     try {
+      final grants =
+          await ExtensionManager.instance.grantsFor(ext.manifest.id);
       final widget = ExtensionRuntime.instance.build(
         manifest: ext.manifest,
         sources: ext.sources,
+        grants: grants,
         context: context,
       );
       if (!mounted) return;

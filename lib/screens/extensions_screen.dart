@@ -179,6 +179,10 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
   }
 
   void _details(InstalledExtension ext) {
+    final grants = ExtensionManager.instance.grantsForSync(ext.manifest.id);
+    final revoked = ext.manifest.permissions
+        .where((p) => !grants.allows(p))
+        .toSet();
     showModalBottomSheet(
       context: context,
       backgroundColor: AppTheme.card,
@@ -220,14 +224,45 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 2),
                     child: Row(
                       children: [
-                        const Icon(Icons.verified_user_outlined,
-                            color: AppTheme.savings, size: 15),
+                        Icon(
+                          revoked.contains(p)
+                              ? Icons.block_rounded
+                              : Icons.verified_user_outlined,
+                          color: revoked.contains(p)
+                              ? Colors.redAccent
+                              : AppTheme.savings,
+                          size: 15,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
-                            child: Text(p.explanation,
-                                style: const TextStyle(
-                                    color: AppTheme.textMuted,
+                            child: Text(
+                                revoked.contains(p)
+                                    ? '${p.explanation} (revoked)'
+                                : p.explanation,
+                                style: TextStyle(
+                                    color: revoked.contains(p)
+                                        ? AppTheme.textMuted
+                                        : AppTheme.textDark,
                                     fontSize: 12))),
+                        TextButton(
+                          onPressed: () async {
+                            if (revoked.contains(p)) {
+                              await ExtensionManager.instance
+                                  .restorePermission(ext.manifest.id, p);
+                            } else {
+                              await ExtensionManager.instance
+                                  .revokePermission(ext.manifest.id, p);
+                            }
+                            if (ctx.mounted) Navigator.pop(ctx);
+                            await _reload();
+                          },
+                          child: Text(revoked.contains(p) ? 'Restore' : 'Revoke',
+                              style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: revoked.contains(p)
+                                      ? AppTheme.savings
+                                      : Colors.redAccent)),
+                        ),
                       ],
                     ),
                   ),
@@ -307,22 +342,22 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
   }
 
   Widget _empty() {
-    return const Center(
+    return Center(
       child: Padding(
-        padding: EdgeInsets.all(32),
+        padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.extension_outlined,
+            const Icon(Icons.extension_outlined,
                 color: AppTheme.textMuted, size: 48),
-            SizedBox(height: 12),
-            Text('No extensions yet',
+            const SizedBox(height: 12),
+            const Text('No extensions yet',
                 style: TextStyle(
                     color: AppTheme.textDark,
                     fontSize: 16,
                     fontWeight: FontWeight.w700)),
-            SizedBox(height: 6),
-            Text(
+            const SizedBox(height: 6),
+            const Text(
               'Extensions are small Dart apps that run inside BuckMe with '
               'the permissions you approve. Install a bundle from a '
               'developer you trust.',
