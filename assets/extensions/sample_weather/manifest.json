@@ -1,0 +1,10 @@
+{
+  "id": "com.buckme.sample.weather",
+  "name": "Sample Weather",
+  "version": "1.0.0",
+  "description": "A sample extension showing the extension API: a weather card built from real Dart source, rendered by the host.",
+  "publisher": "BuckMe Sample",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["network"]
+}

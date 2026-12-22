@@ -499,6 +499,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => Navigator.pushNamed(context, '/backup'),
             ),
             const SizedBox(height: 8),
+            _Section(title: 'Extensions'),
+            _Tile(
+              icon: Icons.extension_outlined,
+              title: 'Extensions',
+              subtitle: 'Small Dart apps that run inside BuckMe',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () => Navigator.pushNamed(context, '/extensions'),
+            ),
+            const SizedBox(height: 8),
+            const SizedBox(height: 8),
             const SizedBox(height: 8),
             _Section(title: 'About'),
             _Tile(

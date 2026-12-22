@@ -42,6 +42,10 @@ class AppData extends ChangeNotifier {
 
   SharedPreferences? _prefs;
 
+  /// The underlying prefs store, for the extension sandbox's namespaced
+  /// keys (the extension storage never touches AppData's own keys).
+  SharedPreferences get preferences => _prefs!;
+
   // ---- cached values ----
   String _bank = '';
   String _userName = 'User';

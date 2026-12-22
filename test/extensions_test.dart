@@ -1,0 +1,334 @@
+// The extension runtime: manifest validation, permission gating and the
+// host API sandbox.
+//
+// The manifest is the security contract (what the extension is and what it
+// may touch), the host API is the enforcement point (every call checks the
+// grant), and the manager is the lifecycle (install with integrity checks,
+// enable, disable, uninstall). The interpreted rendering itself needs a
+// device; CI covers the contract that surrounds it.
+
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart' as crypto;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/host_api.dart';
+import 'package:buckme_savings/extensions/manager.dart';
+import 'package:buckme_savings/extensions/manifest.dart';
+import 'package:buckme_savings/extensions/permissions.dart';
+
+const _validManifest = '''
+{
+  "id": "com.example.weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "description": "Weather forecasts and charts.",
+  "publisher": "Example Developer",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["network", "notifications"]
+}
+''';
+
+String sha256Of(String content) =>
+    crypto.sha256.convert(utf8.encode(content)).toString();
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('manifest', () {
+    test('a valid manifest parses with its permissions', () {
+      final (manifest, error) = ExtensionManifest.parse(_validManifest);
+      expect(error, isNull);
+      expect(manifest, isNotNull);
+      expect(manifest!.id, 'com.example.weather');
+      expect(manifest.name, 'Weather');
+      expect(manifest.version, '1.0.0');
+      expect(manifest.entrypoint, 'lib/main.dart');
+      expect(manifest.permissions,
+          {ExtensionPermission.network, ExtensionPermission.notifications});
+    });
+
+    test('every required field is enforced', () {
+      for (final missing in const [
+        'id',
+        'name',
+        'version',
+        'publisher',
+        'entrypoint',
+      ]) {
+        final json = jsonDecode(_validManifest) as Map<String, dynamic>;
+        json.remove(missing);
+        final (manifest, error) = ExtensionManifest.parse(jsonEncode(json));
+        expect(manifest, isNull, reason: '$missing should be required');
+        expect(error, isNotNull);
+      }
+    });
+
+    test('a bad id shape is rejected', () {
+      final json = jsonDecode(_validManifest) as Map<String, dynamic>;
+      json['id'] = 'Weather';
+      final (_, error) = ExtensionManifest.parse(jsonEncode(json));
+      expect(error, contains('reverse-domain'));
+    });
+
+    test('a bad version is rejected', () {
+      final json = jsonDecode(_validManifest) as Map<String, dynamic>;
+      json['version'] = '1.0';
+      final (_, error) = ExtensionManifest.parse(jsonEncode(json));
+      expect(error, contains('semver'));
+    });
+
+    test('an unknown permission is rejected, not ignored', () {
+      final json = jsonDecode(_validManifest) as Map<String, dynamic>;
+      json['permissions'] = ['network', 'root'];
+      final (_, error) = ExtensionManifest.parse(jsonEncode(json));
+      expect(error, contains('unknown permission'));
+    });
+
+    test('a future extension API version is rejected', () {
+      final json = jsonDecode(_validManifest) as Map<String, dynamic>;
+      json['extensionApiVersion'] = 999;
+      final (_, error) = ExtensionManifest.parse(jsonEncode(json));
+      expect(error, contains('not supported'));
+    });
+
+    test('a parent-path entrypoint is rejected', () {
+      final json = jsonDecode(_validManifest) as Map<String, dynamic>;
+      json['entrypoint'] = '../evil.dart';
+      final (_, error) = ExtensionManifest.parse(jsonEncode(json));
+      expect(error, isNotNull);
+    });
+
+    test('malformed JSON is rejected', () {
+      final (manifest, error) = ExtensionManifest.parse('{not json');
+      expect(manifest, isNull);
+      expect(error, isNotNull);
+    });
+  });
+
+  group('host api permissions', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      final data = AppData();
+      data.debugResetForTest();
+      await data.init();
+    });
+
+    ExtensionHostApi buildApi(Set<ExtensionPermission> granted) =>
+        ExtensionHostApi(
+            extensionId: 'com.example.test',
+            grants: ExtensionGrants(granted));
+
+    test('storage works when granted and is namespaced', () async {
+      final api = buildApi({ExtensionPermission.storage});
+      await api.storageSet('key', 'value');
+      expect(await api.storageGet('key'), 'value');
+      // A second extension's namespace is separate.
+      final other = ExtensionHostApi(
+          extensionId: 'com.example.other',
+          grants: const ExtensionGrants({ExtensionPermission.storage}));
+      expect(await other.storageGet('key'), '');
+    });
+
+    test('storage without the grant throws', () async {
+      final api = buildApi({});
+      expect(() => api.storageSet('key', 'value'),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.storageGet('key'),
+          throwsA(isA<ExtensionPermissionException>()));
+    });
+
+    test('profile getters without the grant throw', () {
+      final api = buildApi({});
+      expect(() => api.userName, throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.userHandle,
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.checkingBalance,
+          throwsA(isA<ExtensionPermissionException>()));
+    });
+
+    test('profile getters with the grant return the profile', () async {
+      final data = AppData();
+      await data.setUserName('Maria');
+      final api = buildApi({ExtensionPermission.profile});
+      expect(api.userName, 'Maria');
+    });
+
+    test('transactions without the grant throw, with it they are capped',
+        () {
+      final api = buildApi({});
+      expect(() => api.recentTransactions(),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.transactions});
+      expect(granted.recentTransactions(limit: 5), isEmpty);
+    });
+
+    test('fetch rejects non-https and malformed URLs', () async {
+      final api = buildApi({ExtensionPermission.network});
+      for (final url in const [
+        'http://insecure.example.com',
+        'ftp://x',
+        'not a url',
+        '',
+      ]) {
+        expect(() => api.fetch(url), throwsA(isA<ArgumentError>()),
+            reason: url);
+      }
+    });
+
+    test('fetch without the grant throws before any URL check', () {
+      final api = buildApi({});
+      expect(() => api.fetch('https://example.com'),
+          throwsA(isA<ExtensionPermissionException>()));
+    });
+
+    test('fetch hits the network when granted (stubbed client)', () async {
+      final api = buildApi({ExtensionPermission.network});
+      api.clientFactory = () => StubClient();
+      expect(await api.fetch('https://api.example.com/weather'), '{"t":21}');
+    });
+  });
+
+  group('manager', () {
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({});
+      await ExtensionManager.instance.uninstall('com.example.weather');
+    });
+
+    Map<String, String> bundle({
+      String entry = 'Widget build(BuildContext c) => const SizedBox();',
+    }) =>
+        {
+          'manifest.json': _validManifest,
+          'lib/main.dart': entry,
+        };
+
+    test('a complete bundle installs and lists', () async {
+      final sources = bundle();
+      final error = await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries) e.key: sha256Of(e.value),
+        },
+      );
+      expect(error, isNull);
+      final ext = ExtensionManager.instance.byId('com.example.weather');
+      expect(ext, isNotNull);
+      expect(ext!.enabled, isTrue);
+      expect(ext.manifest.name, 'Weather');
+    });
+
+    test('a bundle without a manifest is rejected', () async {
+      final error = await ExtensionManager.instance.install(
+          sources: {'lib/main.dart': 'x'}, integrity: {});
+      expect(error, contains('manifest'));
+    });
+
+    test('a bundle whose entrypoint is missing is rejected', () async {
+      final sources = bundle();
+      sources.remove('lib/main.dart');
+      final error = await ExtensionManager.instance.install(
+          sources: sources,
+          integrity: {'manifest.json': sha256Of(_validManifest)});
+      expect(error, contains('entrypoint'));
+    });
+
+    test('a file not in the integrity list is rejected', () async {
+      final sources = bundle();
+      sources['lib/sneak.dart'] = 'void x() {}';
+      final error = await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries)
+            if (e.key != 'lib/sneak.dart') e.key: sha256Of(e.value),
+        },
+      );
+      expect(error, contains('integrity list'));
+    });
+
+    test('a file whose hash does not match is rejected', () async {
+      final sources = bundle();
+      final error = await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries) e.key: sha256Of('tampered'),
+        },
+      );
+      expect(error, contains('does not match'));
+    });
+
+    test('disable then enable flips the record, uninstall removes it',
+        () async {
+      final sources = bundle();
+      await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries) e.key: sha256Of(e.value),
+        },
+      );
+      await ExtensionManager.instance.setEnabled('com.example.weather', false);
+      expect(
+          ExtensionManager.instance.byId('com.example.weather')!.enabled,
+          isFalse);
+      await ExtensionManager.instance.setEnabled('com.example.weather', true);
+      expect(
+          ExtensionManager.instance.byId('com.example.weather')!.enabled,
+          isTrue);
+      await ExtensionManager.instance.uninstall('com.example.weather');
+      expect(ExtensionManager.instance.byId('com.example.weather'), isNull);
+    });
+
+    test('reinstalling the same id replaces the record (an update)', () async {
+      final sources = bundle();
+      await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries) e.key: sha256Of(e.value),
+        },
+      );
+      final updated = bundle(entry: '// v2');
+      final error = await ExtensionManager.instance.install(
+        sources: updated,
+        integrity: {
+          for (final e in updated.entries) e.key: sha256Of(e.value),
+        },
+      );
+      expect(error, isNull);
+      expect(ExtensionManager.instance.installed.length, 1);
+      expect(
+          ExtensionManager.instance
+              .byId('com.example.weather')!.sources['lib/main.dart'],
+          '// v2');
+    });
+
+    test('records persist across a manager reload', () async {
+      final sources = bundle();
+      await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries) e.key: sha256Of(e.value),
+        },
+      );
+      await ExtensionManager.instance.reload();
+      expect(ExtensionManager.instance.byId('com.example.weather'), isNotNull);
+    });
+  });
+}
+
+/// An HTTP client stub for the fetch test: returns a fixed body without
+/// touching the network.
+class StubClient implements http.Client {
+  @override
+  Future<http.Response> get(Uri url, {Map<String, String>? headers}) async =>
+      http.Response('{"t":21}', 200);
+
+  @override
+  void close() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

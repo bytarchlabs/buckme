@@ -1,0 +1,85 @@
+// Extension permissions.
+//
+// An extension declares in its manifest what it wants to touch; the user
+// approves at install time and can revoke later. The host API refuses any
+// call the granted set does not cover, so an extension that never asked
+// for `network` gets an ExtensionPermissionException from hostFetch, not a
+// silent failure or a broad capability.
+
+/// What an extension may ask the host for. Each entry maps to a concrete
+/// host API surface; nothing outside this list is reachable at all.
+enum ExtensionPermission {
+  /// Make HTTP GET requests to https URLs (hostFetch).
+  network,
+
+  /// Show local notifications (hostNotify).
+  notifications,
+
+  /// Read and write its own key-value storage (hostStorage).
+  storage,
+
+  /// Read the user's profile: name, handle, balances (hostProfile).
+  profile,
+
+  /// Read the transaction list (hostTransactions).
+  transactions,
+
+  /// Open host screens (hostNavigate).
+  navigation,
+}
+
+extension ExtensionPermissionX on ExtensionPermission {
+  /// Wire/manifest name.
+  String get name => switch (this) {
+        ExtensionPermission.network => 'network',
+        ExtensionPermission.notifications => 'notifications',
+        ExtensionPermission.storage => 'storage',
+        ExtensionPermission.profile => 'profile',
+        ExtensionPermission.transactions => 'transactions',
+        ExtensionPermission.navigation => 'navigation',
+      };
+
+  /// What the user is told this permission means.
+  String get explanation => switch (this) {
+        ExtensionPermission.network =>
+          'Make network requests to external services',
+        ExtensionPermission.notifications =>
+          'Show notifications',
+        ExtensionPermission.storage =>
+          'Save its own data on this phone',
+        ExtensionPermission.profile => 'Read your profile and balances',
+        ExtensionPermission.transactions => 'Read your transaction history',
+        ExtensionPermission.navigation => 'Open app screens',
+      };
+
+  static ExtensionPermission? tryParse(String raw) {
+    for (final p in ExtensionPermission.values) {
+      if (p.name == raw.trim()) return p;
+    }
+    return null;
+  }
+}
+
+/// Thrown (and logged) when an extension calls an API it was not granted.
+class ExtensionPermissionException implements Exception {
+  ExtensionPermissionException(this.permission);
+  final ExtensionPermission permission;
+
+  @override
+  String toString() =>
+      'ExtensionPermissionException: ${permission.name} was not granted';
+}
+
+/// The granted set for one extension, persisted with the install record.
+class ExtensionGrants {
+  const ExtensionGrants(this.permissions);
+
+  final Set<ExtensionPermission> permissions;
+
+  bool allows(ExtensionPermission p) => permissions.contains(p);
+
+  /// Throws [ExtensionPermissionException] when [p] is not granted.
+  void require(ExtensionPermission p) {
+    if (!allows(p)) throw ExtensionPermissionException(p);
+  }
+}
