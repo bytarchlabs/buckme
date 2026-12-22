@@ -1,0 +1,216 @@
+// Marketplace registry: GitHub Releases.
+//
+// Extensions are published as GitHub Releases. A release is tagged
+// `<extension-id>@<version>` (e.g. `com.example.weather@1.0.0`) and carries
+// the bundle as release assets: `manifest.json`, `integrity.json` and the
+// Dart source files under their bundle paths (slashes replaced by `__` in
+// the asset name, since release asset names cannot contain `/`).
+//
+// The registry is just a list of repos (owner/name) the user has added;
+// nothing is hardcoded and no server of ours is involved. Listing and
+// downloading use the public GitHub REST API over https.
+
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:buckme_savings/extensions/manifest.dart';
+
+/// One extension release found in a registry repo.
+class RegistryListing {
+  const RegistryListing({
+    required this.manifest,
+    required this.repo,
+    required this.tag,
+    required this.assetUrls,
+    required this.integrity,
+  });
+
+  final ExtensionManifest manifest;
+
+  /// owner/name of the repo the release lives in.
+  final String repo;
+
+  /// Release tag, e.g. `com.example.weather@1.0.0`.
+  final String tag;
+
+  /// Asset name -> download URL.
+  final Map<String, String> assetUrls;
+
+  /// Asset name -> SHA-256 declared by the publisher (empty when the
+  /// release has no integrity.json; the manager still requires one on
+  /// install, so such a listing fails cleanly).
+  final Map<String, String> integrity;
+}
+
+/// GitHub Releases-backed extension registry.
+class ExtensionRegistry {
+  ExtensionRegistry._();
+  static final ExtensionRegistry instance = ExtensionRegistry._();
+
+  static const _reposKey = 'extension_registry_repos';
+
+  /// Asset-name encoding: release asset names cannot contain `/`, so the
+  /// publisher replaces them with `__` (lib/main.dart -> lib__main.dart).
+  static String assetNameFor(String path) => path.replaceAll('/', '__');
+  static String pathForAsset(String assetName) =>
+      assetName.replaceAll('__', '/');
+
+  List<String> _repos = [];
+  bool _loaded = false;
+
+  Future<List<String>> repos() async {
+    if (_loaded) return List.unmodifiable(_repos);
+    final prefs = await SharedPreferences.getInstance();
+    _repos = prefs.getStringList(_reposKey) ?? const [];
+    _loaded = true;
+    return List.unmodifiable(_repos);
+  }
+
+  Future<void> addRepo(String ownerName) async {
+    final clean = ownerName.trim();
+    if (!RegExp(r'^[\w.-]+/[\w.-]+$').hasMatch(clean)) {
+      throw ArgumentError('Use owner/name, e.g. alice/buckme-extensions');
+    }
+    await repos();
+    if (_repos.contains(clean)) return;
+    _repos = [..._repos, clean];
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_reposKey, _repos);
+  }
+
+  Future<void> removeRepo(String ownerName) async {
+    await repos();
+    _repos = _repos.where((r) => r != ownerName).toList();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_reposKey, _repos);
+  }
+
+  /// Fetches every extension listing across all configured repos.
+  /// Per-repo failures are collected and returned so one bad repo does not
+  /// hide the others.
+  Future<(List<RegistryListing>, List<String> errors)> fetchListings({
+    http.Client? client,
+  }) async {
+    final c = client ?? http.Client();
+    final out = <RegistryListing>[];
+    final errors = <String>[];
+    try {
+      for (final repo in await repos()) {
+        try {
+          out.addAll(await _listRepo(repo, c));
+        } catch (e) {
+          errors.add('$repo: could not load releases');
+        }
+      }
+    } finally {
+      if (client == null) c.close();
+    }
+    // Newest version first per extension id.
+    out.sort((a, b) {
+      final byId = a.manifest.id.compareTo(b.manifest.id);
+      if (byId != 0) return byId;
+      return compareVersions(b.manifest.version, a.manifest.version);
+    });
+    return (out, errors);
+  }
+
+  Future<List<RegistryListing>> _listRepo(String repo, http.Client c) async {
+    final res = await c
+        .get(
+          Uri.parse('https://api.github.com/repos/$repo/releases?per_page=100'),
+          headers: const {'Accept': 'application/vnd.github+json'},
+        )
+        .timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) {
+      throw Exception('HTTP ${res.statusCode}');
+    }
+    final decoded = jsonDecode(res.body);
+    if (decoded is! List) return const [];
+    final out = <RegistryListing>[];
+    for (final raw in decoded) {
+      if (raw is! Map) continue;
+      final tag = raw['tag_name']?.toString() ?? '';
+      final assetsRaw = raw['assets'];
+      if (tag.isEmpty || assetsRaw is! List) continue;
+      final assets = <String, String>{};
+      for (final a in assetsRaw) {
+        if (a is! Map) continue;
+        final name = a['name']?.toString() ?? '';
+        final url = a['browser_download_url']?.toString() ?? '';
+        if (name.isNotEmpty && url.isNotEmpty) assets[name] = url;
+      }
+      final manifestUrl = assets['manifest.json'];
+      if (manifestUrl == null) continue;
+      // A release with no manifest.json is not an extension release.
+      String manifestRaw;
+      try {
+        manifestRaw = await _getText(c, manifestUrl);
+      } catch (_) {
+        continue;
+      }
+      final (manifest, error) = ExtensionManifest.parse(manifestRaw);
+      if (manifest == null) continue;
+      // The tag must name this extension and version, so a release cannot
+      // advertise a different id than the one users browse.
+      if (tag != '${manifest.id}@${manifest.version}') continue;
+      var integrity = <String, String>{};
+      final integrityUrl = assets['integrity.json'];
+      if (integrityUrl != null) {
+        try {
+          final decodedIntegrity = jsonDecode(await _getText(c, integrityUrl));
+          if (decodedIntegrity is Map) {
+            integrity = decodedIntegrity.map((k, v) =>
+                MapEntry(pathForAsset(k.toString()), v.toString()));
+          }
+        } catch (_) {
+          // Missing or bad integrity.json: install will reject the bundle.
+        }
+      }
+      out.add(RegistryListing(
+        manifest: manifest,
+        repo: repo,
+        tag: tag,
+        assetUrls: assets,
+        integrity: integrity,
+      ));
+    }
+    return out;
+  }
+
+  /// Downloads every bundle asset for [listing] and returns the sources
+  /// (bundle path -> text) and the integrity map (bundle path -> hash).
+  Future<(Map<String, String>, Map<String, String>)> downloadBundle(
+    RegistryListing listing, {
+    http.Client? client,
+  }) async {
+    final c = client ?? http.Client();
+    final sources = <String, String>{};
+    try {
+      for (final entry in listing.assetUrls.entries) {
+        if (entry.key == 'integrity.json') continue;
+        final text = await _getText(c, entry.value);
+        // manifest.json keeps its own name; other assets decode their path.
+        final path = entry.key == 'manifest.json'
+            ? 'manifest.json'
+            : pathForAsset(entry.key);
+        sources[path] = text;
+      }
+    } finally {
+      if (client == null) c.close();
+    }
+    return (sources, listing.integrity);
+  }
+
+  Future<String> _getText(http.Client c, String url) async {
+    final res = await c
+        .get(Uri.parse(url), headers: const {'Accept': 'application/octet-stream'})
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+    if (res.body.length > 2 * 1024 * 1024) {
+      throw Exception('Asset is too large');
+    }
+    return res.body;
+  }
+}
