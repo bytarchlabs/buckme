@@ -455,8 +455,6 @@ class _ChatScreenState extends State<ChatScreen> {
         : online
             ? 'Online'
             : 'Offline · sends when they connect';
-    final myPeer = FriendService.instance.peerId ?? '';
-    final amAdmin = _isGroup && group.isAdmin(myPeer);
     return Scaffold(
       backgroundColor: AppTheme.bg,
       appBar: AppBar(
