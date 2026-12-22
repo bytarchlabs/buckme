@@ -21,6 +21,8 @@ enum FeedKind {
   split,
   souSou,
   meetup,
+  community,
+  help,
 }
 
 /// One item in the home feed.

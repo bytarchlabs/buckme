@@ -246,8 +246,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () => Navigator.pushNamed(context, '/safety'),
+                    icon: const Icon(Icons.health_and_safety_outlined, size: 17),
+                    label: const Text('Safety'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.savings,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(0, 40),
+                    ),
+                  ),
+                ),
               ],
             ),
+            const SizedBox(height: 8),
             const SizedBox(height: 18),
             _sectionTitle('Your bucks'),
             SizedBox(

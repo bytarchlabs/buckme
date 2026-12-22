@@ -7,6 +7,7 @@
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/feed.dart';
+import 'package:buckme_savings/models/help_request.dart';
 import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/friend_service.dart';
@@ -467,6 +468,55 @@ class FeedService {
         amount: e.reward > 0 ? e.reward : null,
         badge: badge,
         route: '/errands',
+        mine: author.mine,
+      ));
+    }
+
+    // ---- help requests ----
+    for (final r in FriendService.instance.helpRequestsNow) {
+      final author = authorFor(r.createdBy, r.createdByName);
+      final statusText = switch (r.status) {
+        HelpStatus.open => 'Needs help',
+        HelpStatus.offered =>
+          '${r.offeredByName ?? 'A friend'} offered to help',
+        HelpStatus.done => 'Done',
+      };
+      moments.add(FeedMoment(
+        id: 'help-${r.id}',
+        kind: FeedKind.help,
+        createdAt: r.createdAt,
+        title: r.title.trim().isEmpty ? 'Needs a hand' : r.title.trim(),
+        body: [
+          statusText,
+          if (r.detail.trim().isNotEmpty) r.detail.trim(),
+        ].join(' · '),
+        authorPeerId: r.createdBy,
+        authorName: author.name,
+        authorHandle: author.handle,
+        badge: switch (r.status) {
+          HelpStatus.open => r.kindLabel,
+          HelpStatus.offered => 'Help offered',
+          HelpStatus.done => 'Done',
+        },
+        route: '/help',
+        mine: author.mine,
+      ));
+    }
+
+    // ---- community posts ----
+    for (final p in FriendService.instance.communityPostsNow) {
+      final author = authorFor(p.authorPeerId, p.authorName);
+      moments.add(FeedMoment(
+        id: 'community-${p.id}',
+        kind: FeedKind.community,
+        createdAt: p.createdAt,
+        title: p.announcement ? 'Community announcement' : 'Community post',
+        body: p.text,
+        authorPeerId: p.authorPeerId,
+        authorName: author.name,
+        authorHandle: author.handle,
+        badge: p.announcement ? 'Announcement' : '',
+        route: '/community',
         mine: author.mine,
       ));
     }

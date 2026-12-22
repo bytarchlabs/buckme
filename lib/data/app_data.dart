@@ -22,6 +22,9 @@ import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/sou_sou.dart';
 import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
+import 'package:buckme_savings/models/community.dart';
+import 'package:buckme_savings/models/help_request.dart';
+import 'package:buckme_savings/models/safety_check_in.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/relay_store.dart';
 
@@ -103,6 +106,10 @@ class AppData extends ChangeNotifier {
   List<SouSou> _souSous = [];
   List<ReceiptSplit> _splits = [];
   List<ChatGroup> _groups = [];
+  List<CommunityPost> _communityPosts = [];
+  List<CommunityEvent> _communityEvents = [];
+  List<HelpRequest> _helpRequests = [];
+  List<SafetyCheckIn> _safetyCheckIns = [];
 
   /// Which members already received each group message this phone sent:
   /// message id → peer ids. Group copies are fanned out over separate links,
@@ -257,6 +264,19 @@ class AppData extends ChangeNotifier {
   /// Group chats this phone is part of.
   List<ChatGroup> get groups => List.unmodifiable(_groups);
 
+  /// Community posts on this phone (expired ones included, for housekeeping).
+  List<CommunityPost> get communityPosts => List.unmodifiable(_communityPosts);
+
+  /// Community events on this phone (past ones included, for housekeeping).
+  List<CommunityEvent> get communityEvents =>
+      List.unmodifiable(_communityEvents);
+
+  /// Help requests from this phone and friends.
+  List<HelpRequest> get helpRequests => List.unmodifiable(_helpRequests);
+
+  /// Safety check-ins this phone has armed (newest first).
+  List<SafetyCheckIn> get safetyCheckIns => List.unmodifiable(_safetyCheckIns);
+
   /// Feed moment ids the user has cheered on this phone.
   Set<String> get cheeredMoments => Set.unmodifiable(_cheeredMoments);
   bool isCheered(String momentId) => _cheeredMoments.contains(momentId);
@@ -398,6 +418,14 @@ class AppData extends ChangeNotifier {
     _spendZones = SpendZone.decode(_prefs!.getString('spend_zones') ?? '');
     _souSous = SouSou.decode(_prefs!.getString('sou_sous') ?? '');
     _groups = ChatGroup.decode(_prefs!.getString('groups') ?? '');
+    _communityPosts =
+        CommunityPost.decode(_prefs!.getString('community_posts') ?? '');
+    _communityEvents =
+        CommunityEvent.decode(_prefs!.getString('community_events') ?? '');
+    _helpRequests =
+        HelpRequest.decode(_prefs!.getString('help_requests') ?? '');
+    _safetyCheckIns =
+        SafetyCheckIn.decode(_prefs!.getString('safety_check_ins') ?? '');
     _groupSends = GroupSendLedger.decode(
       _prefs!.getString('group_sends') ?? '',
     );
@@ -868,6 +896,57 @@ class AppData extends ChangeNotifier {
     await setGroups(list);
   }
 
+  /// Replaces the community posts (deduped by id, newest first).
+  Future<void> setCommunityPosts(List<CommunityPost> v) async {
+    _communityPosts = v.fold(<String, CommunityPost>{}, (map, p) {
+      map.putIfAbsent(p.id, () => p);
+      return map;
+    }).values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    await _prefs!
+        .setString('community_posts', CommunityPost.encode(_communityPosts));
+    notifyListeners();
+  }
+
+  /// Replaces the community events (deduped by id, soonest first).
+  Future<void> setCommunityEvents(List<CommunityEvent> v) async {
+    _communityEvents = v.fold(<String, CommunityEvent>{}, (map, e) {
+      map.putIfAbsent(e.id, () => e);
+      return map;
+    }).values.toList()
+      ..sort((a, b) => a.startAt.compareTo(b.startAt));
+    await _prefs!
+        .setString('community_events', CommunityEvent.encode(_communityEvents));
+    notifyListeners();
+  }
+
+  /// Replaces the help requests (deduped by id, newest update first).
+  Future<void> setHelpRequests(List<HelpRequest> v) async {
+    _helpRequests = v.fold(<String, HelpRequest>{}, (map, r) {
+      map.putIfAbsent(r.id, () => r);
+      return map;
+    }).values.toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    await _prefs!
+        .setString('help_requests', HelpRequest.encode(_helpRequests));
+    notifyListeners();
+  }
+
+  /// Replaces the safety check-ins (newest first), capped at the last 20.
+  Future<void> setSafetyCheckIns(List<SafetyCheckIn> v) async {
+    _safetyCheckIns = v.fold(<String, SafetyCheckIn>{}, (map, c) {
+      map.putIfAbsent(c.id, () => c);
+      return map;
+    }).values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    if (_safetyCheckIns.length > 20) {
+      _safetyCheckIns = _safetyCheckIns.sublist(0, 20);
+    }
+    await _prefs!.setString(
+        'safety_check_ins', SafetyCheckIn.encode(_safetyCheckIns));
+    notifyListeners();
+  }
+
   /// Peer ids that already received the group message [messageId].
   Set<String> groupSendDelivered(String messageId) =>
       Set.unmodifiable(_groupSends[messageId] ?? const <String>{});
@@ -1110,6 +1189,10 @@ class AppData extends ChangeNotifier {
     _souSous = [];
     _groups = [];
     _groupSends = {};
+    _communityPosts = [];
+    _communityEvents = [];
+    _helpRequests = [];
+    _safetyCheckIns = [];
     _splits = [];
     _cheeredMoments = {};
     await RelayStore.instance.clear();

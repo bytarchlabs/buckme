@@ -36,6 +36,9 @@ import 'package:buckme_savings/models/presence.dart';
 import 'package:buckme_savings/models/receipt_split.dart';
 import 'package:buckme_savings/models/relay.dart';
 import 'package:buckme_savings/models/social.dart';
+import 'package:buckme_savings/models/community.dart';
+import 'package:buckme_savings/models/help_request.dart';
+import 'package:buckme_savings/models/safety_check_in.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/peer_crypto.dart';
@@ -97,6 +100,13 @@ class _Wire {
   static const sealed = 'sealed';
   static const groupInvite = 'group_invite';
   static const groupLeave = 'group_leave';
+  static const communityPost = 'community_post';
+  static const communityPostRemove = 'community_post_remove';
+  static const communityEvent = 'community_event';
+  static const communityEventRemove = 'community_event_remove';
+  static const help = 'help';
+  static const helpRemove = 'help_remove';
+  static const safetyAlert = 'safety_alert';
 }
 
 class FriendService {
@@ -151,6 +161,16 @@ class FriendService {
   final _cheerController = StreamController<Map<String, int>>.broadcast();
   /// Group chats received from friends.
   final _groupController = StreamController<ChatGroup>.broadcast();
+  /// Community posts and events received from friends or the relay.
+  final _communityPostController = StreamController<List<CommunityPost>>.broadcast();
+  final _communityEventController = StreamController<List<CommunityEvent>>.broadcast();
+  final Set<String> _communityRemoved = {};
+  /// Help requests received from friends or the relay.
+  final _helpController = StreamController<List<HelpRequest>>.broadcast();
+  final Set<String> _helpRemoved = {};
+  /// Safety check-ins armed on this phone.
+  final _safetyController = StreamController<List<SafetyCheckIn>>.broadcast();
+  Timer? _safetyTimer;
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -761,6 +781,20 @@ class FriendService {
           _applyGroupInvite(map, from: from);
         case _Wire.groupLeave:
           _applyGroupLeave(map);
+        case _Wire.communityPost:
+          _applyCommunityPost(map, from: from);
+        case _Wire.communityPostRemove:
+          _applyCommunityPostRemove(map['id']?.toString() ?? '');
+        case _Wire.communityEvent:
+          _applyCommunityEvent(map, from: from);
+        case _Wire.communityEventRemove:
+          _applyCommunityEventRemove(map['id']?.toString() ?? '');
+        case _Wire.help:
+          _applyHelp(map, from: from);
+        case _Wire.helpRemove:
+          _applyHelpRemove(map['id']?.toString() ?? '');
+        case _Wire.safetyAlert:
+          _applySafetyAlert(map, from: from);
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -1526,6 +1560,593 @@ class FriendService {
       ..removeWhere((e) => e.id == id);
     unawaited(AppData.instance.setErrands(list));
     _errandController.add(errandsNow);
+  }
+
+  // ---- community boards ----
+
+  /// Live community posts (not expired, not dismissed), newest first.
+  List<CommunityPost> get communityPostsNow => AppData.instance.communityPosts
+      .where((p) =>
+          !p.isExpired && !_communityRemoved.contains(p.id))
+      .toList();
+
+  /// Live community events (not already over, not dismissed), soonest first.
+  List<CommunityEvent> get communityEventsNow =>
+      AppData.instance.communityEvents
+          .where((e) => !e.isExpired && !_communityRemoved.contains(e.id))
+          .toList();
+
+  Stream<List<CommunityPost>> get communityPostUpdates =>
+      _communityPostController.stream;
+
+  Stream<List<CommunityEvent>> get communityEventUpdates =>
+      _communityEventController.stream;
+
+  /// Writes a post on a community board and broadcasts it.
+  Future<CommunityPost> postCommunityPost({
+    required String communityId,
+    required String text,
+    bool announcement = false,
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final post = CommunityPost(
+      id: 'cp-$now-${communityId.hashCode}',
+      communityId: communityId,
+      authorPeerId: _myPeerId,
+      authorName: _myName,
+      authorHandle: AppData.instance.userHandle,
+      text: _capText(text, CommunityPost.maxLength),
+      createdAt: now,
+      announcement: announcement,
+    );
+    _communityRemoved.remove(post.id);
+    await _saveCommunityPost(post);
+    await _broadcastCommunity('community_post', post.toJson());
+    _communityPostController.add(communityPostsNow);
+    return post;
+  }
+
+  /// Removes one of our own posts everywhere it reached.
+  Future<void> removeCommunityPost(String id) async {
+    _communityRemoved.add(id);
+    await AppData.instance.setCommunityPosts(
+        AppData.instance.communityPosts.where((p) => p.id != id).toList());
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.communityPostRemove, 'id': id},
+      ));
+    }
+    await _relayMessage({'type': 'community_post_remove', 'id': id});
+    _communityPostController.add(communityPostsNow);
+  }
+
+  /// Hides someone else's post on this phone without telling anyone else.
+  Future<void> dismissCommunityPost(String id) async {
+    _communityRemoved.add(id);
+    await AppData.instance.setCommunityPosts(
+        AppData.instance.communityPosts.where((p) => p.id != id).toList());
+    _communityPostController.add(communityPostsNow);
+  }
+
+  /// Posts an event on a community board and broadcasts it.
+  Future<CommunityEvent> postCommunityEvent({
+    required String communityId,
+    required String title,
+    String place = '',
+    required int startAt,
+    String note = '',
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final event = CommunityEvent(
+      id: 'ce-$now-${communityId.hashCode}',
+      communityId: communityId,
+      title: _capText(title, CommunityEvent.maxTitleLength),
+      place: _capText(place, 80),
+      startAt: startAt,
+      createdBy: _myPeerId,
+      createdByName: _myName,
+      createdAt: now,
+      note: _capText(note, CommunityEvent.maxNoteLength),
+    );
+    _communityRemoved.remove(event.id);
+    await _saveCommunityEvent(event);
+    await _broadcastCommunity('community_event', event.toJson());
+    _communityEventController.add(communityEventsNow);
+    return event;
+  }
+
+  /// Cancels one of our own events everywhere it reached.
+  Future<void> removeCommunityEvent(String id) async {
+    _communityRemoved.add(id);
+    await AppData.instance.setCommunityEvents(
+        AppData.instance.communityEvents.where((e) => e.id != id).toList());
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.communityEventRemove, 'id': id},
+      ));
+    }
+    await _relayMessage({'type': 'community_event_remove', 'id': id});
+    _communityEventController.add(communityEventsNow);
+  }
+
+  /// Hides someone else's event on this phone without telling anyone else.
+  Future<void> dismissCommunityEvent(String id) async {
+    _communityRemoved.add(id);
+    await AppData.instance.setCommunityEvents(
+        AppData.instance.communityEvents.where((e) => e.id != id).toList());
+    _communityEventController.add(communityEventsNow);
+  }
+
+  Future<void> _saveCommunityPost(CommunityPost post) async {
+    final list = List<CommunityPost>.from(AppData.instance.communityPosts)
+      ..removeWhere((p) => p.id == post.id)
+      ..insert(0, post);
+    await AppData.instance.setCommunityPosts(list);
+  }
+
+  Future<void> _saveCommunityEvent(CommunityEvent event) async {
+    final list = List<CommunityEvent>.from(AppData.instance.communityEvents)
+      ..removeWhere((e) => e.id == event.id)
+      ..insert(0, event);
+    await AppData.instance.setCommunityEvents(list);
+  }
+
+  Future<void> _broadcastCommunity(
+      String type, Map<String, dynamic> json) async {
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      unawaited(sendEncrypted(conn.peerId, {'type': type, ...json}));
+    }
+    await _relayMessage({'type': type, ...json});
+  }
+
+  void _applyCommunityPost(Map<String, dynamic> map, {String? from}) {
+    final post = CommunityPost.fromJson(map);
+    if (post.id.isEmpty ||
+        post.communityId.isEmpty ||
+        post.authorPeerId.isEmpty ||
+        post.text.trim().isEmpty) {
+      return;
+    }
+    if (post.isExpired || _communityRemoved.contains(post.id)) return;
+    // The sender must be the author, or the author must be a member already
+    // known to us: otherwise a stranger could forge a post.
+    if (from != null && from.isNotEmpty && from != post.authorPeerId) return;
+    _saveCommunityPost(post);
+    _communityPostController.add(communityPostsNow);
+    if (post.authorPeerId != _myPeerId) {
+      unawaited(NotificationService.instance.show(
+        title: '${post.authorName} in the community',
+        body: post.text,
+        id: post.id.hashCode.remainder(100000),
+      ));
+    }
+  }
+
+  void _applyCommunityPostRemove(String id) {
+    if (id.isEmpty || _communityRemoved.contains(id)) return;
+    _communityRemoved.add(id);
+    if (!AppData.instance.communityPosts.any((p) => p.id == id)) return;
+    unawaited(AppData.instance.setCommunityPosts(
+        AppData.instance.communityPosts.where((p) => p.id != id).toList()));
+    _communityPostController.add(communityPostsNow);
+  }
+
+  void _applyCommunityEvent(Map<String, dynamic> map, {String? from}) {
+    final event = CommunityEvent.fromJson(map);
+    if (event.id.isEmpty ||
+        event.communityId.isEmpty ||
+        event.title.trim().isEmpty ||
+        event.createdBy.isEmpty ||
+        event.startAt <= 0) {
+      return;
+    }
+    if (event.isExpired || _communityRemoved.contains(event.id)) return;
+    if (from != null && from.isNotEmpty && from != event.createdBy) return;
+    _saveCommunityEvent(event);
+    _communityEventController.add(communityEventsNow);
+    if (event.createdBy != _myPeerId) {
+      unawaited(NotificationService.instance.show(
+        title: '${event.createdByName}: ${event.title}',
+        body: event.place.isEmpty ? event.whenLabel : '${event.whenLabel} · ${event.place}',
+        id: event.id.hashCode.remainder(100000),
+      ));
+    }
+  }
+
+  void _applyCommunityEventRemove(String id) {
+    if (id.isEmpty || _communityRemoved.contains(id)) return;
+    _communityRemoved.add(id);
+    if (!AppData.instance.communityEvents.any((e) => e.id == id)) return;
+    unawaited(AppData.instance.setCommunityEvents(
+        AppData.instance.communityEvents.where((e) => e.id != id).toList()));
+    _communityEventController.add(communityEventsNow);
+  }
+
+  // ---- help requests ----
+
+  /// Live help requests (ours and friends'), open first, then newest.
+  List<HelpRequest> get helpRequestsNow {
+    final list = AppData.instance.helpRequests
+        .where((r) => r.isLive && !_helpRemoved.contains(r.id))
+        .toList();
+    list.sort((a, b) {
+      if (a.isOpen != b.isOpen) return a.isOpen ? -1 : 1;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return list;
+  }
+
+  /// Emits the help list whenever a request is posted, updated or removed.
+  Stream<List<HelpRequest>> get helpUpdates => _helpController.stream;
+
+  /// Posts a help request, sends it to every friend and gossips it.
+  Future<HelpRequest> postHelpRequest({
+    required HelpKind kind,
+    required String title,
+    String detail = '',
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final request = HelpRequest(
+      id: 'help-$now-${title.hashCode}',
+      kind: kind,
+      title: _capText(title, HelpRequest.maxTitleLength),
+      detail: _capText(detail, HelpRequest.maxDetailLength),
+      createdBy: _myPeerId,
+      createdByName: _myName,
+      createdAt: now,
+      updatedAt: now,
+    );
+    _helpRemoved.remove(request.id);
+    await _saveHelp(request);
+    await _broadcastHelp(request);
+    _helpController.add(helpRequestsNow);
+    return request;
+  }
+
+  /// Offers to help with an open request.
+  Future<bool> offerHelp(String id) async {
+    final current = _helpById(id);
+    if (current == null || !current.isOpen) return false;
+    final updated = current.copyWith(
+      status: HelpStatus.offered,
+      offeredBy: _myPeerId,
+      offeredByName: _myName,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _saveHelp(updated);
+    await _broadcastHelp(updated);
+    _helpController.add(helpRequestsNow);
+    return true;
+  }
+
+  /// Marks a request finished (the asker or the helper can do this).
+  Future<bool> completeHelp(String id) async {
+    final current = _helpById(id);
+    if (current == null || current.status == HelpStatus.done) return false;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updated = current.copyWith(
+      status: HelpStatus.done,
+      doneAt: now,
+      updatedAt: now,
+    );
+    await _saveHelp(updated);
+    await _broadcastHelp(updated);
+    _helpController.add(helpRequestsNow);
+    return true;
+  }
+
+  /// Puts an offered request back up for grabs.
+  Future<bool> reopenHelp(String id) async {
+    final current = _helpById(id);
+    if (current == null || current.status != HelpStatus.offered) return false;
+    final updated = current.copyWith(
+      status: HelpStatus.open,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _saveHelp(updated);
+    await _broadcastHelp(updated);
+    _helpController.add(helpRequestsNow);
+    return true;
+  }
+
+  /// Removes one of our own requests everywhere it reached.
+  Future<void> removeHelp(String id) async {
+    _helpRemoved.add(id);
+    await AppData.instance.setHelpRequests(
+        AppData.instance.helpRequests.where((r) => r.id != id).toList());
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.helpRemove, 'id': id},
+      ));
+    }
+    await _relayMessage({'type': 'help_remove', 'id': id});
+    _helpController.add(helpRequestsNow);
+  }
+
+  /// Hides a friend's request on this phone without telling anyone else.
+  Future<void> dismissHelp(String id) async {
+    _helpRemoved.add(id);
+    await AppData.instance.setHelpRequests(
+        AppData.instance.helpRequests.where((r) => r.id != id).toList());
+    _helpController.add(helpRequestsNow);
+  }
+
+  HelpRequest? _helpById(String id) {
+    for (final r in AppData.instance.helpRequests) {
+      if (r.id == id) return r;
+    }
+    return null;
+  }
+
+  Future<void> _saveHelp(HelpRequest request) async {
+    final list = List<HelpRequest>.from(AppData.instance.helpRequests)
+      ..removeWhere((r) => r.id == request.id)
+      ..insert(0, request);
+    await AppData.instance.setHelpRequests(list);
+  }
+
+  Future<void> _broadcastHelp(HelpRequest request) async {
+    for (final conn in _connections.values) {
+      if (!conn.isOpen) continue;
+      unawaited(sendEncrypted(
+        conn.peerId,
+        {'type': _Wire.help, ...request.toJson()},
+      ));
+    }
+    await _relayMessage({'type': 'help', ...request.toJson()});
+  }
+
+  void _applyHelp(Map<String, dynamic> map, {String? from}) {
+    final request = HelpRequest.fromJson(map);
+    if (request.id.isEmpty || request.title.trim().isEmpty) return;
+    if (request.createdBy.isEmpty) return;
+    if (_helpRemoved.contains(request.id)) return;
+    if (from != null && from.isNotEmpty && from != request.createdBy) return;
+    final existing = _helpById(request.id);
+    if (!request.isLive) {
+      if (existing != null) {
+        unawaited(AppData.instance.setHelpRequests(
+            AppData.instance.helpRequests.where((r) => r.id != request.id)
+                .toList()));
+        _helpController.add(helpRequestsNow);
+      }
+      return;
+    }
+    if (existing != null && existing.updatedAt >= request.updatedAt) return;
+    _saveHelp(request);
+    _helpController.add(helpRequestsNow);
+    final mine = request.createdBy == _myPeerId;
+    final notifId = request.id.hashCode.remainder(100000);
+    if (existing == null && !mine) {
+      unawaited(NotificationService.instance.show(
+        title: '${request.createdByName} needs ${request.kindLabel.toLowerCase()}',
+        body: request.detail.isEmpty ? request.title : request.detail,
+        id: notifId,
+      ));
+    } else if (existing != null && mine && existing.status != request.status) {
+      if (request.status == HelpStatus.offered) {
+        unawaited(NotificationService.instance.show(
+          title: '${request.offeredByName ?? 'A friend'} can help',
+          body: request.title,
+          id: notifId,
+        ));
+      } else if (request.status == HelpStatus.done) {
+        unawaited(NotificationService.instance.show(
+          title: 'Request closed',
+          body: request.title,
+          id: notifId,
+        ));
+      }
+    }
+  }
+
+  void _applyHelpRemove(String id) {
+    if (id.isEmpty || _helpRemoved.contains(id)) return;
+    _helpRemoved.add(id);
+    if (!AppData.instance.helpRequests.any((r) => r.id == id)) return;
+    unawaited(AppData.instance.setHelpRequests(
+        AppData.instance.helpRequests.where((r) => r.id != id).toList()));
+    _helpController.add(helpRequestsNow);
+  }
+
+  // ---- safety check-ins ----
+
+  /// Every check-in on this phone, newest first (armed ones at the top).
+  List<SafetyCheckIn> get safetyCheckInsNow {
+    final list = AppData.instance.safetyCheckIns
+        .where((c) => c.status != SafetyStatus.safe || !c.isSafe)
+        .toList();
+    list.sort((a, b) {
+      if (a.isArmed != b.isArmed) return a.isArmed ? -1 : 1;
+      return b.createdAt.compareTo(a.createdAt);
+    });
+    return list;
+  }
+
+  /// Emits the check-in list whenever one is armed, confirmed or expired.
+  Stream<List<SafetyCheckIn>> get safetyUpdates => _safetyController.stream;
+
+  /// Arms a safety timer. Returns null when there is nothing to alert.
+  Future<SafetyCheckIn?> armSafetyCheckIn({
+    required Duration duration,
+    required Iterable<String> contacts,
+    String note = '',
+  }) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final cleanContacts = contacts
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .take(SafetyCheckIn.maxContacts)
+        .toList();
+    if (cleanContacts.isEmpty) return null;
+    final clamped =
+        duration < SafetyCheckIn.minDuration ? SafetyCheckIn.minDuration : duration;
+    final checkIn = SafetyCheckIn(
+      id: 'safety-$now',
+      createdAt: now,
+      dueAt: now + clamped.inMilliseconds,
+      contacts: cleanContacts,
+      note: _capText(note, SafetyCheckIn.maxNoteLength),
+      status: SafetyStatus.armed,
+    );
+    final list = List<SafetyCheckIn>.from(AppData.instance.safetyCheckIns)
+      ..removeWhere((c) => c.id == checkIn.id)
+      ..insert(0, checkIn);
+    await AppData.instance.setSafetyCheckIns(list);
+    _safetyController.add(safetyCheckInsNow);
+    _ensureSafetyTimer();
+    return checkIn;
+  }
+
+  /// Confirms the user is safe: stops the timer and tells the contacts.
+  Future<bool> confirmSafety(String id) async {
+    final current = _safetyById(id);
+    if (current == null || !current.isArmed) return false;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updated = current.copyWith(
+      status: SafetyStatus.safe,
+      confirmedAt: now,
+    );
+    await _saveSafety(updated);
+    // A confirmation is a normal, non-urgent broadcast.
+    for (final peer in current.contacts) {
+      if (peer == _myPeerId || peer.isEmpty) continue;
+      unawaited(sendEncrypted(peer, {
+        'type': _Wire.safetyAlert,
+        'id': current.id,
+        'status': 'safe',
+        'peer': _myPeerId,
+        'name': _myName,
+      }));
+    }
+    _safetyController.add(safetyCheckInsNow);
+    return true;
+  }
+
+  /// Cancels an armed timer without telling anyone (a false alarm).
+  Future<bool> cancelSafety(String id) async {
+    final current = _safetyById(id);
+    if (current == null || !current.isArmed) return false;
+    await AppData.instance.setSafetyCheckIns(AppData.instance.safetyCheckIns
+        .where((c) => c.id != id)
+        .toList());
+    _safetyController.add(safetyCheckInsNow);
+    return true;
+  }
+
+  /// Drops a finished check-in from the history.
+  Future<void> clearSafety(String id) async {
+    await AppData.instance.setSafetyCheckIns(
+        AppData.instance.safetyCheckIns.where((c) => c.id != id).toList());
+    _safetyController.add(safetyCheckInsNow);
+  }
+
+  SafetyCheckIn? _safetyById(String id) {
+    for (final c in AppData.instance.safetyCheckIns) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  Future<void> _saveSafety(SafetyCheckIn checkIn) async {
+    final list = List<SafetyCheckIn>.from(AppData.instance.safetyCheckIns)
+      ..removeWhere((c) => c.id == checkIn.id)
+      ..insert(0, checkIn);
+    await AppData.instance.setSafetyCheckIns(list);
+  }
+
+  /// Starts the minute timer that expires overdue check-ins (idempotent).
+  void _ensureSafetyTimer() {
+    if (_safetyTimer != null) return;
+    _safetyTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(_expireSafetyTimers());
+    });
+  }
+
+  /// Marks overdue armed check-ins as expired and alerts their contacts.
+  Future<void> _expireSafetyTimers() async {
+    var changed = false;
+    for (final current in AppData.instance.safetyCheckIns) {
+      if (!current.isArmed || !current.isPastDue) continue;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final updated = current.copyWith(
+        status: SafetyStatus.expired,
+        expiredAt: now,
+      );
+      await _saveSafety(updated);
+      changed = true;
+      // Best-effort alert: it needs connectivity and never guarantees
+      // delivery. Contacts see it when their phone receives it.
+      for (final peer in current.contacts) {
+        if (peer == _myPeerId || peer.isEmpty) continue;
+        unawaited(sendEncrypted(peer, {
+          'type': _Wire.safetyAlert,
+          'id': current.id,
+          'status': 'expired',
+          'peer': _myPeerId,
+          'name': _myName,
+          'note': current.note,
+        }));
+      }
+      unawaited(NotificationService.instance.show(
+        title: 'Safety check-in missed',
+        body: current.note.isEmpty
+            ? 'Your trusted friends have been alerted.'
+            : 'Alert sent: ${current.note}',
+        id: current.id.hashCode.remainder(100000),
+      ));
+    }
+    if (changed) _safetyController.add(safetyCheckInsNow);
+    // Stop the timer when nothing is armed anymore.
+    if (!AppData.instance.safetyCheckIns.any((c) => c.isArmed)) {
+      _safetyTimer?.cancel();
+      _safetyTimer = null;
+    }
+  }
+
+  /// A contact's heads-up: they confirmed they are safe, or the timer ran out.
+  void _applySafetyAlert(Map<String, dynamic> map, {String? from}) {
+    final peer = (map['peer']?.toString() ?? '').trim();
+    final status = map['status']?.toString() ?? '';
+    final name = map['name']?.toString() ?? 'A friend';
+    if (from != null && from.isNotEmpty && peer.isNotEmpty && from != peer) {
+      return;
+    }
+    if (peer.isEmpty) return;
+    if (status == 'safe') {
+      unawaited(NotificationService.instance.show(
+        title: '$name is safe',
+        body: 'They confirmed their safety check-in.',
+        id: ('safe-$peer').hashCode.remainder(100000),
+        payload: Uri(path: '/friends').toString(),
+      ));
+      return;
+    }
+    if (status == 'expired') {
+      final note = _capText(map['note']?.toString() ?? '', 120);
+      unawaited(NotificationService.instance.show(
+        title: '$name may need help',
+        body: note.isEmpty
+            ? 'Their safety timer ran out without a confirmation. '
+                'Try reaching them.'
+            : 'Timer ran out: $note',
+        id: ('unsafe-$peer-${map['id']?.toString() ?? ''}')
+            .hashCode
+            .remainder(100000),
+        payload: Uri(
+          path: '/chat',
+          queryParameters: {'peer': peer, 'name': name},
+        ).toString(),
+      ));
+    }
   }
 
   // ---- carpool radar ----
@@ -3109,6 +3730,18 @@ class FriendService {
           payload['id']?.toString() ?? '',
           createdBy: payload['created_by']?.toString(),
         );
+      case 'community_post':
+        _applyCommunityPost(payload);
+      case 'community_post_remove':
+        _applyCommunityPostRemove(payload['id']?.toString() ?? '');
+      case 'community_event':
+        _applyCommunityEvent(payload);
+      case 'community_event_remove':
+        _applyCommunityEventRemove(payload['id']?.toString() ?? '');
+      case 'help':
+        _applyHelp(payload);
+      case 'help_remove':
+        _applyHelpRemove(payload['id']?.toString() ?? '');
     }
   }
 
@@ -3332,11 +3965,14 @@ class FriendService {
       _nearby.removeWhere((_, n) => !n.fresh);
       if (_nearby.length != before) _nearbyController.add(nearbyNow);
     });
+    // Safety check-ins need the expirer even before the peer connects.
+    _ensureSafetyTimer();
   }
 
   Future<void> dispose() async {
     _beaconTimer?.cancel();
     _cleanupTimer?.cancel();
+    _safetyTimer?.cancel();
     _beacon?.close();
     _beacon = null;
     for (final c in _connections.values) {
