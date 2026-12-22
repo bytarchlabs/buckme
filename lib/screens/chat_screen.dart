@@ -532,7 +532,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           author: showAuthor ? _authorLabel(m, data) : '',
                           quoted: quoted == null
                               ? null
-                              : (
+                              : _QuotedPreview(
                                   author: _isGroup && !quoted.mine
                                       ? _authorLabel(quoted, data)
                                       : quoted.mine
