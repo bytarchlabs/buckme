@@ -15,6 +15,8 @@
 // ExtensionHostApi permission checks are the outer ring. An extension that
 // tries `dart:io` gets a runtime error, not host data.
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:tom_d4rt/tom_d4rt.dart';
 import 'package:tom_d4rt_flutter/tom_d4rt_flutter.dart';
