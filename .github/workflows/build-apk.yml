@@ -56,9 +56,12 @@ jobs:
       - name: Build APK
         # Retry: Maven Central intermittently rate-limits (HTTP 429) when
         # Gradle resolves dependencies on shared CI runners.
+        # --no-tree-shake-icons: the extension interpreter builds IconData
+        # dynamically from bridged widgets, so the AOT icon tree-shaker
+        # cannot prove which icons are used and refuses the build.
         run: |
           for i in 1 2 3; do
-            flutter build apk --release && exit 0
+            flutter build apk --release --no-tree-shake-icons && exit 0
             echo "Build attempt $i failed; retrying in 30s..."
             sleep 30
           done
