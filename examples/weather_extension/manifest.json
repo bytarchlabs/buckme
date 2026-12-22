@@ -1,0 +1,10 @@
+{
+  "id": "com.example.weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "description": "A 7-day forecast for Belize City from Open-Meteo, with a weekly bar chart built from real Flutter widgets.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["network"]
+}
