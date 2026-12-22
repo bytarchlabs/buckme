@@ -136,7 +136,7 @@ void main() {
     test('unknown messages and strangers are ignored', () async {
       await data.markGroupSendDelivered('nope', 'peer-a');
       await data.markGroupSendDelivered('g1', 'stranger');
-      // A stranger is not a member, so they don't complete the group.
+      // Only one real member has it so far, so the message stays pending.
       expect(data.messages.firstWhere((m) => m.id == 'g1').delivered, isFalse);
       await data.markGroupSendDelivered('g1', 'peer-a');
       expect(data.messages.firstWhere((m) => m.id == 'g1').delivered, isFalse);
