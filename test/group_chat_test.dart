@@ -104,6 +104,8 @@ void main() {
     late ChatGroup group;
 
     setUp(() async {
+      // This phone is the sender; its own id never counts toward delivery.
+      await data.setPeerId('me');
       group = ChatGroup(
         id: 'grp-1',
         name: 'Crew',

@@ -890,7 +890,7 @@ class AppData extends ChangeNotifier {
     if (!members.add(peerId)) return;
     await _prefs!
         .setString('group_sends', GroupSendLedger.encode(_groupSends));
-    final others = group.memberPeerIds.where((p) => p != peerId && p != _peerId).toSet();
+    final others = group.memberPeerIds.where((p) => p != _peerId).toSet();
     if (others.isNotEmpty && others.every(members.contains)) {
       await markMessagesDelivered([messageId]);
     } else {
