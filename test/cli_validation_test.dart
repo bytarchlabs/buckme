@@ -80,8 +80,11 @@ Widget build(BuildContext context) => const SizedBox();
 
   test('a missing entrypoint is a problem', () {
     final manifest = ExtensionManifest.parse(_manifest).$1!;
-    expect(findStructuralProblems(manifest, {'manifest.json': _manifest}),
-        contains('entrypoint'));
+    final problems = findStructuralProblems(
+        manifest, {'manifest.json': _manifest});
+    expect(
+        problems.any((p) => p.contains('entrypoint') && p.contains('missing')),
+        isTrue);
   });
 
   test('an entrypoint without a build function is a problem', () {

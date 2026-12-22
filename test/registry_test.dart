@@ -77,6 +77,13 @@ void main() {
   });
 
   group('repo management', () {
+    setUp(() async {
+      // The registry is a singleton; reset its repo list between tests.
+      for (final r in await ExtensionRegistry.instance.repos()) {
+        await ExtensionRegistry.instance.removeRepo(r);
+      }
+    });
+
     test('repos persist and de-duplicate', () async {
       final registry = ExtensionRegistry.instance;
       await registry.addRepo('alice/extensions');
@@ -91,13 +98,19 @@ void main() {
     test('a malformed repo name is rejected', () async {
       final registry = ExtensionRegistry.instance;
       for (final bad in const ['', 'justname', 'a/b/c', '../etc']) {
-        expect(() => registry.addRepo(bad), throwsA(isA<ArgumentError>()),
+        await expectLater(registry.addRepo(bad), throwsArgumentError,
             reason: bad);
       }
     });
   });
 
   group('listing', () {
+    setUp(() async {
+      for (final r in await ExtensionRegistry.instance.repos()) {
+        await ExtensionRegistry.instance.removeRepo(r);
+      }
+    });
+
     test('a valid release becomes a listing with its integrity', () async {
       await ExtensionRegistry.instance.addRepo('alice/extensions');
       final client = StubClient({
@@ -180,32 +193,75 @@ void main() {
 
     test('listings sort by id then newest version first', () async {
       await ExtensionRegistry.instance.addRepo('alice/extensions');
-      String manifestWithVersion(String v) =>
-          const JsonEncoder().convert({
-            ...jsonDecode(_manifest) as Map<String, dynamic>,
-            'version': v,
-          });
+      Map<String, String> manifestFor(String id, String v) => {
+            'https://example.com/$id-$v.json': jsonEncode({
+              ...jsonDecode(_manifest) as Map<String, dynamic>,
+              'id': id,
+              'version': v,
+            }),
+          };
+      final manifests = {
+        ...manifestFor('com.example.weather', '2.0.0'),
+        ...manifestFor('com.example.weather', '1.0.0'),
+        ...manifestFor('com.example.aardvark', '1.0.0'),
+      };
+      String releaseFor(String id, String v) => jsonEncode([
+            {
+              'tag_name': '$id@$v',
+              'assets': [
+                {
+                  'name': 'manifest.json',
+                  'browser_download_url':
+                      'https://example.com/$id-$v.json',
+                }
+              ],
+            }
+          ]);
       final client = StubClient({
         'https://api.github.com/repos/alice/extensions/releases?per_page=100':
-            releasesJson([
-          release(
-              tag: 'com.example.weather@2.0.0',
-              assets: {'manifest.json': manifestWithVersion('2.0.0')}),
-          release(
-              tag: 'com.example.weather@1.0.0',
-              assets: {'manifest.json': manifestWithVersion('1.0.0')}),
-          release(
-              tag: 'com.example.aardvark@1.0.0',
-              assets: {'manifest.json': _manifest}),
+            jsonEncode([
+          {
+            'tag_name': 'com.example.weather@2.0.0',
+            'assets': [
+              {
+                'name': 'manifest.json',
+                'browser_download_url':
+                    'https://example.com/com.example.weather-2.0.0.json',
+              }
+            ],
+          },
+          {
+            'tag_name': 'com.example.weather@1.0.0',
+            'assets': [
+              {
+                'name': 'manifest.json',
+                'browser_download_url':
+                    'https://example.com/com.example.weather-1.0.0.json',
+              }
+            ],
+          },
+          {
+            'tag_name': 'com.example.aardvark@1.0.0',
+            'assets': [
+              {
+                'name': 'manifest.json',
+                'browser_download_url':
+                    'https://example.com/com.example.aardvark-1.0.0.json',
+              }
+            ],
+          },
         ]),
-        'https://example.com/manifest.json': _manifest,
+        ...manifests,
       });
-      // The manifest URL is shared, so every release resolves to the same
-      // manifest; that is fine for the sort order of the two weather ones.
-      final (listings, _) =
+      final (listings, errors) =
           await ExtensionRegistry.instance.fetchListings(client: client);
-      final ids = listings.map((l) => l.manifest.id).toList();
-      expect(ids.first, 'com.example.aardvark');
+      expect(errors, isEmpty);
+      expect(listings.length, 3);
+      // aardvark sorts before weather; the newer weather release is first
+      // within the same id.
+      expect(listings[0].manifest.id, 'com.example.aardvark');
+      expect(listings[1].manifest.version, '2.0.0');
+      expect(listings[2].manifest.version, '1.0.0');
     });
 
     test('version comparison handles missing segments', () {
@@ -218,6 +274,12 @@ void main() {
   });
 
   group('bundle download', () {
+    setUp(() async {
+      for (final r in await ExtensionRegistry.instance.repos()) {
+        await ExtensionRegistry.instance.removeRepo(r);
+      }
+    });
+
     test('asset names decode back to bundle paths', () async {
       await ExtensionRegistry.instance.addRepo('alice/extensions');
       final listing = RegistryListing(

@@ -1,8 +1,8 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:file_picker/file_picker.dart';
 import 'package:crypto/crypto.dart' as crypto;
 
@@ -39,6 +39,42 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
       _extensions = ExtensionManager.instance.installed;
       _loading = false;
     });
+  }
+
+  /// Installs the bundled sample extension through the same validated path
+  /// as a marketplace install, so the example is reachable without a repo.
+  Future<void> _installSample() async {
+    if (_installing) return;
+    setState(() => _installing = true);
+    try {
+      const base = 'assets/extensions/sample_weather';
+      final sources = <String, String>{
+        'manifest.json': await rootBundle.loadString('$base/manifest.json'),
+        'lib/main.dart': await rootBundle.loadString('$base/lib/main.dart'),
+        'lib/ext_api.dart': await rootBundle.loadString('$base/lib/ext_api.dart'),
+      };
+      final error = await ExtensionManager.instance.install(
+        sources: sources,
+        integrity: {
+          for (final e in sources.entries)
+            if (e.key != 'manifest.json')
+              e.key: crypto.sha256.convert(utf8.encode(e.value)).toString(),
+        },
+      );
+      if (!mounted) return;
+      if (error != null) {
+        AppToast.warning(context, error);
+        return;
+      }
+      AppToast.success(context, 'Sample extension installed');
+      await _reload();
+    } catch (_) {
+      if (mounted) {
+        AppToast.warning(context, 'Could not install the sample extension');
+      }
+    } finally {
+      if (mounted) setState(() => _installing = false);
+    }
   }
 
   /// Installs from a picked bundle: the user selects the manifest plus the
@@ -292,6 +328,14 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
               'developer you trust.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+            ),
+            const SizedBox(height: 16),
+            FilledButton.icon(
+              onPressed: _installSample,
+              icon: const Icon(Icons.download_rounded, size: 17),
+              label: const Text('Install the sample extension'),
+              style: FilledButton.styleFrom(
+                  backgroundColor: AppTheme.primary),
             ),
           ],
         ),

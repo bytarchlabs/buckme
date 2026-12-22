@@ -65,6 +65,7 @@ flutter:
     - assets/data/bus_schedules.json
     - assets/data/bus_locations.json
     - assets/data/route_cache.json
+    - assets/extensions/sample_weather/
 
 flutter_launcher_icons:
   android: true
