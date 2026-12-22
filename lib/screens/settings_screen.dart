@@ -12,6 +12,7 @@ import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/bus_reminder_service.dart';
 import 'package:buckme_savings/services/receipt_store.dart';
 import 'package:buckme_savings/services/offline_router.dart';
+import 'package:buckme_savings/services/chat_media_service.dart';
 import 'package:buckme_savings/widgets/username_dialog.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -33,6 +34,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _appVersion = '1.0.1';
   bool _roadGraphReady = false;
   int _roadGraphBytes = 0;
+  int? _mediaBytes;
   bool _preparingRoadGraph = false;
   double _roadGraphProgress = 0;
   String _roadGraphMessage = '';
@@ -42,7 +44,87 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _loadVersion();
     _loadRoadGraph();
+    _loadMediaBytes();
   }
+
+  /// Total bytes of chat media on this phone.
+  Future<void> _loadMediaBytes() async {
+    final bytes = await ChatMediaService.instance.totalBytes();
+    if (!mounted) return;
+    setState(() => _mediaBytes = bytes);
+  }
+
+  /// Chat media usage and cleanup: shows how much room the photos, voice
+  /// notes and files take, and drops the ones no message refers to anymore.
+  Future<void> _manageChatMedia() async {
+    final total = await ChatMediaService.instance.totalBytes();
+    final used = await ChatMediaService.instance.usedBytes();
+    if (!mounted) return;
+    final orphan = total - used;
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: AppTheme.card,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Chat media',
+                  style: TextStyle(
+                      color: AppTheme.textDark,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800)),
+              const SizedBox(height: 8),
+              _mediaLine('On this phone', _formatBytes(total)),
+              _mediaLine('Used by messages', _formatBytes(used)),
+              _mediaLine('No longer needed', _formatBytes(orphan < 0 ? 0 : orphan)),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: orphan <= 0
+                      ? null
+                      : () => Navigator.pop(ctx, true),
+                  style: FilledButton.styleFrom(
+                      backgroundColor: AppTheme.primary),
+                  icon: const Icon(Icons.cleaning_services_outlined,
+                      size: 18),
+                  label: Text(orphan <= 0
+                      ? 'Nothing to clean up'
+                      : 'Free up ${_formatBytes(orphan)}'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final dropped = await ChatMediaService.instance.cleanOrphans();
+    await _loadMediaBytes();
+    if (!mounted) return;
+    AppToast.success(context,
+        dropped > 0 ? 'Removed $dropped file${dropped == 1 ? '' : 's'}' : 'Nothing to remove');
+  }
+
+  Widget _mediaLine(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 3),
+        child: Row(
+          children: [
+            Expanded(
+                child: Text(label,
+                    style: const TextStyle(
+                        color: AppTheme.textMuted, fontSize: 12.5))),
+            Text(value,
+                style: const TextStyle(
+                    color: AppTheme.textDark,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700)),
+          ],
+        ),
+      );
 
   /// Reads whether the offline road graph is already stored on the phone.
   Future<void> _loadRoadGraph() async {
@@ -272,6 +354,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Bus reminders',
               trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
               onTap: () => Navigator.pushNamed(context, '/reminders'),
+            ),
+            _Tile(
+              icon: Icons.photo_library_outlined,
+              title: 'Chat media',
+              subtitle: _mediaBytes == null
+                  ? 'Photos, voice notes and files sent in chats'
+                  : '${_formatBytes(_mediaBytes!)} on this phone',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: _manageChatMedia,
             ),
             _SwitchTile(
               icon: Icons.fingerprint,

@@ -27,6 +27,7 @@ import 'package:buckme_savings/models/help_request.dart';
 import 'package:buckme_savings/models/safety_check_in.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/database.dart';
+import 'package:buckme_savings/services/chat_media_service.dart';
 import 'package:buckme_savings/services/relay_store.dart';
 
 /// Central reactive store for all app data.
@@ -891,16 +892,7 @@ class AppData extends ChangeNotifier {
         .map((m) => m.id)
         .toSet();
     if (gone.isEmpty) return;
-    _messages.removeWhere((m) => gone.contains(m.id));
-    _groupSends.removeWhere((messageId, _) => gone.contains(messageId));
-    await _prefs!.setString('messages', DirectMessage.encode(_messages));
-    await _prefs!
-        .setString('group_sends', GroupSendLedger.encode(_groupSends));
-    try {
-      final db = database;
-      await db.open();
-      await db.deleteMessages(gone);
-    } catch (_) {}
+    await _deleteMessagesAndMedia(gone);
     notifyListeners();
   }
 
@@ -909,6 +901,16 @@ class AppData extends ChangeNotifier {
     final gone =
         _messages.where((m) => m.groupId == groupId).map((m) => m.id).toSet();
     if (gone.isEmpty) return;
+    await _deleteMessagesAndMedia(gone);
+    notifyListeners();
+  }
+
+  /// Removes messages and their chat media, in memory, prefs, the database
+  /// and the delivery ledger.
+  Future<void> _deleteMessagesAndMedia(Set<String> gone) async {
+    final media = _messages
+        .where((m) => gone.contains(m.id) && m.attachmentPath.isNotEmpty)
+        .toList();
     _messages.removeWhere((m) => gone.contains(m.id));
     _groupSends.removeWhere((messageId, _) => gone.contains(messageId));
     await _prefs!.setString('messages', DirectMessage.encode(_messages));
@@ -919,7 +921,9 @@ class AppData extends ChangeNotifier {
       await db.open();
       await db.deleteMessages(gone);
     } catch (_) {}
-    notifyListeners();
+    // Media after the store: the files are only orphans once no message
+    // points at them.
+    await ChatMediaService.instance.deleteMediaFor(media);
   }
 
   /// Saves this device's peer id once, so friends can always reach it.

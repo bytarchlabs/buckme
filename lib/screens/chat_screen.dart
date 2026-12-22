@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:record/record.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/message.dart';
@@ -1232,19 +1233,22 @@ class _Bubble extends StatelessWidget {
               if (kind == 'image' && message.attachmentPath.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.file(
-                      File(message.attachmentPath),
-                      width: 220,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
+                  child: GestureDetector(
+                    onTap: () => _openPhoto(context),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Image.file(
+                        File(message.attachmentPath),
                         width: 220,
-                        height: 90,
-                        color: Colors.white.withValues(alpha: 0.08),
-                        alignment: Alignment.center,
-                        child: const Icon(Icons.broken_image_outlined,
-                            color: AppTheme.textMuted, size: 24),
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => Container(
+                          width: 220,
+                          height: 90,
+                          color: Colors.white.withValues(alpha: 0.08),
+                          alignment: Alignment.center,
+                          child: const Icon(Icons.broken_image_outlined,
+                              color: AppTheme.textMuted, size: 24),
+                        ),
                       ),
                     ),
                   ),
@@ -1356,6 +1360,19 @@ class _Bubble extends StatelessWidget {
     return counts;
   }
 
+  /// Full-screen photo view with a save-to-gallery action.
+  void _openPhoto(BuildContext context) {
+    final path = message.attachmentPath;
+    if (path.isEmpty) return;
+    Navigator.of(context).push(PageRouteBuilder(
+      opaque: false,
+      transitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (_, __, ___) => _PhotoViewer(path: path),
+      transitionsBuilder: (_, animation, __, child) =>
+          FadeTransition(opacity: animation, child: child),
+    ));
+  }
+
   Widget _quotedBlock() {
     final q = quoted!;
     return Container(
@@ -1388,6 +1405,41 @@ class _Bubble extends StatelessWidget {
                 color: Colors.white70, fontSize: 11.5),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Full-screen photo viewer: pinch/tap to dismiss, share to save.
+class _PhotoViewer extends StatelessWidget {
+  const _PhotoViewer({required this.path});
+
+  final String path;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            tooltip: 'Save / share',
+            icon: const Icon(Icons.ios_share_rounded),
+            onPressed: () {
+              Share.shareXFiles([XFile(path)],
+                  subject: 'BuckMe photo', text: 'Photo from a BuckMe chat');
+            },
+          ),
+        ],
+      ),
+      body: Center(
+        child: InteractiveViewer(
+          maxScale: 4,
+          child: Image.file(File(path)),
+        ),
       ),
     );
   }

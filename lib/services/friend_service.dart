@@ -44,6 +44,7 @@ import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/peer_crypto.dart';
 import 'package:buckme_savings/services/relay_store.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
+import 'package:buckme_savings/services/chat_media_service.dart';
 
 /// A peer seen on the local network.
 class NearbyFriend {
@@ -3303,6 +3304,28 @@ class FriendService {
     unawaited(AppData.instance.removeGroup(groupId));
   }
 
+  /// Copies an incoming attachment into this phone's chat media storage and
+  /// re-points the stored message at the local file.
+  Future<void> _importIncomingMedia(DirectMessage message) async {
+    final kind = message.attachmentKind;
+    final path = message.attachmentPath;
+    if (kind.isEmpty || path.isEmpty) return;
+    try {
+      final imported = await ChatMediaService.instance.importFile(path, kind);
+      if (imported == path) return;
+      DirectMessage? stored;
+      for (final m in AppData.instance.allMessages) {
+        if (m.id == message.id) {
+          stored = m;
+          break;
+        }
+      }
+      if (stored == null) return;
+      await AppData.instance.addMessage(
+          stored.copyWith(attachmentPath: imported));
+    } catch (_) {}
+  }
+
   /// Sends a cheer for a friend's moment directly to its author.
   ///
   /// Cheers are private and direct: they are not queued in the gossip relay.
@@ -3758,6 +3781,9 @@ class FriendService {
       read: false,
       delivered: true,
     );
+    // An incoming attachment lands in chat media storage, so the app owns
+    // the file (the sender's temp path is meaningless on this phone).
+    unawaited(_importIncomingMedia(message));
     unawaited(AppData.instance.addMessage(message));
     if (_messageController.isClosed) return;
     _messageController.add(message);
