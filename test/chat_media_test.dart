@@ -15,6 +15,7 @@ DirectMessage _dm({
   required String id,
   String peerId = 'peer-a',
   String text = 'hello',
+  String groupId = '',
   String attachmentKind = '',
   String attachmentPath = '',
 }) =>
@@ -27,6 +28,7 @@ DirectMessage _dm({
       authorHandle: '',
       text: text,
       timestamp: 1000,
+      groupId: groupId,
       attachmentKind: attachmentKind,
       attachmentPath: attachmentPath,
     );
