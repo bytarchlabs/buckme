@@ -30,7 +30,7 @@ enum ExtensionPermission {
 
 extension ExtensionPermissionX on ExtensionPermission {
   /// Wire/manifest name.
-  String get name => switch (this) {
+  String get wireName => switch (this) {
         ExtensionPermission.network => 'network',
         ExtensionPermission.notifications => 'notifications',
         ExtensionPermission.storage => 'storage',
@@ -51,13 +51,15 @@ extension ExtensionPermissionX on ExtensionPermission {
         ExtensionPermission.transactions => 'Read your transaction history',
         ExtensionPermission.navigation => 'Open app screens',
       };
+}
 
-  static ExtensionPermission? tryParse(String raw) {
-    for (final p in ExtensionPermission.values) {
-      if (p.name == raw.trim()) return p;
-    }
-    return null;
+/// Parses a manifest permission name, or null when it is not a known
+/// permission (an unknown name is a manifest error, not a silent no-op).
+ExtensionPermission? extensionPermissionFromName(String raw) {
+  for (final p in ExtensionPermission.values) {
+    if (p.wireName == raw.trim()) return p;
   }
+  return null;
 }
 
 /// Thrown (and logged) when an extension calls an API it was not granted.

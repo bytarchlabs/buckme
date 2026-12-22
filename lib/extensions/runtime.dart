@@ -21,6 +21,7 @@ import 'package:tom_d4rt_flutter/tom_d4rt_flutter.dart';
 
 import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
+import 'package:buckme_savings/extensions/permissions.dart';
 
 /// The library URI the host API is registered under. Extensions import it
 /// with `import 'package:ext_api/ext_api.dart';`.
@@ -139,59 +140,63 @@ class ExtensionRuntime {
 
   /// Registers the host API functions the extension can import. Each is a
   /// thin closure over the per-extension [api], so the permission checks
-  /// inside it are the extension's own grants.
+  /// inside it are the extension's own grants. The signature is
+  /// `(visitor, positional, named, typeArgs)` per the D4 bridge contract.
   void _injectHostApi(D4rt interpreter, ExtensionHostApi api) {
     // Idempotent: re-registering the same names on the same URI replaces
     // them, and the interpreter tolerates a repeated registration.
     interpreter.registertopLevelFunction(
       'hostStorageSet',
-      (args, namedArgs) async {
-        await api.storageSet(args[0].toString(), args[1].toString());
+      (visitor, positional, named, typeArgs) async {
+        await api.storageSet(
+            D4.getRequiredArg<String>(positional, 0, 'key', 'hostStorageSet'),
+            D4.getRequiredArg<String>(
+                positional, 1, 'value', 'hostStorageSet'));
         return null;
       },
       kHostApiLibrary,
     );
     interpreter.registertopLevelFunction(
       'hostStorageGet',
-      (args, namedArgs) async => api.storageGet(args[0].toString()),
+      (visitor, positional, named, typeArgs) => api.storageGet(
+          D4.getRequiredArg<String>(positional, 0, 'key', 'hostStorageGet')),
       kHostApiLibrary,
     );
     interpreter.registertopLevelFunction(
       'hostFetch',
-      (args, namedArgs) async => api.fetch(args[0].toString()),
+      (visitor, positional, named, typeArgs) =>
+          api.fetch(D4.getRequiredArg<String>(positional, 0, 'url', 'hostFetch')),
       kHostApiLibrary,
     );
     interpreter.registertopLevelFunction(
       'hostNotify',
-      (args, namedArgs) async {
+      (visitor, positional, named, typeArgs) async {
         await api.notify(
-          title: namedArgs['title']?.toString() ?? '',
-          body: namedArgs['body']?.toString() ?? '',
+          title: D4.getRequiredNamedArg<String>(named, 'title', 'hostNotify'),
+          body: D4.getRequiredNamedArg<String>(named, 'body', 'hostNotify'),
         );
         return null;
       },
       kHostApiLibrary,
     );
     interpreter.registerGlobalGetter(
-      'hostUserName', () => api.userName, kHostApiLibrary);
+        'hostUserName', () => api.userName, kHostApiLibrary);
     interpreter.registerGlobalGetter(
-      'hostUserHandle', () => api.userHandle, kHostApiLibrary);
+        'hostUserHandle', () => api.userHandle, kHostApiLibrary);
     interpreter.registerGlobalGetter(
-      'hostCheckingBalance', () => api.checkingBalance, kHostApiLibrary);
+        'hostCheckingBalance', () => api.checkingBalance, kHostApiLibrary);
     interpreter.registerGlobalGetter(
-      'hostSavingsBalance', () => api.savingsBalance, kHostApiLibrary);
+        'hostSavingsBalance', () => api.savingsBalance, kHostApiLibrary);
     interpreter.registertopLevelFunction(
       'hostRecentTransactions',
-      (args, namedArgs) => api.recentTransactions(
-          limit: namedArgs['limit'] is num
-              ? (namedArgs['limit'] as num).toInt()
-              : 20),
+      (visitor, positional, named, typeArgs) => api.recentTransactions(
+          limit: D4.getNamedArgWithDefault<int>(named, 'limit', 20)),
       kHostApiLibrary,
     );
     interpreter.registertopLevelFunction(
       'hostLog',
-      (args, namedArgs) {
-        api.log(args.isNotEmpty ? args[0].toString() : '');
+      (visitor, positional, named, typeArgs) {
+        api.log(D4.getRequiredArg<String>(positional, 0, 'message', 'hostLog'));
         return null;
       },
       kHostApiLibrary,
@@ -199,12 +204,16 @@ class ExtensionRuntime {
     // A JSON helper so extensions do not hand-roll encoding for storage.
     interpreter.registertopLevelFunction(
       'hostJsonEncode',
-      (args, namedArgs) => jsonEncode(args[0]),
+      (visitor, positional, named, typeArgs) =>
+          jsonEncode(D4.getRequiredArg<Object>(positional, 0, 'value',
+              'hostJsonEncode')),
       kHostApiLibrary,
     );
     interpreter.registertopLevelFunction(
       'hostJsonDecode',
-      (args, namedArgs) => jsonDecode(args[0].toString()),
+      (visitor, positional, named, typeArgs) => jsonDecode(
+          D4.getRequiredArg<String>(positional, 0, 'source',
+              'hostJsonDecode')),
       kHostApiLibrary,
     );
   }

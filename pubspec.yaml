@@ -42,6 +42,7 @@ dependencies:
   geo_route_finder: ^1.5.0
   cryptography: ^2.7.0
   sqflite: ^2.3.0
+  tom_d4rt: ^1.289.0
   tom_d4rt_flutter: ^1.13.4
 
 dev_dependencies:

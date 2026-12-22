@@ -118,7 +118,7 @@ class ExtensionManager {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _storeKey,
-      jsonEncode([for (final e in _installed) e.toJson()],
+      jsonEncode([for (final e in _installed) e.toJson()]),
     );
   }
 

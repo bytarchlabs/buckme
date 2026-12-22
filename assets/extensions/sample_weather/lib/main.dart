@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import 'package:ext_api/ext_api.dart';
+import 'ext_api.dart';
 
 Widget build(BuildContext context) {
   return Card(

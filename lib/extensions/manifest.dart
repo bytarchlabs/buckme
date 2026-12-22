@@ -58,7 +58,7 @@ class ExtensionManifest {
         'description': description,
         'publisher': publisher,
         'entrypoint': entrypoint,
-        'permissions': [for (final p in permissions) p.name],
+        'permissions': [for (final p in permissions) p.wireName],
         'extensionApiVersion': apiVersion,
         if (minAppVersion.isNotEmpty) 'minimumAppVersion': minAppVersion,
       };
@@ -124,7 +124,7 @@ class ExtensionManifest {
     final rawPerms = decoded['permissions'];
     if (rawPerms is List) {
       for (final raw in rawPerms) {
-        final p = ExtensionPermission.tryParse(raw.toString());
+        final p = extensionPermissionFromName(raw.toString());
         if (p == null) {
           return (null, 'unknown permission "${raw.toString()}"');
         }
