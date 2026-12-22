@@ -510,6 +510,8 @@ class _MomentTile extends StatelessWidget {
         FeedKind.split => 'Split',
         FeedKind.souSou => 'Sou-sou',
         FeedKind.meetup => 'Meetup',
+        FeedKind.community => 'Community',
+        FeedKind.help => 'Help',
       };
 
   static IconData _kindIcon(FeedKind kind) => switch (kind) {
@@ -527,6 +529,8 @@ class _MomentTile extends StatelessWidget {
         FeedKind.split => Icons.call_split_rounded,
         FeedKind.souSou => Icons.groups_rounded,
         FeedKind.meetup => Icons.place_rounded,
+        FeedKind.community => Icons.groups_rounded,
+        FeedKind.help => Icons.volunteer_activism_rounded,
       };
 
   static List<Color> _kindGradient(FeedKind kind) => switch (kind) {
@@ -544,6 +548,8 @@ class _MomentTile extends StatelessWidget {
         FeedKind.split => const [Color(0xFF0E7490), Color(0xFF155E75)],
         FeedKind.souSou => const [Color(0xFFA16207), Color(0xFF713F12)],
         FeedKind.meetup => const [Color(0xFFBE185D), Color(0xFF831843)],
+        FeedKind.community => const [Color(0xFF4D7C0F), Color(0xFF365314)],
+        FeedKind.help => const [Color(0xFF0E7490), Color(0xFF164E63)],
       };
 
   Uint8List? _photo() {

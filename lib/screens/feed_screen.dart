@@ -760,6 +760,8 @@ String _kindLabel(FeedKind kind) => switch (kind) {
       FeedKind.split => 'Split',
       FeedKind.souSou => 'Sou-sou',
       FeedKind.meetup => 'Meetup',
+      FeedKind.community => 'Community',
+      FeedKind.help => 'Help',
     };
 
 IconData _kindIcon(FeedKind kind) => switch (kind) {
@@ -777,6 +779,8 @@ IconData _kindIcon(FeedKind kind) => switch (kind) {
       FeedKind.split => Icons.call_split_rounded,
       FeedKind.souSou => Icons.groups_rounded,
       FeedKind.meetup => Icons.place_rounded,
+      FeedKind.community => Icons.groups_rounded,
+      FeedKind.help => Icons.volunteer_activism_rounded,
     };
 
 List<Color> _kindGradient(FeedKind kind) => switch (kind) {
@@ -794,6 +798,8 @@ List<Color> _kindGradient(FeedKind kind) => switch (kind) {
       FeedKind.split => const [Color(0xFF0E7490), Color(0xFF155E75)],
       FeedKind.souSou => const [Color(0xFFA16207), Color(0xFF713F12)],
       FeedKind.meetup => const [Color(0xFFBE185D), Color(0xFF831843)],
+      FeedKind.community => const [Color(0xFF4D7C0F), Color(0xFF365314)],
+      FeedKind.help => const [Color(0xFF0E7490), Color(0xFF164E63)],
     };
 
 class _MomentCard extends StatelessWidget {
