@@ -6,8 +6,6 @@
 // geolocator (native plugins are not possible). It uses the host's network
 // permission to fetch from a real weather API.
 
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
 
 import 'ext_api.dart';
@@ -17,7 +15,7 @@ void main() {}
 Widget build(BuildContext context) => const WeatherCard();
 
 class WeatherCard extends StatefulWidget {
-  const WeatherCard();
+  const WeatherCard({super.key});
 
   @override
   State<WeatherCard> createState() => _WeatherCardState();
