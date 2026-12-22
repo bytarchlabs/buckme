@@ -24,6 +24,9 @@ import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/services/receipt_store.dart';
+import 'package:buckme_savings/models/community.dart';
+import 'package:buckme_savings/models/help_request.dart';
+import 'package:buckme_savings/models/safety_check_in.dart';
 
 /// Phase 5 export/backup: serializes all BuckMe app data into a single JSON
 /// file, shares it with other apps (email, Drive, etc.), and can import it back.
@@ -59,6 +62,10 @@ class BackupService {
     final souSous = data.souSous.map((e) => e.toJson()).toList();
     final splits = data.splits.map((e) => e.toJson()).toList();
     final receiptList = receipts.map((r) => r.toJson()).toList();
+    final communityPosts = data.communityPosts.map((e) => e.toJson()).toList();
+    final communityEvents = data.communityEvents.map((e) => e.toJson()).toList();
+    final helpRequests = data.helpRequests.map((e) => e.toJson()).toList();
+    final safetyCheckIns = data.safetyCheckIns.map((e) => e.toJson()).toList();
 
     final info = await PackageInfo.fromPlatform();
 
@@ -115,6 +122,10 @@ class BackupService {
       'splits': splits,
       'cheeredMoments': data.cheeredMoments.toList(),
       'receipts': receiptList,
+      'communityPosts': communityPosts,
+      'communityEvents': communityEvents,
+      'helpRequests': helpRequests,
+      'safetyCheckIns': safetyCheckIns,
     };
   }
 
@@ -253,5 +264,19 @@ class BackupService {
     for (final r in receipts) {
       await ReceiptStore.instance.add(r);
     }
+
+    // Community/help/safety stores (added in backup v2; absent in v1 files).
+    await data.setCommunityPosts((decoded['communityPosts'] as List<dynamic>?)
+        ?.map((e) => CommunityPost.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setCommunityEvents((decoded['communityEvents'] as List<dynamic>?)
+        ?.map((e) => CommunityEvent.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setHelpRequests((decoded['helpRequests'] as List<dynamic>?)
+        ?.map((e) => HelpRequest.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
+    await data.setSafetyCheckIns((decoded['safetyCheckIns'] as List<dynamic>?)
+        ?.map((e) => SafetyCheckIn.fromJson(e as Map<String, dynamic>))
+        .toList() ?? []);
   }
 }

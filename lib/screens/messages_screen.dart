@@ -40,6 +40,8 @@ class MessagesScreen extends StatefulWidget {
 class _MessagesScreenState extends State<MessagesScreen> {
   StreamSubscription<DirectMessage>? _sub;
   StreamSubscription<ChatGroup>? _groupSub;
+  final TextEditingController _search = TextEditingController();
+  bool _searching = false;
 
   @override
   void initState() {
@@ -56,6 +58,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
   void dispose() {
     _sub?.cancel();
     _groupSub?.cancel();
+    _search.dispose();
     super.dispose();
   }
 
@@ -208,7 +211,15 @@ class _MessagesScreenState extends State<MessagesScreen> {
   @override
   Widget build(BuildContext context) {
     final data = context.watch<AppData>();
-    final threads = _threads(data);
+    final allThreads = _threads(data);
+    final query = _search.text.trim().toLowerCase();
+    final threads = query.isEmpty
+        ? allThreads
+        : allThreads
+            .where((t) =>
+                t.name.toLowerCase().contains(query) ||
+                (t.latest?.text.toLowerCase().contains(query) ?? false))
+            .toList();
     return Scaffold(
       backgroundColor: AppTheme.bg,
       appBar: AppBar(
@@ -216,15 +227,44 @@ class _MessagesScreenState extends State<MessagesScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         foregroundColor: AppTheme.textDark,
-        title: const Text(
-          'Messages',
-          style: TextStyle(
-            color: AppTheme.textDark,
-            fontSize: 18,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
+        title: _searching
+            ? TextField(
+                controller: _search,
+                autofocus: true,
+                style: const TextStyle(
+                    color: AppTheme.textDark, fontSize: 14),
+                decoration: const InputDecoration(
+                  hintText: 'Search messages',
+                  hintStyle: TextStyle(color: AppTheme.textMuted),
+                  border: InputBorder.none,
+                ),
+                onChanged: (_) => setState(() {}),
+              )
+            : const Text(
+                'Messages',
+                style: TextStyle(
+                  color: AppTheme.textDark,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
         actions: [
+          IconButton(
+            tooltip: _searching ? 'Close search' : 'Search',
+            onPressed: () => setState(() {
+              _searching = !_searching;
+              if (!_searching) {
+                _search.clear();
+              } else {
+                _search.text = '';
+              }
+            }),
+            icon: Icon(
+              _searching ? Icons.close_rounded : Icons.search_rounded,
+              color: AppTheme.textMuted,
+              size: 20,
+            ),
+          ),
           IconButton(
             tooltip: 'New group',
             onPressed: () => _createGroup(context.read<AppData>()),
@@ -236,7 +276,12 @@ class _MessagesScreenState extends State<MessagesScreen> {
       body: SafeArea(
         top: false,
         child: threads.isEmpty
-            ? _empty()
+            ? (_searching && _search.text.trim().isNotEmpty
+                ? const Center(
+                    child: Text('No messages match',
+                        style: TextStyle(
+                            color: AppTheme.textMuted, fontSize: 13)))
+                : _empty())
             : ListView.separated(
                 padding: const EdgeInsets.fromLTRB(8, 4, 8, 24),
                 itemCount: threads.length,

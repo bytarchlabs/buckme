@@ -828,6 +828,19 @@ class _Bubble extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: [
+                  for (final emoji in const ['👍', '❤️', '😂', '😮', '😢', '🙏'])
+                    IconButton(
+                      icon: Text(emoji, style: const TextStyle(fontSize: 26)),
+                      onPressed: () => Navigator.pop(ctx, 'react:$emoji'),
+                    ),
+                ],
+              ),
+            ),
             ListTile(
               leading:
                   const Icon(Icons.reply_rounded, color: AppTheme.primary),
@@ -846,6 +859,12 @@ class _Bubble extends StatelessWidget {
         ),
       ),
     );
+    if (chosen == null) return;
+    if (chosen.startsWith('react:')) {
+      final emoji = chosen.substring(6);
+      await FriendService.instance.toggleReaction(message.id, emoji);
+      return;
+    }
     if (chosen == 'reply') onReply?.call();
     if (chosen == 'forward') onForward?.call();
   }
@@ -990,11 +1009,43 @@ class _Bubble extends StatelessWidget {
                   ],
                 ],
               ),
+              if (message.reactions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3),
+                  child: Wrap(
+                    spacing: 4,
+                    children: [
+                      // One chip per distinct emoji, with the count.
+                      for (final entry in _reactionCounts().entries)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.25),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${entry.key} ${entry.value > 1 ? entry.value : ''}'.trim(),
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  /// Distinct emoji → how many people reacted with it.
+  Map<String, int> _reactionCounts() {
+    final counts = <String, int>{};
+    for (final emoji in message.reactions.values) {
+      counts[emoji] = (counts[emoji] ?? 0) + 1;
+    }
+    return counts;
   }
 
   Widget _quotedBlock() {

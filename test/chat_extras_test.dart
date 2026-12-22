@@ -152,4 +152,41 @@ void main() {
   test('attachment size cap exists and is sensible', () {
     expect(DirectMessage.maxAttachmentBytes, 1 << 20);
   });
+
+  group('reactions', () {
+    test('travel on the wire as a peer → emoji map', () {
+      final sent = _dm(
+        id: 'm1',
+        text: 'nice',
+      ).copyWith(reactions: const {'peer-b': '👍', 'peer-c': '❤️'});
+      final got = _received(sent);
+      expect(got.reactions, {'peer-b': '👍', 'peer-c': '❤️'});
+    });
+
+    test('a fresh message has no reactions', () {
+      expect(_received(_dm(id: 'm1')).reactions, isEmpty);
+    });
+
+    test('toggling the same emoji off removes it, switching replaces it',
+        () {
+      final base = _dm(id: 'm1', mine: true)
+          .copyWith(reactions: const {'me': '👍'});
+      // Same emoji again: remove.
+      final off = base.copyWith(
+          reactions: Map<String, String>.from(base.reactions)..remove('me'));
+      expect(off.reactions, isEmpty);
+      // Different emoji: replace.
+      final switched = base.copyWith(
+          reactions: {...base.reactions, 'me': '❤️'});
+      expect(switched.reactions, {'me': '❤️'});
+    });
+
+    test('reactions survive a persisted round trip', () {
+      final sent =
+          _dm(id: 'm1').copyWith(reactions: const {'peer-b': '😂'});
+      final restored =
+          DirectMessage.decode(DirectMessage.encode([sent])).single;
+      expect(restored.reactions, {'peer-b': '😂'});
+    });
+  });
 }

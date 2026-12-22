@@ -23,6 +23,7 @@ class DirectMessage {
     this.attachmentName = '',
     this.attachmentBytes = 0,
     this.attachmentDurationMs = 0,
+    this.reactions = const {},
     this.mine = false,
     this.read = false,
     this.delivered = false,
@@ -79,6 +80,10 @@ class DirectMessage {
   /// Voice note duration in milliseconds (0 otherwise).
   final int attachmentDurationMs;
 
+  /// Reactions: peer id → emoji. Everyone's reaction is a separate entry so
+  /// the same person can only have one at a time.
+  final Map<String, String> reactions;
+
   /// True for messages this user wrote.
   final bool mine;
 
@@ -99,6 +104,7 @@ class DirectMessage {
     String? attachmentName,
     int? attachmentBytes,
     int? attachmentDurationMs,
+    Map<String, String>? reactions,
     bool? mine,
     bool? read,
     bool? delivered,
@@ -119,6 +125,7 @@ class DirectMessage {
         attachmentName: attachmentName ?? this.attachmentName,
         attachmentBytes: attachmentBytes ?? this.attachmentBytes,
         attachmentDurationMs: attachmentDurationMs ?? this.attachmentDurationMs,
+        reactions: reactions ?? this.reactions,
         mine: mine ?? this.mine,
         read: read ?? this.read,
         delivered: delivered ?? this.delivered,
@@ -153,6 +160,8 @@ class DirectMessage {
           if (attachmentBytes > 0) 'bytes': attachmentBytes,
           if (attachmentDurationMs > 0) 'duration': attachmentDurationMs,
         },
+        if (reactions.isNotEmpty)
+          'reactions': {for (final e in reactions.entries) e.key: e.value},
       };
 
   /// Full local representation (persisted and included in backups).
@@ -198,6 +207,8 @@ class DirectMessage {
       attachmentBytes: j['bytes'] is num ? (j['bytes'] as num).toInt() : 0,
       attachmentDurationMs:
           j['duration'] is num ? (j['duration'] as num).toInt() : 0,
+      reactions: (j['reactions'] as Map<String, dynamic>? ?? const {})
+          .map((k, v) => MapEntry(k.trim(), v.toString())),
       mine: mine,
       read: j['read'] as bool? ?? false,
       delivered: j['delivered'] as bool? ?? false,

@@ -106,6 +106,7 @@ class _Wire {
   static const communityEventRemove = 'community_event_remove';
   static const help = 'help';
   static const helpRemove = 'help_remove';
+  static const reaction = 'reaction';
   static const safetyAlert = 'safety_alert';
 }
 
@@ -793,6 +794,8 @@ class FriendService {
           _applyHelp(map, from: from);
         case _Wire.helpRemove:
           _applyHelpRemove(map['id']?.toString() ?? '');
+        case _Wire.reaction:
+          _applyReaction(map, from: from);
         case _Wire.safetyAlert:
           _applySafetyAlert(map, from: from);
         case _Wire.nudge:
@@ -1954,6 +1957,90 @@ class FriendService {
     unawaited(AppData.instance.setHelpRequests(
         AppData.instance.helpRequests.where((r) => r.id != id).toList()));
     _helpController.add(helpRequestsNow);
+  }
+
+  // ---- message reactions ----
+
+  /// Toggles this user's emoji reaction on a message and tells the author.
+  /// Returns true when the reaction is now on.
+  Future<bool> toggleReaction(String messageId, String emoji) async {
+    final data = AppData.instance;
+    DirectMessage? target;
+    for (final m in data.messages) {
+      if (m.id == messageId) {
+        target = m;
+        break;
+      }
+    }
+    if (target == null) return false;
+    final clean = emoji.trim();
+    if (clean.isEmpty || clean.length > 8) return false;
+    final me = _myPeerId;
+    final reactions = Map<String, String>.from(target.reactions);
+    final had = reactions[me] == clean;
+    if (had) {
+      reactions.remove(me);
+    } else {
+      reactions[me] = clean;
+    }
+    final updated = target.copyWith(reactions: reactions);
+    await data.addMessage(updated);
+    // Tell the author (or the chat, in a group) so their copy matches.
+    final peer = target.groupId.isEmpty
+        ? target.peerId
+        : null;
+    if (peer != null && peer.isNotEmpty && peer != me) {
+      unawaited(sendEncrypted(peer, {
+        'type': _Wire.reaction,
+        'message': target.id,
+        'emoji': clean,
+        'remove': had,
+        'peer': me,
+      }));
+    }
+    if (target.groupId.isNotEmpty) {
+      final group = _groupById(target.groupId);
+      if (group != null) {
+        for (final member in group.memberPeerIds) {
+          if (member == me || member.isEmpty) continue;
+          unawaited(sendEncrypted(member, {
+            'type': _Wire.reaction,
+            'message': target.id,
+            'emoji': clean,
+            'remove': had,
+            'peer': me,
+          }));
+        }
+      }
+    }
+    return !had;
+  }
+
+  /// Applies a friend's reaction to a message we also have.
+  void _applyReaction(Map<String, dynamic> map, {String? from}) {
+    final messageId = map['message']?.toString() ?? '';
+    final emoji = map['emoji']?.toString().trim() ?? '';
+    final peer = (map['peer']?.toString() ?? '').trim();
+    final remove = map['remove'] as bool? ?? false;
+    if (messageId.isEmpty || peer.isEmpty) return;
+    if (from != null && from.isNotEmpty && from != peer) return;
+    if (emoji.isEmpty || emoji.length > 8) return;
+    final data = AppData.instance;
+    DirectMessage? target;
+    for (final m in data.messages) {
+      if (m.id == messageId) {
+        target = m;
+        break;
+      }
+    }
+    if (target == null) return;
+    final reactions = Map<String, String>.from(target.reactions);
+    if (remove) {
+      reactions.remove(peer);
+    } else {
+      reactions[peer] = emoji;
+    }
+    unawaited(data.addMessage(target.copyWith(reactions: reactions)));
   }
 
   // ---- safety check-ins ----
@@ -3563,6 +3650,8 @@ class FriendService {
       attachmentBytes: raw['bytes'] is num ? (raw['bytes'] as num).toInt() : 0,
       attachmentDurationMs:
           raw['duration'] is num ? (raw['duration'] as num).toInt() : 0,
+      reactions: (raw['reactions'] as Map<String, dynamic>? ?? const {})
+          .map((k, v) => MapEntry(k.trim(), v.toString())),
       mine: false,
       read: false,
       delivered: true,
