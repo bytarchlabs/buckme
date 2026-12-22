@@ -2402,11 +2402,23 @@ class FriendService {
 
   /// Sends a message to every other member of [group]. Each message copy is
   /// a normal DirectMessage tagged with the group id, so the receiving phone
-  /// stores and displays it with the existing 1:1 machinery.
-  Future<bool> sendGroupMessage(ChatGroup group, String text) async {
+  /// stores and displays it with the existing 1:1 machinery. Same optional
+  /// reply/attachment extras as [sendMessage].
+  Future<bool> sendGroupMessage(
+    ChatGroup group,
+    String text, {
+    String replyToId = '',
+    String attachmentKind = '',
+    String attachmentPath = '',
+    String attachmentName = '',
+    int attachmentBytes = 0,
+    int attachmentDurationMs = 0,
+  }) async {
     final clean = _capText(text, DirectMessage.maxLength);
+    final kind = attachmentKind.trim();
+    final allowedKinds = const {'voice', 'image', 'file'};
     final me = _myPeerId;
-    if (clean.isEmpty) return false;
+    if (clean.isEmpty && !allowedKinds.contains(kind)) return false;
     final now = DateTime.now().millisecondsSinceEpoch;
     final base = DirectMessage(
       id: const Uuid().v4(),
@@ -2418,6 +2430,12 @@ class FriendService {
       text: clean,
       timestamp: now,
       groupId: group.id,
+      replyToId: replyToId.trim(),
+      attachmentKind: allowedKinds.contains(kind) ? kind : '',
+      attachmentPath: attachmentPath.trim(),
+      attachmentName: attachmentName.trim(),
+      attachmentBytes: attachmentBytes,
+      attachmentDurationMs: attachmentDurationMs,
       mine: true,
     );
     await AppData.instance.addMessage(base);
@@ -2767,12 +2785,28 @@ class FriendService {
   /// Sends a private message to [peerId]. The message is saved right away
   /// (pending until delivered) and retried automatically when they reconnect.
   ///
+  /// [replyToId] threads this message under an earlier one. An attachment is
+  /// either a voice note or a picked file/image: [attachmentPath] points at
+  /// the local file and [attachmentKind] says which.
+  ///
   /// Returns true when it was handed to an open connection immediately.
-  Future<bool> sendMessage(String peerId, String text) async {
+  Future<bool> sendMessage(
+    String peerId,
+    String text, {
+    String replyToId = '',
+    String attachmentKind = '',
+    String attachmentPath = '',
+    String attachmentName = '',
+    int attachmentBytes = 0,
+    int attachmentDurationMs = 0,
+  }) async {
     final to = peerId.trim();
     final clean = _capText(text, DirectMessage.maxLength);
+    final kind = attachmentKind.trim();
+    final allowedKinds = const {'voice', 'image', 'file'};
     final myId = _myPeerId;
-    if (to.isEmpty || clean.isEmpty || to == myId) return false;
+    if (to.isEmpty || to == myId) return false;
+    if (clean.isEmpty && !allowedKinds.contains(kind)) return false;
     final now = DateTime.now().millisecondsSinceEpoch;
     final message = DirectMessage(
       id: const Uuid().v4(),
@@ -2783,6 +2817,12 @@ class FriendService {
       authorHandle: AppData.instance.userHandle,
       text: clean,
       timestamp: now,
+      replyToId: replyToId.trim(),
+      attachmentKind: allowedKinds.contains(kind) ? kind : '',
+      attachmentPath: attachmentPath.trim(),
+      attachmentName: attachmentName.trim(),
+      attachmentBytes: attachmentBytes,
+      attachmentDurationMs: attachmentDurationMs,
       mine: true,
     );
     await AppData.instance.addMessage(message);
@@ -2847,8 +2887,11 @@ class FriendService {
     if (json is! Map) return;
     final raw = Map<String, dynamic>.from(json);
     final id = raw['id']?.toString().trim() ?? '';
+    final kind = (raw['kind']?.toString() ?? '').trim();
+    // Voice notes and files always carry a caption; images may be caption-free.
     final text = _capText(raw['text']?.toString() ?? '', DirectMessage.maxLength);
-    if (id.isEmpty || text.isEmpty) return;
+    if (id.isEmpty) return;
+    if (text.isEmpty && kind != 'image' && kind != 'file') return;
     final myId = _myPeerId;
     final sender = (raw['author_peer_id']?.toString().trim().isNotEmpty ?? false)
         ? raw['author_peer_id'].toString().trim()
@@ -2880,6 +2923,8 @@ class FriendService {
         : (parsedTs > now + 300000 ? now : parsedTs);
     final rawName = raw['author']?.toString().trim() ?? '';
     final rawHandle = _cleanPostHandle(raw['author_handle']?.toString() ?? '');
+    final kind = (raw['kind']?.toString() ?? '').trim();
+    final allowedKinds = const {'voice', 'image', 'file'};
     final message = DirectMessage(
       id: id,
       peerId: groupId.isNotEmpty ? groupId : sender,
@@ -2891,6 +2936,13 @@ class FriendService {
       text: text,
       timestamp: ts,
       groupId: groupId,
+      replyToId: (raw['reply_to']?.toString() ?? '').trim(),
+      attachmentKind: allowedKinds.contains(kind) ? kind : '',
+      attachmentPath: (raw['path']?.toString() ?? '').trim(),
+      attachmentName: (raw['name']?.toString() ?? '').trim(),
+      attachmentBytes: raw['bytes'] is num ? (raw['bytes'] as num).toInt() : 0,
+      attachmentDurationMs:
+          raw['duration'] is num ? (raw['duration'] as num).toInt() : 0,
       mine: false,
       read: false,
       delivered: true,

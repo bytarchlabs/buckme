@@ -1,8 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
+import 'package:record/record.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/message.dart';
@@ -42,7 +47,13 @@ class _ChatScreenState extends State<ChatScreen> {
   final _controller = TextEditingController();
   final _scroll = ScrollController();
   final List<StreamSubscription<DirectMessage>> _subs = [];
+  final _recorder = AudioRecorder();
   bool _sending = false;
+  bool _recording = false;
+  int _recordingStart = 0;
+
+  /// The message being replied to (shown above the composer until cleared).
+  DirectMessage? _replyTo;
 
   @override
   void initState() {
@@ -81,6 +92,7 @@ class _ChatScreenState extends State<ChatScreen> {
     for (final s in _subs) {
       s.cancel();
     }
+    unawaited(_recorder.dispose());
     _controller.dispose();
     _scroll.dispose();
     super.dispose();
@@ -93,20 +105,279 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _send() async {
     final text = _controller.text.trim();
-    if (text.isEmpty || _sending) return;
+    if ((text.isEmpty && _replyTo == null) || _sending) return;
+    if (text.isEmpty) return;
     setState(() => _sending = true);
     _controller.clear();
+    final reply = _replyTo;
+    _replyTo = null;
+    final extras = (
+      replyToId: reply?.id ?? '',
+      kind: '',
+      path: '',
+      name: '',
+      bytes: 0,
+      durationMs: 0,
+    );
     if (_isGroup) {
       final group = AppData.instance.groupById(widget.groupId);
       if (group != null) {
-        await FriendService.instance.sendGroupMessage(group, text);
+        await FriendService.instance.sendGroupMessage(
+          group,
+          text,
+          replyToId: extras.replyToId,
+        );
       }
     } else {
-      await FriendService.instance.sendMessage(widget.peerId, text);
+      await FriendService.instance.sendMessage(
+        widget.peerId,
+        text,
+        replyToId: extras.replyToId,
+      );
     }
     if (!mounted) return;
     setState(() => _sending = false);
     _scrollToBottom();
+  }
+
+  /// Sends with an attachment (voice/image/file) plus optional caption.
+  Future<void> _sendAttachment({
+    required String kind,
+    required String path,
+    String name = '',
+    int bytes = 0,
+    int durationMs = 0,
+  }) async {
+    if (_sending) return;
+    setState(() => _sending = true);
+    final reply = _replyTo;
+    _replyTo = null;
+    final text = _controller.text.trim();
+    _controller.clear();
+    if (_isGroup) {
+      final group = AppData.instance.groupById(widget.groupId);
+      if (group != null) {
+        await FriendService.instance.sendGroupMessage(
+          group,
+          text,
+          replyToId: reply?.id ?? '',
+          attachmentKind: kind,
+          attachmentPath: path,
+          attachmentName: name,
+          attachmentBytes: bytes,
+          attachmentDurationMs: durationMs,
+        );
+      }
+    } else {
+      await FriendService.instance.sendMessage(
+        widget.peerId,
+        text,
+        replyToId: reply?.id ?? '',
+        attachmentKind: kind,
+        attachmentPath: path,
+        attachmentName: name,
+        attachmentBytes: bytes,
+        attachmentDurationMs: durationMs,
+      );
+    }
+    if (!mounted) return;
+    setState(() => _sending = false);
+    _scrollToBottom();
+  }
+
+  /// Records a voice note: press-and-hold the mic to record, release to send,
+  /// drag away (or tap cancel) to discard.
+  Future<void> _startRecording() async {
+    if (_recording || _sending) return;
+    try {
+      if (!await _recorder.hasPermission()) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Allow the microphone to send voice notes.')));
+        }
+        return;
+      }
+      final dir = await getTemporaryDirectory();
+      final path =
+          '${dir.path}${Platform.pathSeparator}note_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      await _recorder.start(
+        const RecordConfig(encoder: AudioEncoder.aacLc, bitRate: 48000),
+        path: path,
+      );
+      setState(() {
+        _recording = true;
+        _recordingStart = DateTime.now().millisecondsSinceEpoch;
+      });
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not start recording.')));
+      }
+    }
+  }
+
+  Future<void> _stopRecording({required bool send}) async {
+    if (!_recording) return;
+    final startedAt = _recordingStart;
+    setState(() => _recording = false);
+    final path = await _recorder.stop();
+    if (path == null) return;
+    if (!send) {
+      try {
+        await File(path).delete();
+      } catch (_) {}
+      return;
+    }
+    final file = File(path);
+    if (!await file.exists()) return;
+    final bytes = await file.length();
+    // Under a second is a mis-tap: drop it instead of sending a beep.
+    final elapsed = DateTime.now().millisecondsSinceEpoch - startedAt;
+    if (elapsed < 800 || bytes < 2000) {
+      try {
+        await file.delete();
+      } catch (_) {}
+      return;
+    }
+    await _sendAttachment(
+      kind: 'voice',
+      path: path,
+      name: 'Voice note.m4a',
+      bytes: bytes,
+      durationMs: elapsed,
+    );
+  }
+
+  /// Picks an image or a file and sends it as an attachment with caption.
+  Future<void> _pickAttachment({required bool image}) async {
+    try {
+      if (image) {
+        final picked =
+            await ImagePicker().pickImage(source: ImageSource.gallery);
+        if (picked == null) return;
+        final file = File(picked.path);
+        await _sendAttachment(
+          kind: 'image',
+          path: picked.path,
+          name: picked.name,
+          bytes: await file.length(),
+        );
+        return;
+      }
+      final result = await FilePicker.platform.pickFiles();
+      if (result == null || result.files.isEmpty) return;
+      final f = result.files.single;
+      final path = f.path;
+      if (path == null) return;
+      if ((f.size) > DirectMessage.maxAttachmentBytes) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+              content: Text('Files up to 1 MB can be sent in chat.')));
+        }
+        return;
+      }
+      await _sendAttachment(
+        kind: 'file',
+        path: path,
+        name: f.name,
+        bytes: f.size,
+      );
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Could not pick a file.')));
+      }
+    }
+  }
+
+  /// Copies [m] into this conversation as a forwarded message.
+  Future<void> _forward(DirectMessage m) async {
+    final target = await _pickForwardTarget();
+    if (target == null || !mounted) return;
+    final isGroup = target.startsWith('grp-');
+    final text = m.text;
+    if (isGroup) {
+      final group = AppData.instance.groupById(target);
+      if (group == null) return;
+      await FriendService.instance.sendGroupMessage(
+        group,
+        text,
+        attachmentKind: m.attachmentKind,
+        attachmentPath: m.attachmentPath,
+        attachmentName: m.attachmentName,
+        attachmentBytes: m.attachmentBytes,
+        attachmentDurationMs: m.attachmentDurationMs,
+      );
+    } else {
+      await FriendService.instance.sendMessage(
+        target,
+        text,
+        attachmentKind: m.attachmentKind,
+        attachmentPath: m.attachmentPath,
+        attachmentName: m.attachmentName,
+        attachmentBytes: m.attachmentBytes,
+        attachmentDurationMs: m.attachmentDurationMs,
+      );
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Forwarded.')));
+    }
+  }
+
+  /// Picks a friend or group to forward [m] to. Returns a friend peer id or a
+  /// group id, or null when cancelled.
+  Future<String?> _pickForwardTarget() async {
+    final data = AppData.instance;
+    final friends =
+        data.friends.where((f) => !f.pending && f.peerId.trim().isNotEmpty);
+    final groups = data.groups;
+    if (friends.isEmpty && groups.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('No one to forward to yet.')));
+      return null;
+    }
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Forward to',
+            style: TextStyle(color: AppTheme.textDark, fontSize: 17)),
+        content: SizedBox(
+          width: 340,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 320),
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                for (final g in groups)
+                  ListTile(
+                    leading: const Icon(Icons.groups_rounded,
+                        color: AppTheme.savings),
+                    title: Text(g.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: AppTheme.textDark, fontSize: 14)),
+                    onTap: () => Navigator.pop(ctx, g.id),
+                  ),
+                for (final f in friends)
+                  ListTile(
+                    leading: const Icon(Icons.person_outline_rounded,
+                        color: AppTheme.savings),
+                    title: Text(f.displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: AppTheme.textDark, fontSize: 14)),
+                    onTap: () => Navigator.pop(ctx, f.peerId),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   String _title(AppData data) {
@@ -247,9 +518,31 @@ class _ChatScreenState extends State<ChatScreen> {
                             !m.mine &&
                             (older == null ||
                                 older.authorPeerId != m.authorPeerId);
+                        DirectMessage? quoted;
+                        if (m.replyToId.isNotEmpty) {
+                          for (final x in messages) {
+                            if (x.id == m.replyToId) {
+                              quoted = x;
+                              break;
+                            }
+                          }
+                        }
                         return _Bubble(
                           message: m,
                           author: showAuthor ? _authorLabel(m, data) : '',
+                          quoted: quoted == null
+                              ? null
+                              : (
+                                  author: _isGroup && !quoted.mine
+                                      ? _authorLabel(quoted, data)
+                                      : quoted.mine
+                                          ? 'You'
+                                          : title,
+                                  text: quoted.text,
+                                  kind: quoted.attachmentKind,
+                                ),
+                          onReply: () => setState(() => _replyTo = m),
+                          onForward: () => unawaited(_forward(m)),
                         );
                       },
                     ),
@@ -295,6 +588,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Widget _composer() {
+    final hasText = _controller.text.trim().isNotEmpty;
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 6, 8, 8),
       decoration: BoxDecoration(
@@ -303,143 +597,438 @@ class _ChatScreenState extends State<ChatScreen> {
           top: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
         ),
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: TextField(
-              controller: _controller,
-              minLines: 1,
-              maxLines: 5,
-              maxLength: DirectMessage.maxLength,
-              textCapitalization: TextCapitalization.sentences,
-              style: const TextStyle(color: AppTheme.textDark, fontSize: 14),
-              decoration: InputDecoration(
-                counterText: '',
-                hintText: 'Message…',
-                hintStyle: const TextStyle(color: AppTheme.textMuted),
-                filled: true,
-                fillColor: AppTheme.bg,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(22),
-                  borderSide: BorderSide.none,
+          if (_replyTo != null) _replyBar(),
+          if (_recording) _recordingBar(),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  minLines: 1,
+                  maxLines: 5,
+                  maxLength: DirectMessage.maxLength,
+                  textCapitalization: TextCapitalization.sentences,
+                  style:
+                      const TextStyle(color: AppTheme.textDark, fontSize: 14),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: 'Message…',
+                    hintStyle: const TextStyle(color: AppTheme.textMuted),
+                    filled: true,
+                    fillColor: AppTheme.bg,
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(22),
+                      borderSide: BorderSide.none,
+                    ),
+                    prefixIcon: PopupMenuButton<String>(
+                      tooltip: 'Attach',
+                      icon: const Icon(Icons.add_circle_outline_rounded,
+                          color: AppTheme.textMuted, size: 22),
+                      color: AppTheme.card,
+                      onSelected: (choice) {
+                        if (choice == 'image') {
+                          unawaited(_pickAttachment(image: true));
+                        } else if (choice == 'file') {
+                          unawaited(_pickAttachment(image: false));
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                            value: 'image',
+                            child: Row(children: [
+                              Icon(Icons.image_outlined,
+                                  size: 18, color: AppTheme.textMuted),
+                              SizedBox(width: 10),
+                              Text('Photo',
+                                  style: TextStyle(
+                                      color: AppTheme.textDark,
+                                      fontSize: 13)),
+                            ])),
+                        PopupMenuItem(
+                            value: 'file',
+                            child: Row(children: [
+                              Icon(Icons.attach_file_rounded,
+                                  size: 18, color: AppTheme.textMuted),
+                              SizedBox(width: 10),
+                              Text('File (up to 1 MB)',
+                                  style: TextStyle(
+                                      color: AppTheme.textDark,
+                                      fontSize: 13)),
+                            ])),
+                      ],
+                    ),
+                  ),
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => _send(),
                 ),
               ),
-              onSubmitted: (_) => _send(),
+              const SizedBox(width: 6),
+              // Hold to record a voice note; release to send, drag off to
+              // cancel. When typing text, it is a plain send button.
+              GestureDetector(
+                onLongPressStart: hasText ? null : (_) => _startRecording(),
+                onLongPressEnd: hasText
+                    ? null
+                    : (_) => _stopRecording(send: true),
+                onLongPressCancel: hasText
+                    ? null
+                    : () => _stopRecording(send: false),
+                child: IconButton(
+                  onPressed: hasText
+                      ? (_sending ? null : _send)
+                      : null,
+                  tooltip: hasText ? 'Send' : 'Hold to record',
+                  icon: _sending
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Icon(
+                          hasText
+                              ? Icons.send_rounded
+                              : Icons.mic_none_rounded,
+                          color: _recording ? Colors.red : AppTheme.primary,
+                        ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _replyBar() {
+    final m = _replyTo!;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+      padding: const EdgeInsets.fromLTRB(10, 6, 4, 6),
+      decoration: BoxDecoration(
+        color: AppTheme.bg,
+        borderRadius: BorderRadius.circular(10),
+        border: Border(
+          left: BorderSide(color: AppTheme.primary, width: 3),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Replying to ${m.mine ? 'yourself' : m.authorName.trim().isEmpty ? 'message' : m.authorName.trim()}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: AppTheme.primary,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  m.text.trim().isEmpty ? m.attachmentKind : m.text,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      color: AppTheme.textMuted, fontSize: 12),
+                ),
+              ],
             ),
           ),
-          const SizedBox(width: 6),
           IconButton(
-            onPressed: _sending ? null : _send,
-            tooltip: 'Send',
-            icon: _sending
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.send_rounded, color: AppTheme.primary),
+            visualDensity: VisualDensity.compact,
+            onPressed: () => setState(() => _replyTo = null),
+            icon: const Icon(Icons.close_rounded,
+                size: 18, color: AppTheme.textMuted),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _recordingBar() {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: AppTheme.bg,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.fiber_manual_record_rounded, color: Colors.red, size: 12),
+          SizedBox(width: 8),
+          Text('Recording… release to send, drag away to cancel',
+              style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5)),
         ],
       ),
     );
   }
 }
 
+class _QuotedPreview {
+  const _QuotedPreview({
+    required this.author,
+    required this.text,
+    required this.kind,
+  });
+
+  final String author;
+  final String text;
+  final String kind;
+}
+
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.message, this.author = ''});
+  const _Bubble({
+    required this.message,
+    this.author = '',
+    this.quoted,
+    this.onReply,
+    this.onForward,
+  });
 
   final DirectMessage message;
 
   /// Name shown above the bubble (group chats, other people's messages).
   final String author;
 
+  /// The message this one replies to (null = not a reply).
+  final _QuotedPreview? quoted;
+
+  final VoidCallback? onReply;
+  final VoidCallback? onForward;
+
+  String get _attachmentLabel {
+    final k = message.attachmentKind;
+    if (k == 'voice') {
+      final secs = (message.attachmentDurationMs / 1000).round();
+      return 'Voice note · $secs s';
+    }
+    if (k == 'image') return 'Photo';
+    if (k == 'file') {
+      final name = message.attachmentName.trim();
+      final kb = (message.attachmentBytes / 1024).round();
+      return '${name.isEmpty ? 'File' : name} · $kb KB';
+    }
+    return '';
+  }
+
+  Future<void> _actions(BuildContext context) async {
+    final chosen = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppTheme.card,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading:
+                  const Icon(Icons.reply_rounded, color: AppTheme.primary),
+              title: const Text('Reply',
+                  style: TextStyle(color: AppTheme.textDark, fontSize: 14)),
+              onTap: () => Navigator.pop(ctx, 'reply'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.shortcut_rounded,
+                  color: AppTheme.primary),
+              title: const Text('Forward',
+                  style: TextStyle(color: AppTheme.textDark, fontSize: 14)),
+              onTap: () => Navigator.pop(ctx, 'forward'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (chosen == 'reply') onReply?.call();
+    if (chosen == 'forward') onForward?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     final mine = message.mine;
     final text = message.text.trim();
+    final kind = message.attachmentKind;
+    final label = _attachmentLabel;
     return Align(
       alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.76,
-        ),
-        margin: const EdgeInsets.symmetric(vertical: 3),
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
-        decoration: BoxDecoration(
-          color: mine
-              ? AppTheme.primary.withValues(alpha: 0.92)
-              : AppTheme.card.withValues(alpha: 0.9),
-          borderRadius: BorderRadius.only(
-            topLeft: const Radius.circular(16),
-            topRight: const Radius.circular(16),
-            bottomLeft: Radius.circular(mine ? 16 : 4),
-            bottomRight: Radius.circular(mine ? 4 : 16),
+      child: GestureDetector(
+        onLongPress: () => unawaited(_actions(context)),
+        child: Container(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.76,
           ),
-          border: mine
-              ? null
-              : Border.all(color: Colors.white.withValues(alpha: 0.05)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (author.isNotEmpty)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 2),
-                  child: Text(
-                    author,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppTheme.savings,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
+          margin: const EdgeInsets.symmetric(vertical: 3),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 7),
+          decoration: BoxDecoration(
+            color: mine
+                ? AppTheme.primary.withValues(alpha: 0.92)
+                : AppTheme.card.withValues(alpha: 0.9),
+            borderRadius: BorderRadius.only(
+              topLeft: const Radius.circular(16),
+              topRight: const Radius.circular(16),
+              bottomLeft: Radius.circular(mine ? 16 : 4),
+              bottomRight: Radius.circular(mine ? 4 : 16),
+            ),
+            border: mine
+                ? null
+                : Border.all(color: Colors.white.withValues(alpha: 0.05)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (author.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      author,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppTheme.savings,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            _LinkText(
-              text: text,
-              style: TextStyle(
-                color: mine ? Colors.white : AppTheme.textDark,
-                fontSize: 13.5,
-                height: 1.3,
-              ),
-            ),
-            const SizedBox(height: 3),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  message.ageLabel,
-                  style: TextStyle(
-                    color: mine
-                        ? Colors.white.withValues(alpha: 0.75)
-                        : AppTheme.textMuted,
-                    fontSize: 9.5,
+              if (quoted != null) _quotedBlock(),
+              if (kind == 'image' && message.attachmentPath.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.file(
+                      File(message.attachmentPath),
+                      width: 220,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => Container(
+                        width: 220,
+                        height: 90,
+                        color: Colors.white.withValues(alpha: 0.08),
+                        alignment: Alignment.center,
+                        child: const Icon(Icons.broken_image_outlined,
+                            color: AppTheme.textMuted, size: 24),
+                      ),
+                    ),
                   ),
                 ),
-                if (mine) ...[
-                  const SizedBox(width: 4),
-                  Icon(
-                    message.delivered
-                        ? Icons.done_all_rounded
-                        : Icons.schedule_rounded,
-                    size: 12,
-                    color: message.delivered
-                        ? Colors.white
-                        : Colors.white.withValues(alpha: 0.75),
+              if (label.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        kind == 'voice'
+                            ? Icons.play_circle_outline_rounded
+                            : Icons.attach_file_rounded,
+                        size: 14,
+                        color: mine
+                            ? Colors.white.withValues(alpha: 0.85)
+                            : AppTheme.primary,
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: mine
+                                ? Colors.white.withValues(alpha: 0.9)
+                                : AppTheme.textDark,
+                            fontSize: 11.5,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
+                ),
+              if (text.isNotEmpty)
+                _LinkText(
+                  text: text,
+                  style: TextStyle(
+                    color: mine ? Colors.white : AppTheme.textDark,
+                    fontSize: 13.5,
+                    height: 1.3,
+                  ),
+                ),
+              const SizedBox(height: 3),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    message.ageLabel,
+                    style: TextStyle(
+                      color: mine
+                          ? Colors.white.withValues(alpha: 0.75)
+                          : AppTheme.textMuted,
+                      fontSize: 9.5,
+                    ),
+                  ),
+                  if (mine) ...[
+                    const SizedBox(width: 4),
+                    Icon(
+                      message.delivered
+                          ? Icons.done_all_rounded
+                          : Icons.schedule_rounded,
+                      size: 12,
+                      color: message.delivered
+                          ? Colors.white
+                          : Colors.white.withValues(alpha: 0.75),
+                    ),
+                  ],
                 ],
-              ],
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  Widget _quotedBlock() {
+    final q = quoted!;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.fromLTRB(8, 5, 8, 5),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+        border: const Border(
+          left: BorderSide(color: Colors.white70, width: 2),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            q.author,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 10,
+                fontWeight: FontWeight.w700),
+          ),
+          Text(
+            q.text.trim().isEmpty ? q.kind : q.text,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+                color: Colors.white70, fontSize: 11.5),
+          ),
+        ],
       ),
     );
   }

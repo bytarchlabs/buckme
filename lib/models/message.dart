@@ -17,6 +17,12 @@ class DirectMessage {
     required this.text,
     required this.timestamp,
     this.groupId = '',
+    this.replyToId = '',
+    this.attachmentKind = '',
+    this.attachmentPath = '',
+    this.attachmentName = '',
+    this.attachmentBytes = 0,
+    this.attachmentDurationMs = 0,
     this.mine = false,
     this.read = false,
     this.delivered = false,
@@ -24,6 +30,10 @@ class DirectMessage {
 
   /// Maximum characters kept from a message.
   static const int maxLength = 1000;
+
+  /// Maximum bytes kept from a base64 attachment (before encoding), so a
+  /// message can never blow past the storage cap on its own.
+  static const int maxAttachmentBytes = 1 << 20;
 
   final String id;
 
@@ -51,6 +61,24 @@ class DirectMessage {
   /// The group this message belongs to (empty = a 1:1 conversation).
   final String groupId;
 
+  /// The id of the message this one replies to (empty = not a reply).
+  final String replyToId;
+
+  /// Attachment type: '', 'voice', 'image' or 'file'.
+  final String attachmentKind;
+
+  /// Local file the attachment is saved under (voice/image/file).
+  final String attachmentPath;
+
+  /// Original file name for a file attachment (empty otherwise).
+  final String attachmentName;
+
+  /// Byte length of the original attachment (0 when none).
+  final int attachmentBytes;
+
+  /// Voice note duration in milliseconds (0 otherwise).
+  final int attachmentDurationMs;
+
   /// True for messages this user wrote.
   final bool mine;
 
@@ -65,6 +93,12 @@ class DirectMessage {
     String? authorName,
     String? authorHandle,
     String? groupId,
+    String? replyToId,
+    String? attachmentKind,
+    String? attachmentPath,
+    String? attachmentName,
+    int? attachmentBytes,
+    int? attachmentDurationMs,
     bool? mine,
     bool? read,
     bool? delivered,
@@ -79,6 +113,12 @@ class DirectMessage {
         text: text,
         timestamp: timestamp,
         groupId: groupId ?? this.groupId,
+        replyToId: replyToId ?? this.replyToId,
+        attachmentKind: attachmentKind ?? this.attachmentKind,
+        attachmentPath: attachmentPath ?? this.attachmentPath,
+        attachmentName: attachmentName ?? this.attachmentName,
+        attachmentBytes: attachmentBytes ?? this.attachmentBytes,
+        attachmentDurationMs: attachmentDurationMs ?? this.attachmentDurationMs,
         mine: mine ?? this.mine,
         read: read ?? this.read,
         delivered: delivered ?? this.delivered,
@@ -105,6 +145,14 @@ class DirectMessage {
         'text': text,
         'timestamp': timestamp,
         if (groupId.isNotEmpty) 'group': groupId,
+        if (replyToId.isNotEmpty) 'reply_to': replyToId,
+        if (attachmentKind.isNotEmpty) ...{
+          'kind': attachmentKind,
+          if (attachmentPath.isNotEmpty) 'path': attachmentPath,
+          if (attachmentName.isNotEmpty) 'name': attachmentName,
+          if (attachmentBytes > 0) 'bytes': attachmentBytes,
+          if (attachmentDurationMs > 0) 'duration': attachmentDurationMs,
+        },
       };
 
   /// Full local representation (persisted and included in backups).
@@ -129,6 +177,8 @@ class DirectMessage {
         .trim()
         .replaceFirst(RegExp(r'^@+'), '');
     final rawName = j['author']?.toString() ?? '';
+    final kind = (j['kind']?.toString() ?? '').trim();
+    final allowedKinds = const {'voice', 'image', 'file'};
     return DirectMessage(
       id: j['id']?.toString() ?? '',
       peerId: j['peer_id']?.toString() ??
@@ -141,6 +191,13 @@ class DirectMessage {
       text: rawText.length > maxLength ? rawText.substring(0, maxLength) : rawText,
       timestamp: ts > 0 ? ts : DateTime.now().millisecondsSinceEpoch,
       groupId: j['group']?.toString() ?? '',
+      replyToId: (j['reply_to']?.toString() ?? '').trim(),
+      attachmentKind: allowedKinds.contains(kind) ? kind : '',
+      attachmentPath: (j['path']?.toString() ?? '').trim(),
+      attachmentName: (j['name']?.toString() ?? '').trim(),
+      attachmentBytes: j['bytes'] is num ? (j['bytes'] as num).toInt() : 0,
+      attachmentDurationMs:
+          j['duration'] is num ? (j['duration'] as num).toInt() : 0,
       mine: mine,
       read: j['read'] as bool? ?? false,
       delivered: j['delivered'] as bool? ?? false,
