@@ -40,9 +40,6 @@ class _SafetyScreenState extends State<SafetyScreen> {
     super.dispose();
   }
 
-  String get _myPeer =>
-      FriendService.instance.peerId ?? AppData.instance.peerId;
-
   Future<void> _arm() async {
     final friends = AppData.instance.friends
         .where((f) => !f.pending && f.peerId.trim().isNotEmpty)
