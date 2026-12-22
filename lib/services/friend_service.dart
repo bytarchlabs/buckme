@@ -2923,7 +2923,6 @@ class FriendService {
         : (parsedTs > now + 300000 ? now : parsedTs);
     final rawName = raw['author']?.toString().trim() ?? '';
     final rawHandle = _cleanPostHandle(raw['author_handle']?.toString() ?? '');
-    final kind = (raw['kind']?.toString() ?? '').trim();
     final allowedKinds = const {'voice', 'image', 'file'};
     final message = DirectMessage(
       id: id,

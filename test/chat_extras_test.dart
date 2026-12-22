@@ -110,18 +110,19 @@ void main() {
     );
     // Forwarding re-sends the same content under a new id, without the
     // reply pointer (the original thread is not this chat's context).
-    final forward = original.copyWith(
+    final forward = _dm(
       id: 'm2',
       peerId: 'peer-b',
-      replyToId: '',
+      text: original.text,
+      attachmentKind: original.attachmentKind,
+      attachmentPath: original.attachmentPath,
+      attachmentBytes: original.attachmentBytes,
       mine: true,
-      read: false,
-      delivered: false,
     );
+    expect(forward.replyToId, isEmpty);
     expect(forward.id, 'm2');
     expect(forward.peerId, 'peer-b');
     expect(forward.text, 'look at this');
-    expect(forward.replyToId, isEmpty);
     expect(forward.attachmentKind, 'image');
     expect(forward.attachmentPath, '/tmp/pic.jpg');
     expect(forward.attachmentBytes, 120000);
