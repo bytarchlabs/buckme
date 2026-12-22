@@ -85,7 +85,10 @@ class ExtensionRegistry {
 
   Future<void> addRepo(String ownerName) async {
     final clean = ownerName.trim();
-    if (!RegExp(r'^[\w.-]+/[\w.-]+$').hasMatch(clean)) {
+    // Two non-empty segments, no leading/trailing dot or dash, no dots-only
+    // segments (so `../etc` and `a/../b` cannot slip through).
+    if (!RegExp(r'^(?![-.])([\w-]+(?:\.[\w-]+)*)/([-.\w]+)$').hasMatch(clean) ||
+        clean.split('/').any((seg) => seg == '.' || seg == '..')) {
       throw ArgumentError('Use owner/name, e.g. alice/buckme-extensions');
     }
     await repos();
