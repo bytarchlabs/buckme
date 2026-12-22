@@ -26,7 +26,7 @@ import 'package:buckme_savings/models/community.dart';
 import 'package:buckme_savings/models/help_request.dart';
 import 'package:buckme_savings/models/safety_check_in.dart';
 import 'package:buckme_savings/services/notification_service.dart';
-import 'package:buckme_savings/services/database_interface.dart';
+import 'package:buckme_savings/services/database.dart';
 import 'package:buckme_savings/services/relay_store.dart';
 
 /// Central reactive store for all app data.
@@ -360,7 +360,7 @@ class AppData extends ChangeNotifier {
   /// first run after the migration, moves the stored messages into it.
   Future<void> _openDatabase() async {
     try {
-      final db = BuckDatabase.instance;
+      final db = database;
       await db.open();
       final legacy = _prefs!.getString('messages') ?? '';
       final migrated = _prefs!.getBool('messages_db_migrated') ?? false;
@@ -811,7 +811,7 @@ class AppData extends ChangeNotifier {
   /// backup screen keeps working until it is migrated too.
   Future<void> _persistMessages() async {
     try {
-      final db = BuckDatabase.instance;
+      final db = database;
       await db.open();
       // The DB only ever holds the newest 500, same as memory.
       for (final m in _messages.take(500)) {
@@ -872,7 +872,7 @@ class AppData extends ChangeNotifier {
   /// changed rows are written to the database.
   Future<void> _persistChanged() async {
     try {
-      final db = BuckDatabase.instance;
+      final db = database;
       await db.open();
       for (final m in _messages) {
         if (m.read || m.delivered) {
@@ -1049,7 +1049,7 @@ class AppData extends ChangeNotifier {
   /// sync without tracking per-row diffs.
   Future<void> _mirrorCommunity() async {
     try {
-      final db = BuckDatabase.instance;
+      final db = database;
       await db.open();
       await db.replaceCommunityPosts(_communityPosts);
       await db.replaceCommunityEvents(_communityEvents);
@@ -1313,7 +1313,7 @@ class AppData extends ChangeNotifier {
     // The database holds messages and community/help/safety rows: a full
     // wipe clears those too, so the next run starts from an empty schema.
     try {
-      final db = BuckDatabase.instance;
+      final db = database;
       await db.open();
       final all = await db.allMessages();
       await db.deleteMessages(all.map((m) => m.id));

@@ -1,5 +1,7 @@
 // Native (Android/iOS) implementation of [BuckDatabase] on sqflite.
 
+import 'dart:convert';
+
 import 'package:sqflite/sqflite.dart';
 
 import 'package:buckme_savings/models/community.dart';
@@ -15,11 +17,11 @@ BuckDatabase createDatabase() => NativeDatabase();
 class NativeDatabase implements BuckDatabase {
   Database? _db;
 
-  static const _messages = 'messages';
-  static const _posts = 'community_posts';
-  static const _events = 'community_events';
-  static const _help = 'help_requests';
-  static const _safety = 'safety_check_ins';
+  static const messages = 'messages';
+  static const posts = 'community_posts';
+  static const events = 'community_events';
+  static const help = 'help_requests';
+  static const safety = 'safety_check_ins';
 
   @override
   Future<void> open() async {

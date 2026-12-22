@@ -31,10 +31,6 @@ class MessageRow {
 /// The local database. See database_native.dart (sqflite) and
 /// database_web.dart (shared_preferences fallback).
 abstract class BuckDatabase {
-  static BuckDatabase? _instance;
-
-  static BuckDatabase get instance => _instance ??= createDatabase();
-
   /// Opens the database, creating or migrating the schema as needed.
   Future<void> open();
 

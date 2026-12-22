@@ -14,7 +14,7 @@ import 'package:buckme_savings/models/community.dart';
 import 'package:buckme_savings/models/help_request.dart';
 import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/safety_check_in.dart';
-import 'package:buckme_savings/services/database_interface.dart';
+import 'package:buckme_savings/services/database.dart';
 
 DirectMessage _dm(String id, {String peerId = 'peer-a', int ts = 1000}) =>
     DirectMessage(
@@ -35,7 +35,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    db = BuckDatabase.instance;
+    db = database;
     await db.open();
   });
 
