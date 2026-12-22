@@ -1,9 +1,10 @@
 // The local database layer.
 //
-// Under `flutter test` the conditional export picks the web implementation
-// (shared_preferences backed), so these tests exercise the interface
-// contract both implementations keep: messages dedupe by id, the newest
-// 500 survive, and the replace-style stores round-trip. The Android schema
+// Under `flutter test` there is no sqflite factory (the VM is neither web
+// nor a device), so these tests drive the shared_preferences-backed
+// implementation directly. That still exercises the interface contract
+// both implementations keep: messages dedupe by id, the newest 500
+// survive, and the replace-style stores round-trip. The Android schema
 // itself (tables, indexes, the migration hook) is verified by CI building
 // the APK and by device testing.
 
@@ -14,7 +15,8 @@ import 'package:buckme_savings/models/community.dart';
 import 'package:buckme_savings/models/help_request.dart';
 import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/safety_check_in.dart';
-import 'package:buckme_savings/services/database.dart';
+import 'package:buckme_savings/services/database_interface.dart';
+import 'package:buckme_savings/services/database_web.dart';
 
 DirectMessage _dm(String id, {String peerId = 'peer-a', int ts = 1000}) =>
     DirectMessage(
@@ -35,7 +37,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    db = database;
+    db = WebDatabase();
     await db.open();
   });
 
