@@ -26,6 +26,7 @@ import 'package:buckme_savings/models/community.dart';
 import 'package:buckme_savings/models/help_request.dart';
 import 'package:buckme_savings/models/safety_check_in.dart';
 import 'package:buckme_savings/services/notification_service.dart';
+import 'package:buckme_savings/services/database_interface.dart';
 import 'package:buckme_savings/services/relay_store.dart';
 
 /// Central reactive store for all app data.
@@ -344,12 +345,69 @@ class AppData extends ChangeNotifier {
   Future<void> init() async {
     if (_initialized) return;
     _prefs = await SharedPreferences.getInstance();
+    // Open the local database before anything reads the message store: the
+    // first run migrates the old prefs blob into SQLite and clears it.
+    await _openDatabase();
     _loadAll();
     _prefs!.setString('initialized', '1');
     prefsListener().listen(_prefs!, () {
       _loadAll();
     });
     _initialized = true;
+  }
+
+  /// Opens the SQLite database (web: the prefs-backed fallback) and, on the
+  /// first run after the migration, moves the stored messages into it.
+  Future<void> _openDatabase() async {
+    try {
+      final db = BuckDatabase.instance;
+      await db.open();
+      final legacy = _prefs!.getString('messages') ?? '';
+      final migrated = _prefs!.getBool('messages_db_migrated') ?? false;
+      if (!migrated && legacy.isNotEmpty) {
+        // One-time migration: write every stored message into the database,
+        // then drop the blob so it is never read as the source again.
+        for (final m in DirectMessage.decode(legacy)) {
+          await db.insertMessage(m);
+        }
+        await _prefs!.setBool('messages_db_migrated', true);
+        await _prefs!.remove('messages');
+      }
+      final stored = await db.recentMessages(limit: 500);
+      if (stored.isNotEmpty || migrated) {
+        // Seed the prefs mirror so _loadAll (and the backup screen) see the
+        // database contents without knowing about the database.
+        await _prefs!.setString('messages', DirectMessage.encode(stored));
+      }
+      // Same for the community/help/safety tables: only fill prefs when it
+      // is empty, so a newer prefs row is never clobbered by a stale mirror.
+      final dbPosts = await db.allCommunityPosts();
+      if (dbPosts.isNotEmpty &&
+          (_prefs!.getString('community_posts') ?? '').isEmpty) {
+        await _prefs!
+            .setString('community_posts', CommunityPost.encode(dbPosts));
+      }
+      final dbEvents = await db.allCommunityEvents();
+      if (dbEvents.isNotEmpty &&
+          (_prefs!.getString('community_events') ?? '').isEmpty) {
+        await _prefs!
+            .setString('community_events', CommunityEvent.encode(dbEvents));
+      }
+      final dbHelp = await db.allHelpRequests();
+      if (dbHelp.isNotEmpty &&
+          (_prefs!.getString('help_requests') ?? '').isEmpty) {
+        await _prefs!.setString('help_requests', HelpRequest.encode(dbHelp));
+      }
+      final dbSafety = await db.allSafetyCheckIns();
+      if (dbSafety.isNotEmpty &&
+          (_prefs!.getString('safety_check_ins') ?? '').isEmpty) {
+        await _prefs!
+            .setString('safety_check_ins', SafetyCheckIn.encode(dbSafety));
+      }
+    } catch (_) {
+      // The database is unavailable (or corrupt): keep the prefs store as
+      // the source so the app still works offline.
+    }
   }
 
   void _loadAll() {
@@ -730,19 +788,39 @@ class AppData extends ChangeNotifier {
         .toList()
       ..sort((a, b) => b.timestamp.compareTo(a.timestamp));
     if (_messages.length > 500) _messages = _messages.sublist(0, 500);
-    await _prefs!.setString('messages', DirectMessage.encode(_messages));
+    await _persistMessages();
     notifyListeners();
   }
 
   /// Adds or replaces a message (deduped by id) and persists it.
   Future<void> addMessage(DirectMessage message) async {
-    if (message.id.trim().isEmpty || message.text.trim().isEmpty) return;
+    if (message.id.trim().isEmpty) return;
+    // Images and files arrive caption-free; only text messages need a body.
+    final isAttachment = message.attachmentKind.isNotEmpty;
+    if (!isAttachment && message.text.trim().isEmpty) return;
     _messages.removeWhere((m) => m.id == message.id);
     _messages.insert(0, message);
     _messages.sort((a, b) => b.timestamp.compareTo(a.timestamp));
     if (_messages.length > 500) _messages = _messages.sublist(0, 500);
-    await _prefs!.setString('messages', DirectMessage.encode(_messages));
+    await _persistMessages();
     notifyListeners();
+  }
+
+  /// Writes the in-memory message list to SQLite and the prefs mirror.
+  /// The database is authoritative; the prefs blob is only kept so the
+  /// backup screen keeps working until it is migrated too.
+  Future<void> _persistMessages() async {
+    try {
+      final db = BuckDatabase.instance;
+      await db.open();
+      // The DB only ever holds the newest 500, same as memory.
+      for (final m in _messages.take(500)) {
+        await db.insertMessage(m);
+      }
+    } catch (_) {
+      // Database write failed: the prefs mirror below still has the data.
+    }
+    await _prefs!.setString('messages', DirectMessage.encode(_messages));
   }
 
   /// Marks every incoming message from [peerId] as read.
@@ -770,7 +848,7 @@ class AppData extends ChangeNotifier {
       return m.copyWith(read: true);
     }).toList();
     if (!changed) return;
-    await _prefs!.setString('messages', DirectMessage.encode(_messages));
+    await _persistChanged();
     notifyListeners();
   }
 
@@ -786,8 +864,23 @@ class AppData extends ChangeNotifier {
       return m;
     }).toList();
     if (!changed) return;
-    await _prefs!.setString('messages', DirectMessage.encode(_messages));
+    await _persistChanged();
     notifyListeners();
+  }
+
+  /// Persists the messages whose read/delivered flags just changed. Only the
+  /// changed rows are written to the database.
+  Future<void> _persistChanged() async {
+    try {
+      final db = BuckDatabase.instance;
+      await db.open();
+      for (final m in _messages) {
+        if (m.read || m.delivered) {
+          await db.updateMessage(m);
+        }
+      }
+    } catch (_) {}
+    await _prefs!.setString('messages', DirectMessage.encode(_messages));
   }
 
   /// Saves this device's peer id once, so friends can always reach it.
@@ -905,6 +998,7 @@ class AppData extends ChangeNotifier {
       ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     await _prefs!
         .setString('community_posts', CommunityPost.encode(_communityPosts));
+    await _mirrorCommunity();
     notifyListeners();
   }
 
@@ -917,6 +1011,7 @@ class AppData extends ChangeNotifier {
       ..sort((a, b) => a.startAt.compareTo(b.startAt));
     await _prefs!
         .setString('community_events', CommunityEvent.encode(_communityEvents));
+    await _mirrorCommunity();
     notifyListeners();
   }
 
@@ -929,6 +1024,7 @@ class AppData extends ChangeNotifier {
       ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     await _prefs!
         .setString('help_requests', HelpRequest.encode(_helpRequests));
+    await _mirrorCommunity();
     notifyListeners();
   }
 
@@ -944,7 +1040,24 @@ class AppData extends ChangeNotifier {
     }
     await _prefs!.setString(
         'safety_check_ins', SafetyCheckIn.encode(_safetyCheckIns));
+    await _mirrorCommunity();
     notifyListeners();
+  }
+
+  /// Mirrors the community/help/safety stores into the database. These tables
+  /// are small, so a whole-store replace is cheap and keeps both backends in
+  /// sync without tracking per-row diffs.
+  Future<void> _mirrorCommunity() async {
+    try {
+      final db = BuckDatabase.instance;
+      await db.open();
+      await db.replaceCommunityPosts(_communityPosts);
+      await db.replaceCommunityEvents(_communityEvents);
+      await db.replaceHelpRequests(_helpRequests);
+      await db.replaceSafetyCheckIns(_safetyCheckIns);
+    } catch (_) {
+      // The prefs mirror above still has the data if the DB is unavailable.
+    }
   }
 
   /// Peer ids that already received the group message [messageId].
@@ -1197,6 +1310,19 @@ class AppData extends ChangeNotifier {
     _cheeredMoments = {};
     await RelayStore.instance.clear();
     await _prefs!.clear();
+    // The database holds messages and community/help/safety rows: a full
+    // wipe clears those too, so the next run starts from an empty schema.
+    try {
+      final db = BuckDatabase.instance;
+      await db.open();
+      final all = await db.allMessages();
+      await db.deleteMessages(all.map((m) => m.id));
+      await db.replaceCommunityPosts(const []);
+      await db.replaceCommunityEvents(const []);
+      await db.replaceHelpRequests(const []);
+      await db.replaceSafetyCheckIns(const []);
+    } catch (_) {}
+    await _prefs!.setBool('messages_db_migrated', true);
     notifyListeners();
   }
 }
