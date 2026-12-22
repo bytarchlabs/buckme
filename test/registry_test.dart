@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/registry.dart';
 
 const _manifest = '''

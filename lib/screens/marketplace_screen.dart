@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
-
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/registry.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
