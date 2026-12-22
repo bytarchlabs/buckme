@@ -176,10 +176,10 @@ class NativeDatabase implements BuckDatabase {
   }
 
   @override
-  Future<void> replaceCommunityPosts(List<CommunityPost> posts) async {
+  Future<void> replaceCommunityPosts(List<CommunityPost> newPosts) async {
     await _db!.transaction((txn) async {
       await txn.delete(posts);
-      for (final p in posts) {
+      for (final p in newPosts) {
         await txn.insert(posts, {
           'id': p.id,
           'community_id': p.communityId,
@@ -214,10 +214,10 @@ class NativeDatabase implements BuckDatabase {
   }
 
   @override
-  Future<void> replaceCommunityEvents(List<CommunityEvent> events) async {
+  Future<void> replaceCommunityEvents(List<CommunityEvent> newEvents) async {
     await _db!.transaction((txn) async {
       await txn.delete(events);
-      for (final e in events) {
+      for (final e in newEvents) {
         await txn.insert(events, {
           'id': e.id,
           'community_id': e.communityId,

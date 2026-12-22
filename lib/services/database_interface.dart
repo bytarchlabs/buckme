@@ -31,6 +31,23 @@ class MessageRow {
 /// The local database. See database_native.dart (sqflite) and
 /// database_web.dart (shared_preferences fallback).
 abstract class BuckDatabase {
+  /// Set by the platform implementation's library (database.dart wires it
+  /// to createDatabase from the picked file).
+  static BuckDatabase Function()? factory;
+
+  static BuckDatabase? _instance;
+
+  static BuckDatabase get instance {
+    if (_instance == null) {
+      final make = factory;
+      if (make == null) {
+        throw StateError('BuckDatabase.factory is not set');
+      }
+      _instance = make();
+    }
+    return _instance!;
+  }
+
   /// Opens the database, creating or migrating the schema as needed.
   Future<void> open();
 
