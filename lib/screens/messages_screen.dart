@@ -9,19 +9,24 @@ import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 
-/// One row in the messages list: a friend and the latest message with them.
+/// One row in the messages list: a friend or group and its latest message.
 class _Thread {
   const _Thread({
     required this.peerId,
     required this.name,
-    required this.latest,
     required this.unread,
+    this.latest,
+    this.isGroup = false,
   });
 
+  /// Friend peer id, or the group id when [isGroup].
   final String peerId;
   final String name;
-  final DirectMessage latest;
+
+  /// Newest message in the thread (null for a fresh group).
+  final DirectMessage? latest;
   final int unread;
+  final bool isGroup;
 }
 
 /// Private message threads with friends.
@@ -34,6 +39,7 @@ class MessagesScreen extends StatefulWidget {
 
 class _MessagesScreenState extends State<MessagesScreen> {
   StreamSubscription<DirectMessage>? _sub;
+  StreamSubscription<ChatGroup>? _groupSub;
 
   @override
   void initState() {
@@ -41,11 +47,15 @@ class _MessagesScreenState extends State<MessagesScreen> {
     _sub = FriendService.instance.incomingMessages.listen((_) {
       if (mounted) setState(() {});
     });
+    _groupSub = FriendService.instance.groupUpdates.listen((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   @override
   void dispose() {
     _sub?.cancel();
+    _groupSub?.cancel();
     super.dispose();
   }
 
@@ -66,6 +76,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     // Messages from people no longer in the friend list still open a thread.
     final known = threads.map((t) => t.peerId).toSet();
     for (final m in data.messages) {
+      if (m.groupId.isNotEmpty) continue;
       final peer = m.peerId.trim();
       if (peer.isEmpty || known.contains(peer)) continue;
       known.add(peer);
@@ -76,7 +87,18 @@ class _MessagesScreenState extends State<MessagesScreen> {
         unread: data.unreadMessagesFrom(peer),
       ));
     }
-    threads.sort((a, b) => b.latest.timestamp.compareTo(a.latest.timestamp));
+    // One thread per group, even before anyone has said anything.
+    for (final g in data.groups) {
+      threads.add(_Thread(
+        peerId: g.id,
+        name: g.name,
+        latest: data.latestGroupMessage(g.id),
+        unread: data.unreadGroupMessages(g.id),
+        isGroup: true,
+      ));
+    }
+    int at(_Thread t) => t.latest?.timestamp ?? 0;
+    threads.sort((a, b) => at(b).compareTo(at(a)));
     return threads;
   }
 
@@ -84,11 +106,102 @@ class _MessagesScreenState extends State<MessagesScreen> {
     await Navigator.pushNamed(
       context,
       '/chat',
-      arguments: {
-        'peer': thread.peerId,
-        'name': thread.name,
-      },
+      arguments: thread.isGroup
+          ? {'group': thread.peerId}
+          : {
+              'peer': thread.peerId,
+              'name': thread.name,
+            },
     );
+    if (mounted) setState(() {});
+  }
+
+  /// Picks friends and a name, then creates the group and opens it.
+  Future<void> _createGroup(AppData data) async {
+    final friends =
+        data.friends.where((f) => !f.pending && f.peerId.trim().isNotEmpty).toList();
+    if (friends.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Add friends first, then you can make a group.')));
+      return;
+    }
+    final selected = <String>{};
+    final nameController = TextEditingController();
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppTheme.card,
+          title: const Text('New group',
+              style: TextStyle(color: AppTheme.textDark, fontSize: 17)),
+          content: SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  maxLength: ChatGroup.maxNameLength,
+                  style: const TextStyle(
+                      color: AppTheme.textDark, fontSize: 14),
+                  decoration: const InputDecoration(
+                    hintText: 'Group name',
+                    hintStyle: TextStyle(color: AppTheme.textMuted),
+                    counterText: '',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final f in friends)
+                        CheckboxListTile(
+                          dense: true,
+                          value: selected.contains(f.peerId),
+                          activeColor: AppTheme.primary,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(f.displayName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  color: AppTheme.textDark, fontSize: 13)),
+                          onChanged: (on) => setDialogState(() {
+                            if (on == true) {
+                              selected.add(f.peerId);
+                            } else {
+                              selected.remove(f.peerId);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+              child: const Text('Create'),
+            ),
+          ],
+        ),
+      ),
+    );
+    final name = nameController.text.trim();
+    nameController.dispose();
+    if (result != true || !mounted) return;
+    if (name.isEmpty || selected.isEmpty) return;
+    final group = await FriendService.instance.createGroup(name, selected);
+    if (!mounted || group == null) return;
+    await Navigator.pushNamed(context, '/chat', arguments: {'group': group.id});
     if (mounted) setState(() {});
   }
 
@@ -111,6 +224,14 @@ class _MessagesScreenState extends State<MessagesScreen> {
             fontWeight: FontWeight.w800,
           ),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'New group',
+            onPressed: () => _createGroup(context.read<AppData>()),
+            icon: const Icon(Icons.group_add_outlined,
+                color: AppTheme.textMuted, size: 20),
+          ),
+        ],
       ),
       body: SafeArea(
         top: false,
@@ -126,11 +247,28 @@ class _MessagesScreenState extends State<MessagesScreen> {
                 ),
                 itemBuilder: (context, i) {
                   final t = threads[i];
-                  final mine = t.latest.mine;
-                  final preview = t.latest.text.replaceAll(RegExp(r'\s+'), ' ');
+                  final latest = t.latest;
+                  final mine = latest?.mine ?? false;
+                  final flat =
+                      latest?.text.replaceAll(RegExp(r'\s+'), ' ') ?? '';
+                  // In a group, name whoever wrote the latest message.
+                  final author = latest?.authorName.trim() ?? '';
+                  final preview = t.isGroup && !mine
+                      ? '${author.isEmpty ? 'Friend' : author}: $flat'
+                      : flat.isEmpty
+                          ? 'No messages yet'
+                          : flat;
                   return ListTile(
                     onTap: () => _open(t),
-                    leading: UserAvatar(name: t.name, size: 42),
+                    leading: t.isGroup
+                        ? CircleAvatar(
+                            radius: 21,
+                            backgroundColor:
+                                AppTheme.savings.withValues(alpha: 0.18),
+                            child: const Icon(Icons.groups_rounded,
+                                color: AppTheme.savings, size: 22),
+                          )
+                        : UserAvatar(name: t.name, size: 42),
                     title: Row(
                       children: [
                         Expanded(
@@ -147,26 +285,27 @@ class _MessagesScreenState extends State<MessagesScreen> {
                             ),
                           ),
                         ),
-                        Text(
-                          t.latest.ageLabel,
-                          style: const TextStyle(
-                            color: AppTheme.textMuted,
-                            fontSize: 11,
+                        if (latest != null)
+                          Text(
+                            latest.ageLabel,
+                            style: const TextStyle(
+                              color: AppTheme.textMuted,
+                              fontSize: 11,
+                            ),
                           ),
-                        ),
                       ],
                     ),
                     subtitle: Row(
                       children: [
-                        if (mine)
+                        if (mine && latest != null)
                           Padding(
                             padding: const EdgeInsets.only(right: 3),
                             child: Icon(
-                              t.latest.delivered
+                              latest.delivered
                                   ? Icons.done_all_rounded
                                   : Icons.schedule_rounded,
                               size: 13,
-                              color: t.latest.delivered
+                              color: latest.delivered
                                   ? AppTheme.primary
                                   : AppTheme.textMuted,
                             ),

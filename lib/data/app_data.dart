@@ -16,9 +16,9 @@ import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/meetup.dart';
 import 'package:buckme_savings/models/message.dart';
+import 'package:buckme_savings/models/receipt_split.dart';
 import 'package:buckme_savings/models/event_room.dart';
 import 'package:buckme_savings/models/price_entry.dart';
-import 'package:buckme_savings/models/receipt_split.dart';
 import 'package:buckme_savings/models/sou_sou.dart';
 import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
@@ -102,6 +102,13 @@ class AppData extends ChangeNotifier {
   List<SpendZone> _spendZones = [];
   List<SouSou> _souSous = [];
   List<ReceiptSplit> _splits = [];
+  List<ChatGroup> _groups = [];
+
+  /// Which members already received each group message this phone sent:
+  /// message id → peer ids. Group copies are fanned out over separate links,
+  /// so delivery is tracked per member instead of on the single message row.
+  Map<String, Set<String>> _groupSends = {};
+
   Set<String> _cheeredMoments = {};
 
   // ---- getters ----
@@ -173,20 +180,44 @@ class AppData extends ChangeNotifier {
 
   /// Number of unread incoming messages from [peerId].
   int unreadMessagesFrom(String peerId) => _messages
-      .where((m) => !m.mine && !m.read && m.peerId == peerId)
+      .where((m) => m.groupId.isEmpty && !m.mine && !m.read && m.peerId == peerId)
       .length;
 
   /// The newest message exchanged with [peerId], if any.
   DirectMessage? latestMessageWith(String peerId) {
     for (final m in _messages) {
-      if (m.peerId == peerId) return m;
+      if (m.groupId.isEmpty && m.peerId == peerId) return m;
     }
     return null;
   }
 
   /// The conversation with [peerId], newest first.
   List<DirectMessage> conversationWith(String peerId) =>
-      _messages.where((m) => m.peerId == peerId).toList();
+      _messages.where((m) => m.groupId.isEmpty && m.peerId == peerId).toList();
+
+  /// The group chat with [groupId], if this phone is still a member.
+  ChatGroup? groupById(String groupId) {
+    for (final g in _groups) {
+      if (g.id == groupId) return g;
+    }
+    return null;
+  }
+
+  /// Messages in the group chat [groupId], newest first.
+  List<DirectMessage> groupConversation(String groupId) =>
+      _messages.where((m) => m.groupId == groupId).toList();
+
+  /// The newest message in the group chat [groupId], if any.
+  DirectMessage? latestGroupMessage(String groupId) {
+    for (final m in _messages) {
+      if (m.groupId == groupId) return m;
+    }
+    return null;
+  }
+
+  /// Number of unread incoming messages in the group chat [groupId].
+  int unreadGroupMessages(String groupId) =>
+      _messages.where((m) => !m.mine && !m.read && m.groupId == groupId).length;
 
   String get peerId => _peerId;
 
@@ -222,6 +253,9 @@ class AppData extends ChangeNotifier {
 
   /// Receipt splits shared with friends (live ones only).
   List<ReceiptSplit> get splits => _splits;
+
+  /// Group chats this phone is part of.
+  List<ChatGroup> get groups => List.unmodifiable(_groups);
 
   /// Feed moment ids the user has cheered on this phone.
   Set<String> get cheeredMoments => Set.unmodifiable(_cheeredMoments);
@@ -280,6 +314,12 @@ class AppData extends ChangeNotifier {
   }
 
   bool _initialized = false;
+
+  /// Test hook: forgets the loaded state so the next [init] re-reads storage.
+  void debugResetForTest() {
+    _initialized = false;
+    _prefs = null;
+  }
 
   Future<void> init() async {
     if (_initialized) return;
@@ -357,6 +397,10 @@ class AppData extends ChangeNotifier {
     _pools = BulkPool.decode(_prefs!.getString('pools') ?? '');
     _spendZones = SpendZone.decode(_prefs!.getString('spend_zones') ?? '');
     _souSous = SouSou.decode(_prefs!.getString('sou_sous') ?? '');
+    _groups = ChatGroup.decode(_prefs!.getString('groups') ?? '');
+    _groupSends = GroupSendLedger.decode(
+      _prefs!.getString('group_sends') ?? '',
+    );
     _splits = ReceiptSplit.decode(_prefs!.getString('splits') ?? '');
     _cheeredMoments =
         (_prefs!.getStringList('cheered_moments') ?? const <String>[]).toSet();
@@ -674,14 +718,28 @@ class AppData extends ChangeNotifier {
   }
 
   /// Marks every incoming message from [peerId] as read.
-  Future<void> markThreadRead(String peerId) async {
+  Future<void> markThreadRead(String peerId) =>
+      markConversationRead(peerId: peerId);
+
+  /// Marks every incoming message in the group chat [groupId] as read.
+  Future<void> markGroupRead(String groupId) =>
+      markConversationRead(groupId: groupId);
+
+  /// Marks incoming messages read, matched by 1:1 [peerId] or [groupId].
+  Future<void> markConversationRead({
+    String peerId = '',
+    String groupId = '',
+  }) async {
+    if (peerId.isEmpty && groupId.isEmpty) return;
     var changed = false;
     _messages = _messages.map((m) {
-      if (m.peerId == peerId && !m.mine && !m.read) {
-        changed = true;
-        return m.copyWith(read: true);
-      }
-      return m;
+      if (m.mine || m.read) return m;
+      final matches = groupId.isNotEmpty
+          ? m.groupId == groupId
+          : m.groupId.isEmpty && m.peerId == peerId;
+      if (!matches) return m;
+      changed = true;
+      return m.copyWith(read: true);
     }).toList();
     if (!changed) return;
     await _prefs!.setString('messages', DirectMessage.encode(_messages));
@@ -774,6 +832,70 @@ class AppData extends ChangeNotifier {
     _souSous = v.where((s) => s.isValid).toList();
     await _prefs!.setString('sou_sous', SouSou.encode(_souSous));
     notifyListeners();
+  }
+
+  /// Replaces the saved group chats (deduped by id).
+  Future<void> setGroups(List<ChatGroup> v) async {
+    final seen = <String>{};
+    _groups = v.where((g) {
+      if (g.id.isEmpty || seen.contains(g.id)) return false;
+      seen.add(g.id);
+      return true;
+    }).toList();
+    await _prefs!.setString('groups', ChatGroup.encode(_groups));
+    notifyListeners();
+  }
+
+  /// Adds or updates one group chat.
+  Future<void> addGroup(ChatGroup group) async {
+    final list = List<ChatGroup>.from(_groups)
+      ..removeWhere((g) => g.id == group.id)
+      ..add(group);
+    await setGroups(list);
+  }
+
+  /// Removes this phone from a group (locally only; members keep theirs).
+  Future<void> removeGroup(String id) async {
+    final list = List<ChatGroup>.from(_groups)
+      ..removeWhere((g) => g.id == id);
+    // Forget delivery tracking for messages of the group that just folded.
+    final gone = _messages.where((m) => m.groupId == id).map((m) => m.id).toSet();
+    if (gone.isNotEmpty) {
+      _groupSends.removeWhere((messageId, _) => gone.contains(messageId));
+      await _prefs!
+          .setString('group_sends', GroupSendLedger.encode(_groupSends));
+    }
+    await setGroups(list);
+  }
+
+  /// Peer ids that already received the group message [messageId].
+  Set<String> groupSendDelivered(String messageId) =>
+      Set.unmodifiable(_groupSends[messageId] ?? const <String>{});
+
+  /// Records that [peerId] received the group message [messageId] and marks
+  /// the message delivered once every other current member has it.
+  Future<void> markGroupSendDelivered(String messageId, String peerId) async {
+    if (messageId.isEmpty || peerId.isEmpty) return;
+    var groupId = '';
+    for (final m in _messages) {
+      if (m.id == messageId) {
+        groupId = m.groupId;
+        break;
+      }
+    }
+    if (groupId.isEmpty) return;
+    final group = groupById(groupId);
+    if (group == null) return;
+    final members = _groupSends.putIfAbsent(messageId, () => <String>{});
+    if (!members.add(peerId)) return;
+    await _prefs!
+        .setString('group_sends', GroupSendLedger.encode(_groupSends));
+    final others = group.memberPeerIds.where((p) => p != _peerId).toSet();
+    if (others.isNotEmpty && others.every(members.contains)) {
+      await markMessagesDelivered([messageId]);
+    } else {
+      notifyListeners();
+    }
   }
 
   Future<void> setSplits(List<ReceiptSplit> v) async {
@@ -986,6 +1108,8 @@ class AppData extends ChangeNotifier {
     _pools = [];
     _spendZones = [];
     _souSous = [];
+    _groups = [];
+    _groupSends = {};
     _splits = [];
     _cheeredMoments = {};
     await RelayStore.instance.clear();

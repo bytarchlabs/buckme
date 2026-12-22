@@ -214,6 +214,7 @@ class BuckMeApp extends StatelessWidget {
 
             page = ChatScreen(
               peerId: pick('peer'),
+              groupId: pick('group'),
               friendName: pick('name'),
               friendHandle: pick('handle'),
             );

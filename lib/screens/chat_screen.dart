@@ -11,19 +11,26 @@ import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 
-/// One-to-one private chat with a friend.
+/// Private chat with a friend, or with a group of friends.
 ///
 /// Messages go straight over the peer connection when the friend is online
 /// and stay queued (Pending) until they reconnect, never through the relay.
+/// A group message is fanned out to every member over their own link.
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
     super.key,
-    required this.peerId,
+    this.peerId = '',
+    this.groupId = '',
     this.friendName = '',
     this.friendHandle = '',
   });
 
+  /// The friend in a one-to-one chat (empty for a group chat).
   final String peerId;
+
+  /// The group chat to open instead of a 1:1 conversation (empty = 1:1).
+  final String groupId;
+
   final String friendName;
   final String friendHandle;
 
@@ -42,16 +49,31 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     final svc = FriendService.instance;
     _subs.add(svc.incomingMessages.listen((m) {
-      if (!mounted || m.peerId != widget.peerId) return;
-      unawaited(AppData.instance.markThreadRead(widget.peerId));
+      if (!mounted) return;
+      if (!_isForThisThread(m)) return;
+      _markRead();
       setState(() {});
       _scrollToBottom();
     }));
     // Opening the thread reads it.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(AppData.instance.markThreadRead(widget.peerId));
+      _markRead();
       _scrollToBottom();
     });
+  }
+
+  bool get _isGroup => widget.groupId.trim().isNotEmpty;
+
+  /// Whether [m] belongs in the open conversation.
+  bool _isForThisThread(DirectMessage m) => _isGroup
+      ? m.groupId == widget.groupId
+      : m.groupId.isEmpty && m.peerId == widget.peerId;
+
+  void _markRead() {
+    final data = AppData.instance;
+    unawaited(_isGroup
+        ? data.markGroupRead(widget.groupId)
+        : data.markThreadRead(widget.peerId));
   }
 
   @override
@@ -74,13 +96,26 @@ class _ChatScreenState extends State<ChatScreen> {
     if (text.isEmpty || _sending) return;
     setState(() => _sending = true);
     _controller.clear();
-    await FriendService.instance.sendMessage(widget.peerId, text);
+    if (_isGroup) {
+      final group = AppData.instance.groupById(widget.groupId);
+      if (group != null) {
+        await FriendService.instance.sendGroupMessage(group, text);
+      }
+    } else {
+      await FriendService.instance.sendMessage(widget.peerId, text);
+    }
     if (!mounted) return;
     setState(() => _sending = false);
     _scrollToBottom();
   }
 
   String _title(AppData data) {
+    if (_isGroup) {
+      final group = data.groupById(widget.groupId);
+      return group != null && group.name.trim().isNotEmpty
+          ? group.name.trim()
+          : 'Group';
+    }
     final given = widget.friendName.trim();
     if (given.isNotEmpty) return given;
     for (final f in data.friends) {
@@ -91,11 +126,25 @@ class _ChatScreenState extends State<ChatScreen> {
         : widget.friendHandle.trim();
   }
 
+  /// Name shown above someone else's bubble in a group.
+  String _authorLabel(DirectMessage m, AppData data) {
+    final name = m.authorName.trim();
+    if (name.isNotEmpty) return name;
+    for (final f in data.friends) {
+      if (f.peerId == m.authorPeerId) return f.displayName;
+    }
+    return m.authorHandle.trim().isEmpty ? 'Friend' : '@${m.authorHandle}';
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = context.watch<AppData>();
     final title = _title(data);
-    if (widget.peerId.trim().isEmpty) {
+    final group = _isGroup ? data.groupById(widget.groupId) : null;
+    final noTarget = _isGroup
+        ? group == null
+        : widget.peerId.trim().isEmpty;
+    if (noTarget) {
       return Scaffold(
         backgroundColor: AppTheme.bg,
         appBar: AppBar(
@@ -103,27 +152,37 @@ class _ChatScreenState extends State<ChatScreen> {
           elevation: 0,
           scrolledUnderElevation: 0,
           foregroundColor: AppTheme.textDark,
-          title: const Text('Chat',
-              style: TextStyle(
+          title: Text(_isGroup ? 'Group' : 'Chat',
+              style: const TextStyle(
                   color: AppTheme.textDark,
                   fontSize: 17,
                   fontWeight: FontWeight.w800)),
         ),
-        body: const Center(
+        body: Center(
           child: Padding(
-            padding: EdgeInsets.all(32),
+            padding: const EdgeInsets.all(32),
             child: Text(
-              'Pick a friend to message.',
+              _isGroup
+                  ? 'This group is no longer on this phone.'
+                  : 'Pick a friend to message.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+              style: const TextStyle(
+                  color: AppTheme.textMuted, fontSize: 13),
             ),
           ),
         ),
       );
     }
-    final messages = data.conversationWith(widget.peerId);
+    final messages = _isGroup
+        ? data.groupConversation(widget.groupId)
+        : data.conversationWith(widget.peerId);
     final online =
-        FriendService.instance.presenceOf(widget.peerId)?.online ?? false;
+        !_isGroup && (FriendService.instance.presenceOf(widget.peerId)?.online ?? false);
+    final subtitle = _isGroup
+        ? '${group!.memberPeerIds.length} members · private group'
+        : online
+            ? 'Online'
+            : 'Offline · sends when they connect';
     return Scaffold(
       backgroundColor: AppTheme.bg,
       appBar: AppBar(
@@ -151,7 +210,7 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                   Text(
-                    online ? 'Online' : 'Offline · sends when they connect',
+                    subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -181,7 +240,17 @@ class _ChatScreenState extends State<ChatScreen> {
                       itemCount: messages.length,
                       itemBuilder: (context, i) {
                         final m = messages[i];
-                        return _Bubble(message: m);
+                        // In a group only others' bubbles carry a name, and
+                        // only when it changes from the older message below.
+                        final older = i + 1 < messages.length ? messages[i + 1] : null;
+                        final showAuthor = _isGroup &&
+                            !m.mine &&
+                            (older == null ||
+                                older.authorPeerId != m.authorPeerId);
+                        return _Bubble(
+                          message: m,
+                          author: showAuthor ? _authorLabel(m, data) : '',
+                        );
                       },
                     ),
             ),
@@ -202,7 +271,7 @@ class _ChatScreenState extends State<ChatScreen> {
             UserAvatar(name: title, size: 64),
             const SizedBox(height: 12),
             Text(
-              'Say hi to $title',
+              _isGroup ? 'Start the $title chat' : 'Say hi to $title',
               style: const TextStyle(
                 color: AppTheme.textDark,
                 fontSize: 16,
@@ -210,11 +279,14 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
             const SizedBox(height: 6),
-            const Text(
-              'Messages are private between you two. They wait here until '
-              'your friend connects.',
+            Text(
+              _isGroup
+                  ? 'Everyone in the group sees your messages. They are sent '
+                      'directly to each member, never through a server.'
+                  : 'Messages are private between you two. They wait here until '
+                      'your friend connects.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
             ),
           ],
         ),
@@ -277,9 +349,12 @@ class _ChatScreenState extends State<ChatScreen> {
 }
 
 class _Bubble extends StatelessWidget {
-  const _Bubble({required this.message});
+  const _Bubble({required this.message, this.author = ''});
 
   final DirectMessage message;
+
+  /// Name shown above the bubble (group chats, other people's messages).
+  final String author;
 
   @override
   Widget build(BuildContext context) {
@@ -311,6 +386,23 @@ class _Bubble extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.end,
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (author.isNotEmpty)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: Text(
+                    author,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppTheme.savings,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
             _LinkText(
               text: text,
               style: TextStyle(

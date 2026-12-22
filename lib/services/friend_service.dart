@@ -95,6 +95,8 @@ class _Wire {
   static const cheer = 'cheer';
   static const key = 'key';
   static const sealed = 'sealed';
+  static const groupInvite = 'group_invite';
+  static const groupLeave = 'group_leave';
 }
 
 class FriendService {
@@ -147,6 +149,8 @@ class FriendService {
   /// Cheers friends sent us for our moments, keyed by moment id.
   final Map<String, int> _cheerCounts = {};
   final _cheerController = StreamController<Map<String, int>>.broadcast();
+  /// Group chats received from friends.
+  final _groupController = StreamController<ChatGroup>.broadcast();
   RawDatagramSocket? _beacon;
   Timer? _beaconTimer;
   Timer? _cleanupTimer;
@@ -753,6 +757,10 @@ class FriendService {
           );
         case _Wire.cheer:
           _applyCheer(map, from: from);
+        case _Wire.groupInvite:
+          _applyGroupInvite(map, from: from);
+        case _Wire.groupLeave:
+          _applyGroupLeave(map);
         case _Wire.nudge:
           final name =
               _friendByPeer(from)?.name ?? map['name']?.toString() ?? 'A friend';
@@ -2329,6 +2337,144 @@ class FriendService {
 
   int cheerCountFor(String momentId) => _cheerCounts[momentId] ?? 0;
 
+  // ---- group chats ----
+
+  /// A group was created or updated on this phone by a friend.
+  Stream<ChatGroup> get groupUpdates => _groupController.stream;
+
+  /// Creates a group with [name] and the given friends (peer ids), invites
+  /// everyone and returns the group.
+  Future<ChatGroup?> createGroup(String name, Iterable<String> memberPeerIds) async {
+    final clean = name.trim();
+    if (clean.isEmpty) return null;
+    final me = _myPeerId;
+    final members = <String>{me};
+    for (final id in memberPeerIds) {
+      final peer = id.trim();
+      if (peer.isNotEmpty && peer != me) members.add(peer);
+    }
+    if (members.length < 2) return null;
+    final group = ChatGroup(
+      id: 'grp-${const Uuid().v4()}',
+      name: clean.length > ChatGroup.maxNameLength
+          ? clean.substring(0, ChatGroup.maxNameLength)
+          : clean,
+      memberPeerIds: members.toList(),
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+      createdBy: me,
+    );
+    await AppData.instance.addGroup(group);
+    // Invite everyone; each member stores the group and tells nobody else
+    // (the creator already knows the full member list).
+    for (final peer in group.memberPeerIds) {
+      if (peer == me) continue;
+      unawaited(sendEncrypted(peer, {
+        'type': _Wire.groupInvite,
+        'group': group.toJson(),
+      }));
+    }
+    _groupController.add(group);
+    return group;
+  }
+
+  /// Leaves a group: drops it locally and tells the other members.
+  Future<void> leaveGroup(String groupId) async {
+    final group = _groupById(groupId);
+    await AppData.instance.removeGroup(groupId);
+    if (group == null) return;
+    final me = _myPeerId;
+    for (final peer in group.memberPeerIds) {
+      if (peer == me) continue;
+      unawaited(sendEncrypted(peer, {
+        'type': _Wire.groupLeave,
+        'group': groupId,
+        'peer': me,
+      }));
+    }
+  }
+
+  ChatGroup? _groupById(String id) {
+    for (final g in AppData.instance.groups) {
+      if (g.id == id) return g;
+    }
+    return null;
+  }
+
+  /// Sends a message to every other member of [group]. Each message copy is
+  /// a normal DirectMessage tagged with the group id, so the receiving phone
+  /// stores and displays it with the existing 1:1 machinery.
+  Future<bool> sendGroupMessage(ChatGroup group, String text) async {
+    final clean = _capText(text, DirectMessage.maxLength);
+    final me = _myPeerId;
+    if (clean.isEmpty) return false;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final base = DirectMessage(
+      id: const Uuid().v4(),
+      peerId: '',
+      myPeerId: me,
+      authorPeerId: me,
+      authorName: _myName,
+      authorHandle: AppData.instance.userHandle,
+      text: clean,
+      timestamp: now,
+      groupId: group.id,
+      mine: true,
+    );
+    await AppData.instance.addMessage(base);
+    var delivered = 0;
+    for (final peer in group.memberPeerIds) {
+      if (peer == me || peer.isEmpty) continue;
+      final copy = base.copyWith(peerId: peer);
+      final ok = await sendEncrypted(peer, {
+        'type': _Wire.dm,
+        'message': copy.toWire(),
+      });
+      if (!ok) continue;
+      delivered++;
+      await AppData.instance.markGroupSendDelivered(base.id, peer);
+    }
+    return delivered > 0;
+  }
+
+  /// Saves a group received from a friend and notifies the UI.
+  void _applyGroupInvite(Map<String, dynamic> map, {String? from}) {
+    final json = map['group'];
+    if (json is! Map) return;
+    final group = ChatGroup.fromJson(Map<String, dynamic>.from(json));
+    if (group.id.isEmpty || group.name.isEmpty) return;
+    if (group.memberPeerIds.length < 2) return;
+    // Only accept invites for groups we're actually in.
+    if (!group.memberPeerIds.contains(_myPeerId)) return;
+    // Never let a stranger inject a group: the sender must be a member.
+    if (from != null && !group.memberPeerIds.contains(from)) return;
+    unawaited(AppData.instance.addGroup(group));
+    _groupController.add(group);
+  }
+
+  /// Removes a member who left a group we also belong to.
+  void _applyGroupLeave(Map<String, dynamic> map) {
+    final groupId = map['group']?.toString() ?? '';
+    final peer = map['peer']?.toString() ?? '';
+    if (groupId.isEmpty || peer.isEmpty) return;
+    final group = _groupById(groupId);
+    if (group == null) return;
+    if (!group.memberPeerIds.contains(peer)) return;
+    final members =
+        group.memberPeerIds.where((m) => m != peer).toList();
+    if (members.length < 2) {
+      // The group folded: everyone left but us.
+      unawaited(AppData.instance.removeGroup(groupId));
+      return;
+    }
+    unawaited(AppData.instance.addGroup(ChatGroup(
+      id: group.id,
+      name: group.name,
+      memberPeerIds: members,
+      createdAt: group.createdAt,
+      createdBy: group.createdBy,
+    )));
+  }
+
   /// Sends a cheer for a friend's moment directly to its author.
   ///
   /// Cheers are private and direct: they are not queued in the gossip relay.
@@ -2659,24 +2805,43 @@ class FriendService {
   Future<void> _pushMessagesTo(String peerId) async {
     final conn = _connections[peerId];
     if (conn == null || !conn.isOpen) return;
-    final pending = AppData.instance.messages
-        .where((m) => m.mine && !m.delivered && m.peerId == peerId)
+    final myId = _myPeerId;
+    final data = AppData.instance;
+    final pending = data.messages
+        .where((m) => m.mine && !m.delivered)
+        .where((m) => m.groupId.isEmpty
+            ? m.peerId == peerId
+            : !data.groupSendDelivered(m.id).contains(peerId))
         .toList();
     if (pending.isEmpty) return;
     final sent = <String>[];
     for (final m in pending) {
+      if (m.groupId.isEmpty) {
+        final ok = await sendEncrypted(
+          peerId,
+          {'type': _Wire.dm, 'message': m.toWire()},
+        );
+        if (ok) sent.add(m.id);
+        continue;
+      }
+      // Group copy: only for groups both sides are still in.
+      final group = _groupById(m.groupId);
+      if (group == null) continue;
+      if (!group.memberPeerIds.contains(peerId)) continue;
+      if (!group.memberPeerIds.contains(myId)) continue;
+      final wire = m.toWire()..['to'] = peerId;
       final ok = await sendEncrypted(
         peerId,
-        {'type': _Wire.dm, 'message': m.toWire()},
+        {'type': _Wire.dm, 'message': wire},
       );
-      if (ok) sent.add(m.id);
+      if (ok) await data.markGroupSendDelivered(m.id, peerId);
     }
     if (sent.isNotEmpty) {
-      await AppData.instance.markMessagesDelivered(sent);
+      await data.markMessagesDelivered(sent);
     }
   }
 
-  /// Validates and saves a private message received from [from] (a friend).
+  /// Validates and saves a private (or group) message received from [from].
   void _applyIncomingMessage(Map<String, dynamic> map, {String? from}) {
     final json = map['message'];
     if (json is! Map) return;
@@ -2690,9 +2855,21 @@ class FriendService {
         : (from ?? '').trim();
     if (sender.isEmpty || sender == myId) return;
     if (from != null && from.isNotEmpty && from != sender) return;
-    final to = raw['to']?.toString().trim() ?? '';
-    if (to.isNotEmpty && myId.isNotEmpty && to != myId) return;
+    // Group messages are addressed to the group, not to a single peer.
+    final groupId = raw['group']?.toString().trim() ?? '';
+    if (groupId.isEmpty) {
+      final to = raw['to']?.toString().trim() ?? '';
+      if (to.isNotEmpty && myId.isNotEmpty && to != myId) return;
+    }
     if (AppData.instance.allMessages.any((m) => m.id == id)) return;
+    // A group message only counts when we're actually in that group and the
+    // sender is a member too (otherwise it's a forged broadcast).
+    if (groupId.isNotEmpty) {
+      final group = _groupById(groupId);
+      if (group == null) return;
+      if (!group.memberPeerIds.contains(sender)) return;
+      if (!group.memberPeerIds.contains(myId)) return;
+    }
     final now = DateTime.now().millisecondsSinceEpoch;
     final rawTs = raw['timestamp'];
     final parsedTs = rawTs is num
@@ -2705,7 +2882,7 @@ class FriendService {
     final rawHandle = _cleanPostHandle(raw['author_handle']?.toString() ?? '');
     final message = DirectMessage(
       id: id,
-      peerId: sender,
+      peerId: groupId.isNotEmpty ? groupId : sender,
       myPeerId: myId,
       authorPeerId: sender,
       authorName: rawName.length > 60 ? rawName.substring(0, 60) : rawName,
@@ -2713,6 +2890,7 @@ class FriendService {
           rawHandle.length > 30 ? rawHandle.substring(0, 30) : rawHandle,
       text: text,
       timestamp: ts,
+      groupId: groupId,
       mine: false,
       read: false,
       delivered: true,
@@ -2729,17 +2907,22 @@ class FriendService {
                 ? '@$rawHandle'
                 : 'A friend';
     final flat = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    // In a group the notification names the group, not just the sender.
+    final group = groupId.isEmpty ? null : _groupById(groupId);
+    final title = group != null ? '${group.name} · $who' : who;
     unawaited(NotificationService.instance.show(
-      title: who,
+      title: title,
       body: flat.length > 90 ? '${flat.substring(0, 90)}…' : flat,
       id: 'dm-$id'.hashCode.remainder(100000),
       payload: Uri(
         path: '/chat',
-        queryParameters: {
-          'peer': sender,
-          'name': who,
-          'handle': rawHandle,
-        },
+        queryParameters: groupId.isNotEmpty
+            ? {'group': groupId}
+            : {
+                'peer': sender,
+                'name': who,
+                'handle': rawHandle,
+              },
       ).toString(),
     ));
   }

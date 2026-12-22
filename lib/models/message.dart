@@ -5,7 +5,7 @@
 
 import 'dart:convert';
 
-/// One private message in a conversation with a friend.
+/// One private message in a conversation with a friend (or in a group).
 class DirectMessage {
   const DirectMessage({
     required this.id,
@@ -16,6 +16,7 @@ class DirectMessage {
     required this.authorHandle,
     required this.text,
     required this.timestamp,
+    this.groupId = '',
     this.mine = false,
     this.read = false,
     this.delivered = false,
@@ -47,6 +48,9 @@ class DirectMessage {
   /// When the message was sent (ms since epoch).
   final int timestamp;
 
+  /// The group this message belongs to (empty = a 1:1 conversation).
+  final String groupId;
+
   /// True for messages this user wrote.
   final bool mine;
 
@@ -60,6 +64,7 @@ class DirectMessage {
     String? peerId,
     String? authorName,
     String? authorHandle,
+    String? groupId,
     bool? mine,
     bool? read,
     bool? delivered,
@@ -73,6 +78,7 @@ class DirectMessage {
         authorHandle: authorHandle ?? this.authorHandle,
         text: text,
         timestamp: timestamp,
+        groupId: groupId ?? this.groupId,
         mine: mine ?? this.mine,
         read: read ?? this.read,
         delivered: delivered ?? this.delivered,
@@ -98,6 +104,7 @@ class DirectMessage {
         'author_handle': authorHandle,
         'text': text,
         'timestamp': timestamp,
+        if (groupId.isNotEmpty) 'group': groupId,
       };
 
   /// Full local representation (persisted and included in backups).
@@ -133,6 +140,7 @@ class DirectMessage {
           rawHandle.length > 30 ? rawHandle.substring(0, 30) : rawHandle,
       text: rawText.length > maxLength ? rawText.substring(0, maxLength) : rawText,
       timestamp: ts > 0 ? ts : DateTime.now().millisecondsSinceEpoch,
+      groupId: j['group']?.toString() ?? '',
       mine: mine,
       read: j['read'] as bool? ?? false,
       delivered: j['delivered'] as bool? ?? false,
@@ -152,4 +160,109 @@ class DirectMessage {
       return [];
     }
   }
+}
+
+/// A named group of friends that shares a group chat.
+///
+/// Membership is stored on every member's phone; there is no server. A group
+/// message is a normal [DirectMessage] tagged with [DirectMessage.groupId],
+/// fanned out to each member over their encrypted peer connection.
+class ChatGroup {
+  const ChatGroup({
+    required this.id,
+    required this.name,
+    required this.memberPeerIds,
+    required this.createdAt,
+    this.createdBy = '',
+  });
+
+  static const int maxMembers = 24;
+  static const int maxNameLength = 40;
+
+  final String id;
+
+  /// Display name, e.g. "Football crew".
+  final String name;
+
+  /// Peer ids of everyone in the group (including this device).
+  final List<String> memberPeerIds;
+
+  /// When the group was created (ms since epoch).
+  final int createdAt;
+
+  /// Peer id of whoever created the group.
+  final String createdBy;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'members': memberPeerIds,
+        'created_at': createdAt,
+        'created_by': createdBy,
+      };
+
+  factory ChatGroup.fromJson(Map<String, dynamic> j) {
+    final rawName = j['name']?.toString() ?? '';
+    final members = (j['members'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    final rawCreated = j['created_at'];
+    return ChatGroup(
+      id: j['id']?.toString() ?? '',
+      name: rawName.length > maxNameLength
+          ? rawName.substring(0, maxNameLength)
+          : rawName,
+      memberPeerIds: members,
+      createdAt: rawCreated is num
+          ? rawCreated.toInt()
+          : int.tryParse(rawCreated?.toString() ?? '') ?? 0,
+      createdBy: j['created_by']?.toString() ?? '',
+    );
+  }
+
+  static String encode(List<ChatGroup> items) =>
+      jsonEncode(items.map((e) => e.toJson()).toList());
+
+  static List<ChatGroup> decode(String raw) {
+    if (raw.isEmpty) return [];
+    try {
+      return (jsonDecode(raw) as List<dynamic>)
+          .map((e) => ChatGroup.fromJson(e as Map<String, dynamic>))
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+}
+
+/// Which group members already received each group message this phone sent.
+///
+/// A group message is stored once but sent over one link per member, so
+/// "delivered" can't live on the single message row.
+class GroupSendLedger {
+  static Map<String, Set<String>> decode(String raw) {
+    if (raw.isEmpty) return {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      final out = <String, Set<String>>{};
+      decoded.forEach((key, value) {
+        final id = key.toString();
+        final peers = (value as List<dynamic>? ?? const [])
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toSet();
+        if (peers.isNotEmpty) out[id] = peers;
+      });
+      return out;
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static String encode(Map<String, Set<String>> ledger) => jsonEncode(
+        ledger.map((key, value) => MapEntry(key, value.toList())),
+      );
 }
