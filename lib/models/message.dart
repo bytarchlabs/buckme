@@ -242,10 +242,13 @@ class ChatGroup {
     required this.memberPeerIds,
     required this.createdAt,
     this.createdBy = '',
+    this.description = '',
+    this.adminPeerIds = const [],
   });
 
   static const int maxMembers = 24;
   static const int maxNameLength = 40;
+  static const int maxDescriptionLength = 160;
 
   final String id;
 
@@ -261,12 +264,26 @@ class ChatGroup {
   /// Peer id of whoever created the group.
   final String createdBy;
 
+  /// What the group is about, shown under the name. Empty when none.
+  final String description;
+
+  /// Peer ids of the admins. Admins can edit the group and remove members.
+  /// Empty means the creator is the only admin (groups made before this
+  /// field existed).
+  final List<String> adminPeerIds;
+
+  bool isAdmin(String peerId) =>
+      adminPeerIds.contains(peerId) ||
+      (adminPeerIds.isEmpty && peerId == createdBy);
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
         'members': memberPeerIds,
         'created_at': createdAt,
         'created_by': createdBy,
+        if (description.isNotEmpty) 'description': description,
+        if (adminPeerIds.isNotEmpty) 'admins': adminPeerIds,
       };
 
   factory ChatGroup.fromJson(Map<String, dynamic> j) {
@@ -277,6 +294,12 @@ class ChatGroup {
         .toSet()
         .toList();
     final rawCreated = j['created_at'];
+    final rawDescription = j['description']?.toString() ?? '';
+    final admins = (j['admins'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString().trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
     return ChatGroup(
       id: j['id']?.toString() ?? '',
       name: rawName.length > maxNameLength
@@ -287,6 +310,10 @@ class ChatGroup {
           ? rawCreated.toInt()
           : int.tryParse(rawCreated?.toString() ?? '') ?? 0,
       createdBy: j['created_by']?.toString() ?? '',
+      description: rawDescription.length > maxDescriptionLength
+          ? rawDescription.substring(0, maxDescriptionLength)
+          : rawDescription,
+      adminPeerIds: admins,
     );
   }
 

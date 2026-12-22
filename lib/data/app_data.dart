@@ -883,6 +883,45 @@ class AppData extends ChangeNotifier {
     await _prefs!.setString('messages', DirectMessage.encode(_messages));
   }
 
+  /// Deletes the whole 1:1 conversation with [peerId] (both sides' messages:
+  /// this is this phone's copy only, the friend keeps theirs).
+  Future<void> deleteConversation(String peerId) async {
+    final gone = _messages
+        .where((m) => m.groupId.isEmpty && m.peerId == peerId)
+        .map((m) => m.id)
+        .toSet();
+    if (gone.isEmpty) return;
+    _messages.removeWhere((m) => gone.contains(m.id));
+    _groupSends.removeWhere((messageId, _) => gone.contains(messageId));
+    await _prefs!.setString('messages', DirectMessage.encode(_messages));
+    await _prefs!
+        .setString('group_sends', GroupSendLedger.encode(_groupSends));
+    try {
+      final db = database;
+      await db.open();
+      await db.deleteMessages(gone);
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  /// Deletes every message in the group chat [groupId] on this phone.
+  Future<void> deleteGroupConversation(String groupId) async {
+    final gone =
+        _messages.where((m) => m.groupId == groupId).map((m) => m.id).toSet();
+    if (gone.isEmpty) return;
+    _messages.removeWhere((m) => gone.contains(m.id));
+    _groupSends.removeWhere((messageId, _) => gone.contains(messageId));
+    await _prefs!.setString('messages', DirectMessage.encode(_messages));
+    await _prefs!
+        .setString('group_sends', GroupSendLedger.encode(_groupSends));
+    try {
+      final db = database;
+      await db.open();
+      await db.deleteMessages(gone);
+    } catch (_) {}
+    notifyListeners();
+  }
+
   /// Saves this device's peer id once, so friends can always reach it.
   Future<void> setPeerId(String id) async {
     _peerId = id;

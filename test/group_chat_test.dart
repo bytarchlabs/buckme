@@ -156,4 +156,103 @@ void main() {
     expect(GroupSendLedger.decode('not json'), isEmpty);
     expect(GroupSendLedger.decode(''), isEmpty);
   });
+
+  group('group admins and descriptions', () {
+    test('the creator is an admin even without an admins list', () {
+      const legacy = ChatGroup(
+        id: 'grp-1',
+        name: 'Crew',
+        memberPeerIds: ['creator', 'peer-a'],
+        createdAt: 1,
+        createdBy: 'creator',
+      );
+      expect(legacy.isAdmin('creator'), isTrue);
+      expect(legacy.isAdmin('peer-a'), isFalse);
+    });
+
+    test('an explicit admin list wins', () {
+      const group = ChatGroup(
+        id: 'grp-1',
+        name: 'Crew',
+        memberPeerIds: ['creator', 'peer-a'],
+        createdAt: 1,
+        createdBy: 'creator',
+        adminPeerIds: ['peer-a'],
+      );
+      expect(group.isAdmin('peer-a'), isTrue);
+      // The creator is no longer special once an explicit list exists.
+      expect(group.isAdmin('creator'), isFalse);
+    });
+
+    test('description and admins survive the wire', () {
+      const group = ChatGroup(
+        id: 'grp-1',
+        name: 'Crew',
+        memberPeerIds: ['creator', 'peer-a'],
+        createdAt: 1,
+        createdBy: 'creator',
+        description: 'Weekend football',
+        adminPeerIds: ['creator'],
+      );
+      final got =
+          ChatGroup.fromJson(Map<String, dynamic>.from(group.toJson()));
+      expect(got.description, 'Weekend football');
+      expect(got.adminPeerIds, ['creator']);
+      expect(got.isAdmin('creator'), isTrue);
+    });
+
+    test('a long description is capped on receive', () {
+      final got = ChatGroup.fromJson({
+        'id': 'grp-1',
+        'name': 'Crew',
+        'members': ['creator', 'peer-a'],
+        'created_at': 1,
+        'created_by': 'creator',
+        'description': 'x' * 500,
+      });
+      expect(got.description.length, ChatGroup.maxDescriptionLength);
+    });
+  });
+
+  group('conversation deletion', () {
+    test('deletes a 1:1 conversation but not group messages', () async {
+      await data.setPeerId('me');
+      await data.addMessage(_dm(id: 'm1', peerId: 'peer-a'));
+      await data.addMessage(_dm(id: 'm2', peerId: 'peer-a'));
+      await data.addMessage(_dm(id: 'g1', groupId: 'grp-1'));
+      await data.deleteConversation('peer-a');
+      expect(data.messages.map((m) => m.id), ['g1']);
+      // Deleting an empty conversation is a no-op.
+      await data.deleteConversation('nobody');
+      expect(data.messages.length, 1);
+    });
+
+    test('deletes a group conversation without touching 1:1 threads',
+        () async {
+      await data.setPeerId('me');
+      await data.addMessage(_dm(id: 'g1', groupId: 'grp-1'));
+      await data.addMessage(_dm(id: 'g2', groupId: 'grp-1'));
+      await data.addMessage(_dm(id: 'm1', peerId: 'peer-a'));
+      await data.deleteGroupConversation('grp-1');
+      expect(data.messages.map((m) => m.id), ['m1']);
+    });
+
+    test('deleting also clears the group delivery ledger', () async {
+      await data.setPeerId('me');
+      final group = ChatGroup(
+        id: 'grp-1',
+        name: 'Crew',
+        memberPeerIds: const ['me', 'peer-a'],
+        createdAt: 1,
+        createdBy: 'me',
+      );
+      await data.addGroup(group);
+      await data.addMessage(
+          _dm(id: 'g1', groupId: 'grp-1', mine: true));
+      await data.markGroupSendDelivered('g1', 'peer-a');
+      expect(data.groupSendDelivered('g1'), {'peer-a'});
+      await data.deleteGroupConversation('grp-1');
+      expect(data.groupSendDelivered('g1'), isEmpty);
+    });
+  });
 }

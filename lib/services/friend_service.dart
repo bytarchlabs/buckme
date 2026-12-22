@@ -100,6 +100,7 @@ class _Wire {
   static const sealed = 'sealed';
   static const groupInvite = 'group_invite';
   static const groupLeave = 'group_leave';
+  static const groupRemove = 'group_remove';
   static const communityPost = 'community_post';
   static const communityPostRemove = 'community_post_remove';
   static const communityEvent = 'community_event';
@@ -782,6 +783,8 @@ class FriendService {
           _applyGroupInvite(map, from: from);
         case _Wire.groupLeave:
           _applyGroupLeave(map);
+        case _Wire.groupRemove:
+          _applyGroupRemove(map['group']?.toString() ?? '');
         case _Wire.communityPost:
           _applyCommunityPost(map, from: from);
         case _Wire.communityPostRemove:
@@ -3050,9 +3053,14 @@ class FriendService {
   /// A group was created or updated on this phone by a friend.
   Stream<ChatGroup> get groupUpdates => _groupController.stream;
 
-  /// Creates a group with [name] and the given friends (peer ids), invites
-  /// everyone and returns the group.
-  Future<ChatGroup?> createGroup(String name, Iterable<String> memberPeerIds) async {
+  /// Creates a group with [name], the given friends (peer ids) and an
+  /// optional description, invites everyone and returns the group. The
+  /// creator is the first admin.
+  Future<ChatGroup?> createGroup(
+    String name,
+    Iterable<String> memberPeerIds, {
+    String description = '',
+  }) async {
     final clean = name.trim();
     if (clean.isEmpty) return null;
     final me = _myPeerId;
@@ -3070,6 +3078,8 @@ class FriendService {
       memberPeerIds: members.toList(),
       createdAt: DateTime.now().millisecondsSinceEpoch,
       createdBy: me,
+      description: _capText(description, ChatGroup.maxDescriptionLength),
+      adminPeerIds: [me],
     );
     await AppData.instance.addGroup(group);
     // Invite everyone; each member stores the group and tells nobody else
@@ -3099,6 +3109,83 @@ class FriendService {
         'peer': me,
       }));
     }
+  }
+
+  /// Updates a group's name or description. Admins only: the change is
+  /// broadcast to every member and rejected anywhere else.
+  Future<bool> updateGroup({
+    required String groupId,
+    String? name,
+    String? description,
+  }) async {
+    final group = _groupById(groupId);
+    if (group == null) return false;
+    final me = _myPeerId;
+    if (!group.isAdmin(me)) return false;
+    final cleanName = (name ?? group.name).trim();
+    final cleanDescription =
+        _capText(description ?? group.description, ChatGroup.maxDescriptionLength);
+    if (cleanName.isEmpty) return false;
+    final updated = ChatGroup(
+      id: group.id,
+      name: cleanName.length > ChatGroup.maxNameLength
+          ? cleanName.substring(0, ChatGroup.maxNameLength)
+          : cleanName,
+      memberPeerIds: group.memberPeerIds,
+      createdAt: group.createdAt,
+      createdBy: group.createdBy,
+      description: cleanDescription,
+      adminPeerIds: group.adminPeerIds,
+    );
+    await AppData.instance.addGroup(updated);
+    for (final peer in group.memberPeerIds) {
+      if (peer == me || peer.isEmpty) continue;
+      unawaited(sendEncrypted(peer, {
+        'type': _Wire.groupInvite,
+        'group': updated.toJson(),
+      }));
+    }
+    _groupController.add(updated);
+    return true;
+  }
+
+  /// Removes a member from a group. Admins only; the removed phone drops the
+  /// group when it receives the new member list without them.
+  Future<bool> removeGroupMember(String groupId, String peerId) async {
+    final group = _groupById(groupId);
+    if (group == null) return false;
+    final me = _myPeerId;
+    if (!group.isAdmin(me)) return false;
+    final target = peerId.trim();
+    if (target.isEmpty || target == me) return false;
+    if (!group.memberPeerIds.contains(target)) return false;
+    final members = group.memberPeerIds.where((m) => m != target).toList();
+    if (members.length < 2) return false;
+    final updated = ChatGroup(
+      id: group.id,
+      name: group.name,
+      memberPeerIds: members,
+      createdAt: group.createdAt,
+      createdBy: group.createdBy,
+      description: group.description,
+      adminPeerIds: group.adminPeerIds.where((a) => a != target).toList(),
+    );
+    await AppData.instance.addGroup(updated);
+    for (final peer in updated.memberPeerIds) {
+      if (peer == me || peer.isEmpty) continue;
+      unawaited(sendEncrypted(peer, {
+        'type': _Wire.groupInvite,
+        'group': updated.toJson(),
+      }));
+    }
+    // The removed phone no longer accepts the group: a direct kick notice.
+    unawaited(sendEncrypted(target, {
+      'type': _Wire.groupRemove,
+      'group': groupId,
+      'peer': me,
+    }));
+    _groupController.add(updated);
+    return true;
   }
 
   ChatGroup? _groupById(String id) {
@@ -3173,6 +3260,13 @@ class FriendService {
     if (!group.memberPeerIds.contains(_myPeerId)) return;
     // Never let a stranger inject a group: the sender must be a member.
     if (from != null && !group.memberPeerIds.contains(from)) return;
+    final existing = _groupById(group.id);
+    if (existing != null) {
+      // An update to a group we hold: only an admin may change it, and a
+      // member list that drops us is a kick, not an update.
+      if (from != null && !existing.isAdmin(from)) return;
+      if (!group.memberPeerIds.contains(_myPeerId)) return;
+    }
     unawaited(AppData.instance.addGroup(group));
     _groupController.add(group);
   }
@@ -3198,7 +3292,15 @@ class FriendService {
       memberPeerIds: members,
       createdAt: group.createdAt,
       createdBy: group.createdBy,
+      description: group.description,
+      adminPeerIds: group.adminPeerIds,
     )));
+  }
+
+  /// An admin removed this phone from a group: drop it locally.
+  void _applyGroupRemove(String groupId) {
+    if (groupId.isEmpty) return;
+    unawaited(AppData.instance.removeGroup(groupId));
   }
 
   /// Sends a cheer for a friend's moment directly to its author.

@@ -130,6 +130,7 @@ class _MessagesScreenState extends State<MessagesScreen> {
     }
     final selected = <String>{};
     final nameController = TextEditingController();
+    final descriptionController = TextEditingController();
     final result = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -149,6 +150,18 @@ class _MessagesScreenState extends State<MessagesScreen> {
                       color: AppTheme.textDark, fontSize: 14),
                   decoration: const InputDecoration(
                     hintText: 'Group name',
+                    hintStyle: TextStyle(color: AppTheme.textMuted),
+                    counterText: '',
+                  ),
+                ),
+                TextField(
+                  controller: descriptionController,
+                  maxLength: ChatGroup.maxDescriptionLength,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: const TextStyle(
+                      color: AppTheme.textDark, fontSize: 13),
+                  decoration: const InputDecoration(
+                    hintText: 'Description (optional)',
                     hintStyle: TextStyle(color: AppTheme.textMuted),
                     counterText: '',
                   ),
@@ -199,10 +212,16 @@ class _MessagesScreenState extends State<MessagesScreen> {
       ),
     );
     final name = nameController.text.trim();
+    final description = descriptionController.text.trim();
     nameController.dispose();
+    descriptionController.dispose();
     if (result != true || !mounted) return;
     if (name.isEmpty || selected.isEmpty) return;
-    final group = await FriendService.instance.createGroup(name, selected);
+    final group = await FriendService.instance.createGroup(
+      name,
+      selected,
+      description: description,
+    );
     if (!mounted || group == null) return;
     await Navigator.pushNamed(context, '/chat', arguments: {'group': group.id});
     if (mounted) setState(() {});

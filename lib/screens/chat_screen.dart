@@ -14,6 +14,7 @@ import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/services/deep_links.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 
 /// Private chat with a friend, or with a group of friends.
@@ -454,6 +455,8 @@ class _ChatScreenState extends State<ChatScreen> {
         : online
             ? 'Online'
             : 'Offline · sends when they connect';
+    final myPeer = FriendService.instance.peerId ?? '';
+    final amAdmin = _isGroup && group.isAdmin(myPeer);
     return Scaffold(
       backgroundColor: AppTheme.bg,
       appBar: AppBar(
@@ -462,39 +465,45 @@ class _ChatScreenState extends State<ChatScreen> {
         scrolledUnderElevation: 0,
         foregroundColor: AppTheme.textDark,
         titleSpacing: 0,
-        title: Row(
-          children: [
-            UserAvatar(name: title, size: 34),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: AppTheme.textDark,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w800,
+        title: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _isGroup ? _groupInfo() : _chatInfo(),
+          child: Row(
+            children: [
+              UserAvatar(name: title, size: 34),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                  ),
-                  Text(
-                    subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: online
-                          ? const Color(0xFF22C55E)
-                          : AppTheme.textMuted,
-                      fontSize: 10.5,
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: online
+                            ? const Color(0xFF22C55E)
+                            : AppTheme.textMuted,
+                        fontSize: 10.5,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+              const Icon(Icons.chevron_right_rounded,
+                  color: AppTheme.textMuted, size: 18),
+            ],
+          ),
         ),
       ),
       body: SafeArea(
@@ -585,6 +594,307 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       ),
     );
+  }
+
+  /// Group info: description, members, admin controls (edit, remove,
+  /// leave) and delete.
+  Future<void> _groupInfo() async {
+    final data = AppData.instance;
+    final group = data.groupById(widget.groupId);
+    if (group == null) return;
+    final myPeer = FriendService.instance.peerId ?? '';
+    final amAdmin = group.isAdmin(myPeer);
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: AppTheme.card,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: AppTheme.locked,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(group.name,
+                  style: const TextStyle(
+                      color: AppTheme.textDark,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800)),
+              if (group.description.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(group.description,
+                    style: const TextStyle(
+                        color: AppTheme.textMuted, fontSize: 12.5)),
+              ],
+              const SizedBox(height: 4),
+              Text('${group.memberPeerIds.length} members',
+                  style: const TextStyle(
+                      color: AppTheme.textMuted, fontSize: 11)),
+              const SizedBox(height: 10),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final peer in group.memberPeerIds)
+                      ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          peer == myPeer
+                              ? Icons.person_rounded
+                              : Icons.person_outline_rounded,
+                          color: AppTheme.savings,
+                          size: 20,
+                        ),
+                        title: Text(
+                          peer == myPeer
+                              ? 'You'
+                              : _memberLabel(peer, group),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              color: AppTheme.textDark, fontSize: 13.5),
+                        ),
+                        trailing: group.isAdmin(peer)
+                            ? const Text('admin',
+                                style: TextStyle(
+                                    color: AppTheme.savings, fontSize: 11))
+                            : (amAdmin && peer != myPeer
+                                ? IconButton(
+                                    icon: const Icon(
+                                        Icons.person_remove_outlined,
+                                        size: 17,
+                                        color: AppTheme.textMuted),
+                                    tooltip: 'Remove from group',
+                                    onPressed: () {
+                                      Navigator.pop(ctx);
+                                      unawaited(FriendService.instance
+                                          .removeGroupMember(
+                                              group.id, peer));
+                                    },
+                                  )
+                                : null),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              if (amAdmin)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.edit_outlined,
+                      color: AppTheme.primary, size: 20),
+                  title: const Text('Edit group',
+                      style: TextStyle(
+                          color: AppTheme.textDark, fontSize: 14)),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _editGroup(group);
+                  },
+                ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.logout_rounded,
+                    color: AppTheme.primary, size: 20),
+                title: const Text('Leave group',
+                    style: TextStyle(
+                        color: AppTheme.textDark, fontSize: 14)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _leaveGroup();
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.delete_outline_rounded,
+                    color: Colors.redAccent, size: 20),
+                title: const Text('Delete chat history',
+                    style: TextStyle(
+                        color: AppTheme.textDark, fontSize: 14)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _deleteHistory();
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _memberLabel(String peer, ChatGroup group) {
+    for (final f in AppData.instance.friends) {
+      if (f.peerId == peer) return f.displayName;
+    }
+    return peer;
+  }
+
+  /// Edit the group name/description (admins only).
+  Future<void> _editGroup(ChatGroup group) async {
+    final name = TextEditingController(text: group.name);
+    final description =
+        TextEditingController(text: group.description);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Edit group',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: name,
+                maxLength: ChatGroup.maxNameLength,
+                decoration: const InputDecoration(labelText: 'Name'),
+              ),
+              TextField(
+                controller: description,
+                maxLength: ChatGroup.maxDescriptionLength,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                    labelText: 'Description (optional)'),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    final n = name.text.trim();
+    final d = description.text.trim();
+    name.dispose();
+    description.dispose();
+    if (ok != true || !mounted) return;
+    final done = await FriendService.instance.updateGroup(
+      groupId: group.id,
+      name: n,
+      description: d,
+    );
+    if (mounted) {
+      AppToast.success(context, done ? 'Group updated' : 'Only admins can edit');
+    }
+  }
+
+  Future<void> _leaveGroup() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Leave this group?',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        content: const Text(
+            'You will stop receiving its messages. You can be re-added '
+            'later.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 12.5)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style:
+                FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await FriendService.instance.leaveGroup(widget.groupId);
+    if (mounted) Navigator.pop(context);
+  }
+
+  /// 1:1 chat info: delete the conversation.
+  Future<void> _chatInfo() async {
+    await showModalBottomSheet(
+      context: context,
+      backgroundColor: AppTheme.card,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded,
+                  color: Colors.redAccent, size: 20),
+              title: const Text('Delete conversation',
+                  style: TextStyle(
+                      color: AppTheme.textDark, fontSize: 14)),
+              subtitle: const Text(
+                  'Removes every message on this phone. Your friend keeps '
+                  'their copy.',
+                  style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5)),
+              onTap: () {
+                Navigator.pop(ctx);
+                _deleteHistory();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _deleteHistory() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Delete chat history?',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        content: const Text(
+            'Every message in this conversation is removed from this phone '
+            'for good. The other side keeps their copy.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 12.5)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final data = AppData.instance;
+    if (_isGroup) {
+      await data.deleteGroupConversation(widget.groupId);
+    } else {
+      await data.deleteConversation(widget.peerId);
+    }
+    if (mounted) {
+      AppToast.success(context, 'Chat history deleted');
+      setState(() {});
+    }
   }
 
   Widget _composer() {
