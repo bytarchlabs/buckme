@@ -57,6 +57,21 @@ class ExtensionRegistry {
   static String pathForAsset(String assetName) =>
       assetName.replaceAll('__', '/');
 
+  /// Compares two dotted version strings. Returns > 0 when [a] is newer,
+  /// < 0 when [b] is newer, 0 when equal. Non-numeric segments compare
+  /// lexically; a missing segment counts as 0.
+  static int compareVersions(String a, String b) {
+    final as = a.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+    final bs = b.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+    final len = as.length > bs.length ? as.length : bs.length;
+    for (var i = 0; i < len; i++) {
+      final ai = i < as.length ? as[i] : 0;
+      final bi = i < bs.length ? bs[i] : 0;
+      if (ai != bi) return ai.compareTo(bi);
+    }
+    return 0;
+  }
+
   List<String> _repos = [];
   bool _loaded = false;
 
