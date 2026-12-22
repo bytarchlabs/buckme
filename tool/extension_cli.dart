@@ -24,6 +24,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' as crypto;
 
 import 'package:buckme_savings/extensions/manifest.dart';
+import 'package:buckme_savings/extensions/permissions.dart';
 
 Future<void> main(List<String> args) async {
   if (args.isEmpty) {
