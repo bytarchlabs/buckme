@@ -300,9 +300,27 @@ class _CommunityScreenState extends State<CommunityScreen> {
       ),
       body: SafeArea(
         top: false,
-        child: _showEvents
-            ? _eventsList(events)
-            : _postsList(posts, events.length),
+        child: Column(
+          children: [
+            if (_error != null)
+              Container(
+                width: double.infinity,
+                margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                    color: const Color(0x33FF5252),
+                    borderRadius: BorderRadius.circular(10)),
+                child: Text(_error!,
+                    style: const TextStyle(
+                        color: Colors.redAccent, fontSize: 12)),
+              ),
+            Expanded(
+              child: _showEvents
+                  ? _eventsList(events)
+                  : _postsList(posts, events.length),
+            ),
+          ],
+        ),
       ),
     );
   }
