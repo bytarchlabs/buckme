@@ -153,7 +153,8 @@ class ExtensionManager {
       }
       final actual = crypto.sha256.convert(utf8.encode(source)).toString();
       if (actual != entry.value) {
-        return 'File ${entry.key} does not match its published hash';
+        return 'File ${entry.key} does not match its published hash '
+            '(computed $actual, published ${entry.value})';
       }
     }
     // Every source file must be declared, so nothing sneaks in unsigned.
