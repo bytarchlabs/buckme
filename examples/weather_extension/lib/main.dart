@@ -453,21 +453,24 @@ class _WeatherScreenState extends State<WeatherScreen> {
           const SizedBox(height: 8),
           Row(
             children: [
-              Expanded(_detailTile('Feels like', '${_feels.round()}°',
-                  Icons.thermostat_rounded)),
+              Expanded(
+                  child: _detailTile('Feels like', '${_feels.round()}°',
+                      Icons.thermostat_rounded)),
               const SizedBox(width: 8),
-              Expanded(_detailTile('Humidity', '$_humidity%',
-                  Icons.water_drop_rounded)),
+              Expanded(
+                  child: _detailTile('Humidity', '$_humidity%',
+                      Icons.water_drop_rounded)),
             ],
           ),
           const SizedBox(height: 8),
           Row(
             children: [
-              Expanded(_detailTile('Wind', '${_wind.round()} km/h',
-                  Icons.air_rounded)),
+              Expanded(
+                  child: _detailTile('Wind', '${_wind.round()} km/h',
+                      Icons.air_rounded)),
               const SizedBox(width: 8),
               Expanded(
-                  _detailTile('UV index', _uv.round().toString(),
+                  child: _detailTile('UV index', _uv.round().toString(),
                       Icons.wb_sunny_rounded)),
             ],
           ),
