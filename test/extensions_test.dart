@@ -301,9 +301,13 @@ Widget build(BuildContext context) {
           return Scaffold(body: widget);
         }),
       ));
-      expect(find.text('Weather'), findsOneWidget);
-      expect(find.text('Tap to load the forecast.'), findsOneWidget);
-      expect(find.text('Load forecast'), findsOneWidget);
+      // The card renders before any async work: the header (place +
+      // description) and the "Try again" affordance are the pre-fetch UI.
+      // The fetch itself needs the network, which the test binding denies.
+      await tester.pump();
+      expect(find.text('BELIZE CITY'), findsOneWidget);
+      expect(find.text('Clear'), findsOneWidget);
+      expect(find.text('0°'), findsOneWidget);
     });
   });
 

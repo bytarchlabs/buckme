@@ -84,6 +84,8 @@ void main() {
   group('repo management', () {
     setUp(() async {
       // The registry is a singleton; reset its repo list between tests.
+      // The official registry is re-added on the next read, so removing
+      // every repo (including it) leaves a clean slate for each test.
       for (final r in await ExtensionRegistry.instance.repos()) {
         await ExtensionRegistry.instance.removeRepo(r);
       }
@@ -91,14 +93,16 @@ void main() {
 
     test('the official registry repo is always present', () async {
       final registry = ExtensionRegistry.instance;
-      expect(await registry.repos(), contains(ExtensionRegistry.officialRegistryRepo));
+      expect(await registry.repos(),
+          contains(ExtensionRegistry.officialRegistryRepo));
       // Removing it does not stick: it comes back on the next read.
       await registry.removeRepo(ExtensionRegistry.officialRegistryRepo);
-      expect(await registry.repos(), contains(ExtensionRegistry.officialRegistryRepo));
+      expect(await registry.repos(),
+          contains(ExtensionRegistry.officialRegistryRepo));
       // But it is not a user repo, so the marketplace's removable list
       // leaves it out.
-      expect(
-          await registry.userRepos(), isNot(contains('bytarchlabs/extension-registry')));
+      expect(await registry.userRepos(),
+          isNot(contains(ExtensionRegistry.officialRegistryRepo)));
     });
 
     test('repos persist and de-duplicate', () async {
@@ -124,7 +128,7 @@ void main() {
     test('a GitHub repo link is accepted and normalized', () async {
       final registry = ExtensionRegistry.instance;
       await registry.addRepo('https://github.com/alice/extensions');
-      expect(await registry.repos(), ['alice/extensions']);
+      expect(await registry.userRepos(), ['alice/extensions']);
     });
   });
 
