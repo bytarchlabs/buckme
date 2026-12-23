@@ -24,6 +24,7 @@ import 'package:buckme_savings/models/commute.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/message.dart';
+import 'package:buckme_savings/models/no_spend.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/sou_sou.dart';
 import 'package:buckme_savings/models/social.dart';
@@ -1534,8 +1535,10 @@ class ExtensionHostApi {
         .toList();
     await AppData.instance.setCommute(
       remaining,
-      totalCost: remaining.fold(0.0, (s, t) => s + t.cost * t.count),
-      totalMinutes: remaining.fold(0.0, (s, t) => s + t.minutes * t.count),
+      totalCost:
+          remaining.fold<double>(0.0, (s, t) => s + t.cost * t.count),
+      totalMinutes:
+          remaining.fold<double>(0.0, (s, t) => s + t.minutes * t.count),
     );
     return commute();
   }

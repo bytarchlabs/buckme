@@ -362,7 +362,7 @@ class _CommuteScreenState extends State<CommuteScreen> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Text('\${(trip['cost'] as num).toStringAsFixed(2)}',
+              Text('\$${(trip['cost'] as num).toStringAsFixed(2)}',
                   style: const TextStyle(
                       color: kSavings,
                       fontSize: 13,

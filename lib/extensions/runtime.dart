@@ -643,7 +643,8 @@ class ExtensionRuntime {
               .toDouble(),
           toLng: (D4.getRequiredArg<Object>(
                   positional, 5, 'toLng', 'hostDistanceMeters') as num)
-              .toDouble();
+              .toDouble(),
+        );
       case 'errands':
         return api.errands();
       case 'postErrand':

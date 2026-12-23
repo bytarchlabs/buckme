@@ -144,8 +144,8 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(error!,
-                        style: const TextStyle(color: kWarning, fontSize: 12)),
-                  ),
+                        style:
+                            const TextStyle(color: kTextMuted, fontSize: 12)),
               ],
             ),
           ),

@@ -69,9 +69,9 @@ class _AskBuckScreenState extends State<AskBuckScreen> {
     super.dispose();
   }
 
-  void _loadHistory() {
+  Future<void> _loadHistory() async {
     try {
-      final raw = hostStorageGet(_historyKey);
+      final raw = await hostStorageGet(_historyKey);
       if (raw.isEmpty) return;
       final decoded = hostJsonDecode(raw);
       if (decoded is List) {
