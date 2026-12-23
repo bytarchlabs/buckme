@@ -16,6 +16,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/services/edge_chat_service.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 
 /// One extension's view of the host. All calls are permission-checked and
@@ -135,6 +136,33 @@ class ExtensionHostApi {
   /// Logs a line to the extension's own log ring (for the manager screen).
   void log(String message) {
     ExtensionLog.instance.add(extensionId, message);
+  }
+
+  /// Runs a one-shot prompt through the user's selected local chat model.
+  /// Only with the `ai` permission. Returns the model's answer, or throws
+  /// when no model is ready (the extension shows the error, the host does
+  /// not silently substitute its own text).
+  Future<String> aiChat(String prompt) async {
+    grants.require(ExtensionPermission.ai);
+    final clean = prompt.trim();
+    if (clean.isEmpty) throw ArgumentError('prompt must not be empty');
+    if (clean.length > 4000) {
+      throw ArgumentError('prompt too long (max 4000 chars)');
+    }
+    if (!await EdgeChatService.instance.chatReady) {
+      throw Exception('No chat model is ready. Install one in AI Chat first.');
+    }
+    const system = 'You are BuckMe, a friendly, concise personal savings '
+        'assistant for a savings app in Belize. Amounts are Belize dollars '
+        '(BZ\$). Answer in 1-4 short sentences.';
+    final buffer = StringBuffer();
+    await for (final token
+        in EdgeChatService.instance.answer(clean, system: system)) {
+      buffer.write(token);
+    }
+    final text = buffer.toString().trim();
+    if (text.isEmpty) throw Exception('The model returned an empty answer.');
+    return text;
   }
 }
 

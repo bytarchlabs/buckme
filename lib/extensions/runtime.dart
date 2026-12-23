@@ -81,6 +81,8 @@ String hostJsonEncode(Object value) =>
     buckmeHostCall($id, 'jsonEncode', value);
 dynamic hostJsonDecode(String source) =>
     buckmeHostCall($id, 'jsonDecode', source);
+Future<String> hostAiChat(String prompt) =>
+    buckmeHostCall($id, 'aiChat', prompt);
 ''';
 }
 
@@ -274,6 +276,9 @@ class ExtensionRuntime {
       case 'jsonDecode':
         return jsonDecode(D4.getRequiredArg<String>(
             positional, 2, 'source', 'hostJsonDecode'));
+      case 'aiChat':
+        return api.aiChat(D4.getRequiredArg<String>(
+            positional, 2, 'prompt', 'hostAiChat'));
       default:
         throw StateError('Unknown host API operation "$op"');
     }

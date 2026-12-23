@@ -392,6 +392,23 @@ Widget build(BuildContext context) {
       api.clientFactory = () => StubClient();
       expect(await api.fetch('https://api.example.com/weather'), '{"t":21}');
     });
+
+    test('aiChat without the grant throws', () {
+      final api = buildApi({});
+      expect(() => api.aiChat('hello'),
+          throwsA(isA<ExtensionPermissionException>()));
+    });
+
+    test('aiChat rejects an empty or oversized prompt', () async {
+      final api = buildApi({ExtensionPermission.ai});
+      expect(() => api.aiChat('   '), throwsA(isA<ArgumentError>()));
+      expect(() => api.aiChat('x' * 4001), throwsA(isA<ArgumentError>()));
+    });
+
+    test('aiChat throws when no model is ready', () async {
+      final api = buildApi({ExtensionPermission.ai});
+      await expectLater(api.aiChat('hello'), throwsException);
+    });
   });
 
   group('manager', () {

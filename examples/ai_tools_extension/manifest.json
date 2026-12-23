@@ -1,0 +1,10 @@
+{
+  "id": "com.example.aitools",
+  "name": "AI Tools",
+  "version": "1.0.0",
+  "description": "The app's AI extras screen as an extension: Savings coach, Budget Snap and smart receipt parsing, running on your local model.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["notifications", "ai"]
+}

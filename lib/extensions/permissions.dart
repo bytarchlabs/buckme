@@ -26,6 +26,9 @@ enum ExtensionPermission {
 
   /// Open host screens (hostNavigate).
   navigation,
+
+  /// Run a prompt through the user's local AI model (hostAiChat).
+  ai,
 }
 
 extension ExtensionPermissionX on ExtensionPermission {
@@ -37,6 +40,7 @@ extension ExtensionPermissionX on ExtensionPermission {
         ExtensionPermission.profile => 'profile',
         ExtensionPermission.transactions => 'transactions',
         ExtensionPermission.navigation => 'navigation',
+        ExtensionPermission.ai => 'ai',
       };
 
   /// What the user is told this permission means.
@@ -50,6 +54,8 @@ extension ExtensionPermissionX on ExtensionPermission {
         ExtensionPermission.profile => 'Read your profile and balances',
         ExtensionPermission.transactions => 'Read your transaction history',
         ExtensionPermission.navigation => 'Open app screens',
+        ExtensionPermission.ai =>
+          'Ask your local AI model questions (no data leaves the phone)',
       };
 }
 
