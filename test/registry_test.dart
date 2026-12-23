@@ -107,6 +107,77 @@ void main() {
             reason: bad);
       }
     });
+
+    test('a GitHub repo link is accepted and normalized', () async {
+      final registry = ExtensionRegistry.instance;
+      await registry.addRepo('https://github.com/alice/extensions');
+      expect(await registry.repos(), ['alice/extensions']);
+    });
+  });
+
+  group('repo links', () {
+    test('normalizeRepo accepts owner/name and GitHub links', () {
+      expect(ExtensionRegistry.normalizeRepo('alice/extensions'),
+          'alice/extensions');
+      for (final link in const [
+        'https://github.com/alice/extensions',
+        'https://github.com/alice/extensions/',
+        'https://github.com/alice/extensions.git',
+        'https://github.com/alice/extensions/releases',
+        'https://github.com/alice/extensions/releases/tag/com.example.weather@1.0.0',
+        'https://github.com/alice/extensions/tree/main',
+        'http://github.com/alice/extensions',
+        'github.com/alice/extensions',
+        'https://www.github.com/alice/extensions',
+      ]) {
+        expect(ExtensionRegistry.normalizeRepo(link), 'alice/extensions',
+            reason: link);
+      }
+    });
+
+    test('normalizeRepo rejects other hosts and malformed refs', () {
+      for (final bad in const [
+        'https://gitlab.com/alice/extensions',
+        'https://github.com/alice',
+        'https://github.com/',
+        '../etc',
+        'a/b/c',
+      ]) {
+        expect(() => ExtensionRegistry.normalizeRepo(bad),
+            throwsArgumentError,
+            reason: bad);
+      }
+    });
+
+    test('parseInstallLink handles buckme extension links', () {
+      expect(
+          ExtensionRegistry.parseInstallLink(
+              'buckme://extension?repo=alice/extensions'),
+          (repo: 'alice/extensions', extensionId: null));
+      expect(
+          ExtensionRegistry.parseInstallLink(
+              'buckme://extension?repo=https://github.com/alice/extensions'),
+          (repo: 'alice/extensions', extensionId: null));
+      expect(
+          ExtensionRegistry.parseInstallLink(
+              'buckme://extension?url=https://github.com/alice/extensions&id=com.example.weather'),
+          (repo: 'alice/extensions', extensionId: 'com.example.weather'));
+      expect(
+          ExtensionRegistry.parseInstallLink(
+              'buckme://extension/alice/extensions'),
+          (repo: 'alice/extensions', extensionId: null));
+      expect(
+          ExtensionRegistry.parseInstallLink(
+              'https://github.com/alice/extensions'),
+          (repo: 'alice/extensions', extensionId: null));
+      expect(ExtensionRegistry.parseInstallLink('buckme://post?id=1'), isNull);
+      expect(ExtensionRegistry.parseInstallLink('buckme://extension'), isNull);
+      expect(
+          ExtensionRegistry.parseInstallLink(
+              'https://gitlab.com/alice/extensions'),
+          isNull);
+      expect(ExtensionRegistry.parseInstallLink(''), isNull);
+    });
   });
 
   group('listing', () {

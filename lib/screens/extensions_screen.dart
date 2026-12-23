@@ -6,6 +6,8 @@ import 'package:file_picker/file_picker.dart';
 
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/extensions/registry.dart';
+import 'package:buckme_savings/screens/marketplace_screen.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
@@ -37,6 +39,55 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
       _extensions = ExtensionManager.instance.installed;
       _loading = false;
     });
+  }
+
+  /// Installs from a pasted GitHub repo link or buckme://extension link.
+  /// The repo is added to the marketplace and, when it publishes a single
+  /// matching extension, the marketplace offers to install it.
+  Future<void> _installFromLink() async {
+    final controller = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: const Text('Install from link',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'GitHub repo link or buckme:// link',
+            helperText: 'https://github.com/owner/name\n'
+                'buckme://extension?repo=owner/name',
+            helperMaxLines: 2,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+            child: const Text('Open'),
+          ),
+        ],
+      ),
+    );
+    final value = controller.text.trim();
+    controller.dispose();
+    if (ok != true || !mounted || value.isEmpty) return;
+    final parsed = ExtensionRegistry.parseInstallLink(value);
+    if (parsed == null) {
+      AppToast.warning(
+          context, 'That is not a GitHub repo link or extension link');
+      return;
+    }
+    await Navigator.pushNamed(context, '/marketplace',
+        arguments:
+            MarketplaceRequest(repo: parsed.repo, extensionId: parsed.extensionId));
+    await _reload();
   }
 
   /// Installs the bundled sample extension through the same validated path
@@ -279,6 +330,12 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                 fontWeight: FontWeight.w800)),
         actions: [
           IconButton(
+            tooltip: 'Install from link',
+            onPressed: _installFromLink,
+            icon: const Icon(Icons.link_rounded,
+                color: AppTheme.textMuted, size: 22),
+          ),
+          IconButton(
             tooltip: 'Marketplace',
             onPressed: () async {
               await Navigator.pushNamed(context, '/marketplace');
@@ -357,6 +414,12 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
               label: const Text('Install the sample extension'),
               style: FilledButton.styleFrom(
                   backgroundColor: AppTheme.primary),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: _installFromLink,
+              icon: const Icon(Icons.link_rounded, size: 17),
+              label: const Text('Install from a GitHub link'),
             ),
           ],
         ),

@@ -114,6 +114,12 @@ assets (asset names encode `/` as `__`), and the marketplace lists releases
 from repos the user has added. No server of ours is involved, and nothing is
 hardcoded: the user chooses which repos to trust.
 
+Users can add a repo as `owner/name` or as a GitHub link
+(`https://github.com/owner/name`), or open a `buckme://extension` deep link
+(`?repo=owner/name`, `?url=<repo link>`, or `/owner/name`, with an optional
+`&id=<extension-id>`). The marketplace adds the repo, fetches its listings,
+and offers to install the single matching extension.
+
 ## Developer workflow
 
 ```

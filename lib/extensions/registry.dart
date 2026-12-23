@@ -66,6 +66,98 @@ class ExtensionRegistry {
     return 0;
   }
 
+  static final RegExp _repoPattern =
+      RegExp(r'^(?![-.])([\w-]+(?:\.[\w-]+)*)/([-.\w]+)$');
+
+  /// Normalizes a repo reference to `owner/name`. Accepts `owner/name` and
+  /// GitHub links such as `https://github.com/owner/name`,
+  /// `https://github.com/owner/name.git`, `.../releases` or `.../tree/main`.
+  /// Throws [ArgumentError] when it is not a GitHub repo.
+  static String normalizeRepo(String input) {
+    var value = input.trim();
+    if (value.isEmpty) {
+      throw ArgumentError(
+          'Use owner/name or a GitHub link, e.g. alice/buckme-extensions');
+    }
+    if (value.startsWith('buckme://')) {
+      final parsed = parseInstallLink(value);
+      if (parsed == null) {
+        throw ArgumentError('That is not a valid extension link');
+      }
+      return parsed.repo;
+    }
+    if (value.contains('://') ||
+        value.startsWith('github.com/') ||
+        value.startsWith('www.github.com/')) {
+      final uri = Uri.tryParse(
+          value.contains('://') ? value : 'https://$value');
+      if (uri == null ||
+          (uri.host != 'github.com' && uri.host != 'www.github.com')) {
+        throw ArgumentError(
+            'Use a GitHub repo link, e.g. https://github.com/alice/buckme-extensions');
+      }
+      final segments =
+          uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (segments.length < 2) {
+        throw ArgumentError(
+            'Use a GitHub repo link, e.g. https://github.com/alice/buckme-extensions');
+      }
+      var repo = segments[1];
+      if (repo.endsWith('.git')) {
+        repo = repo.substring(0, repo.length - 4);
+      }
+      value = '${segments[0]}/$repo';
+    }
+    // Two non-empty segments, no leading/trailing dot or dash, no dots-only
+    // segments (so `../etc` and `a/../b` cannot slip through).
+    if (!_repoPattern.hasMatch(value) ||
+        value.split('/').any((seg) => seg == '.' || seg == '..')) {
+      throw ArgumentError(
+          'Use owner/name or a GitHub repo link, e.g. alice/buckme-extensions');
+    }
+    return value;
+  }
+
+  /// Parses an install link into the repo and an optional extension id.
+  ///
+  /// Accepts:
+  /// - `buckme://extension?repo=owner/name`
+  /// - `buckme://extension?url=https://github.com/owner/name`
+  /// - `buckme://extension/owner/name`
+  /// - `https://github.com/owner/name` (or `owner/name`)
+  ///
+  /// An optional `id` query parameter selects one extension when the repo
+  /// publishes several. Returns null when the link is not valid.
+  static ({String repo, String? extensionId})? parseInstallLink(String input) {
+    final value = input.trim();
+    if (value.isEmpty) return null;
+    if (value.startsWith('buckme://')) {
+      final uri = Uri.tryParse(value);
+      if (uri == null || uri.host != 'extension') return null;
+      final id = (uri.queryParameters['id'] ?? '').trim();
+      var rawRepo = (uri.queryParameters['repo'] ??
+              uri.queryParameters['url'] ??
+              '')
+          .trim();
+      if (rawRepo.isEmpty) {
+        final segments =
+            uri.pathSegments.where((s) => s.isNotEmpty).toList();
+        if (segments.length >= 2) rawRepo = '${segments[0]}/${segments[1]}';
+      }
+      if (rawRepo.isEmpty) return null;
+      try {
+        return (repo: normalizeRepo(rawRepo), extensionId: id.isEmpty ? null : id);
+      } catch (_) {
+        return null;
+      }
+    }
+    try {
+      return (repo: normalizeRepo(value), extensionId: null);
+    } catch (_) {
+      return null;
+    }
+  }
+
   List<String> _repos = [];
   bool _loaded = false;
 
@@ -78,13 +170,7 @@ class ExtensionRegistry {
   }
 
   Future<void> addRepo(String ownerName) async {
-    final clean = ownerName.trim();
-    // Two non-empty segments, no leading/trailing dot or dash, no dots-only
-    // segments (so `../etc` and `a/../b` cannot slip through).
-    if (!RegExp(r'^(?![-.])([\w-]+(?:\.[\w-]+)*)/([-.\w]+)$').hasMatch(clean) ||
-        clean.split('/').any((seg) => seg == '.' || seg == '..')) {
-      throw ArgumentError('Use owner/name, e.g. alice/buckme-extensions');
-    }
+    final clean = normalizeRepo(ownerName);
     await repos();
     if (_repos.contains(clean)) return;
     _repos = [..._repos, clean];

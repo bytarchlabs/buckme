@@ -57,6 +57,14 @@
                 <data android:scheme="buckme" android:host="post"/>
                 <data android:scheme="buckme" android:host="story"/>
             </intent-filter>
+            <!-- Extension install links:
+                 buckme://extension?repo=owner/name -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="buckme" android:host="extension"/>
+            </intent-filter>
         </activity>
         <!-- Android 14+: WorkManager's foreground service needs a dataSync
              type for background downloads to show a notification and keep

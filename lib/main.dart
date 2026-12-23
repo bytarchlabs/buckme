@@ -333,9 +333,13 @@ class BuckMeApp extends StatelessWidget {
           case '/extensions':
             page = const ExtensionsScreen();
             break;
-          case '/marketplace':
-            page = const MarketplaceScreen();
+          case '/marketplace': {
+            final arg = settings.arguments;
+            page = MarketplaceScreen(
+              request: arg is MarketplaceRequest ? arg : null,
+            );
             break;
+          }
           case '/extension': {
             final id = settings.arguments is String
                 ? settings.arguments as String

@@ -6,13 +6,15 @@
 
 import 'package:flutter/widgets.dart';
 
+import 'package:buckme_savings/extensions/registry.dart';
 import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/models/social.dart';
+import 'package:buckme_savings/screens/marketplace_screen.dart';
 import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 
 /// The scheme every in-app link uses (`buckme://add`, `buckme://post`,
-/// `buckme://story`).
+/// `buckme://story`, `buckme://extension`).
 const String buckmeLinkScheme = 'buckme';
 
 /// Opens a buckme:// link on [navigator].
@@ -52,6 +54,20 @@ bool openBuckmeLink(
         'group': story.storyKey,
         'story': story.storyId,
       });
+      return true;
+    case 'extension':
+      // buckme://extension?repo=owner/name[&id=com.example.weather]
+      // (also accepts ?url=https://github.com/owner/name or /owner/name).
+      final parsed = ExtensionRegistry.parseInstallLink(link);
+      if (parsed == null) {
+        onUnavailable?.call('That extension link is not valid');
+        return false;
+      }
+      navigator.pushNamed('/marketplace',
+          arguments: MarketplaceRequest(
+            repo: parsed.repo,
+            extensionId: parsed.extensionId,
+          ));
       return true;
   }
   return false;

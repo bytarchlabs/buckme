@@ -103,6 +103,34 @@ Users add that repo in **Settings → Extensions → Marketplace** and install
 from the listing. The host validates the manifest and entrypoint, and refuses
 any release whose tag disagrees with its manifest.
 
+Pasting the full repo link (`https://github.com/owner/name`) works anywhere
+`owner/name` is accepted — in the marketplace's add-repo dialog and in
+**Settings → Extensions → Install from link**.
+
+## Installing from a link
+
+**Settings → Extensions** has an **Install from link** action that accepts a
+GitHub repo link or a `buckme://extension` deep link:
+
+```
+https://github.com/bytarchlabs/buckme-extensions
+buckme://extension?repo=bytarchlabs/buckme-extensions
+buckme://extension?url=https://github.com/bytarchlabs/buckme-extensions
+buckme://extension/bytarchlabs/buckme-extensions
+```
+
+If the repo publishes one extension, the marketplace offers to install it
+(a confirmation shows the version, publisher and permissions). If it
+publishes several, add `&id=<extension-id>` to pick one; otherwise the list
+is shown and you choose. The `buckme://extension` link is also registered as
+an Android intent, so tapping it from a browser, chat or `adb` opens the
+marketplace directly.
+
+```bash
+adb shell am start -a android.intent.action.VIEW \
+  -d "buckme://extension?repo=bytarchlabs/buckme-extensions"
+```
+
 ## Installing from files (no marketplace)
 
 **Settings → Extensions → Install** lets you pick `manifest.json` and the

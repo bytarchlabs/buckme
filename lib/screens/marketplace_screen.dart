@@ -2,14 +2,27 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:buckme_savings/extensions/manager.dart';
+import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/registry.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
+/// A request to open the marketplace on a repo, from a deep link or a
+/// pasted GitHub link. When the repo publishes a single matching extension,
+/// the marketplace offers to install it.
+class MarketplaceRequest {
+  const MarketplaceRequest({required this.repo, this.extensionId});
+
+  final String repo;
+  final String? extensionId;
+}
+
 /// The extension marketplace: browse releases from the configured GitHub
 /// repos, install or update an extension straight from a release.
 class MarketplaceScreen extends StatefulWidget {
-  const MarketplaceScreen({super.key});
+  const MarketplaceScreen({super.key, this.request});
+
+  final MarketplaceRequest? request;
 
   @override
   State<MarketplaceScreen> createState() => _MarketplaceScreenState();
@@ -26,7 +39,79 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   @override
   void initState() {
     super.initState();
-    _refresh();
+    _bootstrap();
+  }
+
+  Future<void> _bootstrap() async {
+    final req = widget.request;
+    if (req != null) {
+      try {
+        await ExtensionRegistry.instance.addRepo(req.repo);
+      } catch (_) {
+        // Invalid repo in the link: the current list still loads.
+      }
+    }
+    await _refresh();
+    if (req != null && mounted) {
+      await _offerRequestedInstall(req);
+    }
+  }
+
+  /// Offers to install the extension a deep link / pasted link points at.
+  /// If the repo publishes several extensions and the link names none, the
+  /// list is shown and the user picks one.
+  Future<void> _offerRequestedInstall(MarketplaceRequest req) async {
+    final candidates = _listings
+        .where((l) =>
+            l.repo == req.repo &&
+            (req.extensionId == null || l.manifest.id == req.extensionId))
+        .toList();
+    if (candidates.isEmpty) {
+      AppToast.warning(
+          context,
+          req.extensionId == null
+              ? 'No extensions found in ${req.repo}'
+              : '${req.extensionId} was not found in ${req.repo}');
+      return;
+    }
+    final ids = candidates.map((l) => l.manifest.id).toSet();
+    if (req.extensionId == null && ids.length > 1) {
+      AppToast.info(context, 'Choose an extension from ${req.repo} to install');
+      return;
+    }
+    // Listings are sorted newest first per extension id.
+    final listing = candidates.first;
+    final manifest = listing.manifest;
+    final permissions = manifest.permissions.isEmpty
+        ? 'No permissions'
+        : 'Permissions: ${manifest.permissions.map((p) => p.explanation).join(', ')}';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.card,
+        title: Text('Install ${manifest.name}?',
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        content: Text(
+          'v${manifest.version} by ${manifest.publisher}\n'
+          '${manifest.description}\n\n$permissions',
+          style: const TextStyle(color: AppTheme.textMuted, fontSize: 12.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+            child: const Text('Install'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      await _install(listing);
+    }
   }
 
   Future<void> _refresh() async {
@@ -63,8 +148,10 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
           controller: controller,
           autofocus: true,
           decoration: const InputDecoration(
-            hintText: 'owner/name',
-            helperText: 'e.g. alice/buckme-extensions. Public repos only.',
+            hintText: 'owner/name or GitHub link',
+            helperText:
+                'e.g. alice/buckme-extensions or https://github.com/alice/buckme-extensions',
+            helperMaxLines: 2,
           ),
         ),
         actions: [
