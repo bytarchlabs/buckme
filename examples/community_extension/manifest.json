@@ -1,0 +1,10 @@
+{
+  "id": "com.example.community",
+  "name": "Community",
+  "version": "1.0.0",
+  "description": "The app's community board as an extension: announcements, discussions and events shared with nearby BuckMe friends over the peer network.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["social"]
+}
