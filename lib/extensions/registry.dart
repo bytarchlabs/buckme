@@ -2,9 +2,9 @@
 //
 // Extensions are published as GitHub Releases. A release is tagged
 // `<extension-id>@<version>` (e.g. `com.example.weather@1.0.0`) and carries
-// the bundle as release assets: `manifest.json`, `integrity.json` and the
-// Dart source files under their bundle paths (slashes replaced by `__` in
-// the asset name, since release asset names cannot contain `/`).
+// the bundle as release assets: `manifest.json` and the Dart source files
+// under their bundle paths (slashes replaced by `__` in the asset name,
+// since release asset names cannot contain `/`).
 //
 // The registry is just a list of repos (owner/name) the user has added;
 // nothing is hardcoded and no server of ours is involved. Listing and
@@ -24,7 +24,6 @@ class RegistryListing {
     required this.repo,
     required this.tag,
     required this.assetUrls,
-    required this.integrity,
   });
 
   final ExtensionManifest manifest;
@@ -37,11 +36,6 @@ class RegistryListing {
 
   /// Asset name -> download URL.
   final Map<String, String> assetUrls;
-
-  /// Asset name -> SHA-256 declared by the publisher (empty when the
-  /// release has no integrity.json; the manager still requires one on
-  /// install, so such a listing fails cleanly).
-  final Map<String, String> integrity;
 }
 
 /// GitHub Releases-backed extension registry.
@@ -173,33 +167,19 @@ class ExtensionRegistry {
       // The tag must name this extension and version, so a release cannot
       // advertise a different id than the one users browse.
       if (tag != '${manifest.id}@${manifest.version}') continue;
-      var integrity = <String, String>{};
-      final integrityUrl = assets['integrity.json'];
-      if (integrityUrl != null) {
-        try {
-          final decodedIntegrity = jsonDecode(await _getText(c, integrityUrl));
-          if (decodedIntegrity is Map) {
-            integrity = decodedIntegrity.map((k, v) =>
-                MapEntry(pathForAsset(k.toString()), v.toString()));
-          }
-        } catch (_) {
-          // Missing or bad integrity.json: install will reject the bundle.
-        }
-      }
       out.add(RegistryListing(
         manifest: manifest,
         repo: repo,
         tag: tag,
         assetUrls: assets,
-        integrity: integrity,
       ));
     }
     return out;
   }
 
   /// Downloads every bundle asset for [listing] and returns the sources
-  /// (bundle path -> text) and the integrity map (bundle path -> hash).
-  Future<(Map<String, String>, Map<String, String>)> downloadBundle(
+  /// (bundle path -> text).
+  Future<Map<String, String>> downloadBundle(
     RegistryListing listing, {
     http.Client? client,
   }) async {
@@ -218,7 +198,7 @@ class ExtensionRegistry {
     } finally {
       if (client == null) c.close();
     }
-    return (sources, listing.integrity);
+    return sources;
   }
 
   Future<String> _getText(http.Client c, String url) async {
@@ -226,9 +206,12 @@ class ExtensionRegistry {
         .get(Uri.parse(url), headers: const {'Accept': 'application/octet-stream'})
         .timeout(const Duration(seconds: 20));
     if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
-    if (res.body.length > 2 * 1024 * 1024) {
+    if (res.bodyBytes.length > 2 * 1024 * 1024) {
       throw Exception('Asset is too large');
     }
-    return res.body;
+    // Decode as UTF-8 explicitly: http defaults to latin1 when the response
+    // has no charset (GitHub serves release assets as octet-stream), which
+    // corrupts non-ASCII characters in the source.
+    return utf8.decode(res.bodyBytes, allowMalformed: true);
   }
 }

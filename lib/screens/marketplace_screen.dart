@@ -102,11 +102,10 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     if (_installing) return;
     setState(() => _installing = true);
     try {
-      final (sources, integrity) =
+      final sources =
           await ExtensionRegistry.instance.downloadBundle(listing);
       final error =
-          await ExtensionManager.instance.install(
-              sources: sources, integrity: integrity);
+          await ExtensionManager.instance.install(sources: sources);
       if (!mounted) return;
       if (error != null) {
         AppToast.warning(context, error);

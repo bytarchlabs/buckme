@@ -10,18 +10,14 @@
 //   lib/main.dart          the entrypoint named in the manifest
 //   ...any other .dart or .json files the entrypoint imports
 //
-// `package` writes <out>/<extension-id>@<version>/ with the manifest, the
-// integrity map (SHA-256 per source file), and the source files named the
-// way the marketplace expects (slashes replaced by `__`). That folder is
-// what a publisher attaches to a GitHub Release.
+// `package` writes <out>/<extension-id>@<version>/ with the manifest and the
+// source files named the way the marketplace expects (slashes replaced by
+// `__`). That folder is what a publisher attaches to a GitHub Release.
 //
-// This is a real packager: it reads the actual files, hashes the actual
-// bytes, and refuses to package a bundle the host would reject.
+// This is a real packager: it reads the actual files and refuses to package
+// a bundle the host would reject.
 
-import 'dart:convert';
 import 'dart:io';
-
-import 'package:crypto/crypto.dart' as crypto;
 
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -120,12 +116,6 @@ Future<void> _package(List<String> args) async {
     }
     exit(1);
   }
-  // Integrity: SHA-256 of every source file (not the manifest itself).
-  final integrity = <String, String>{
-    for (final e in sources.entries)
-      if (e.key != 'manifest.json')
-        e.key: crypto.sha256.convert(utf8.encode(e.value)).toString(),
-  };
   final target = outDir ?? 'build/extensions';
   final releaseDir = Directory(
       '$target/${parsed.id}@${parsed.version}');
@@ -133,11 +123,6 @@ Future<void> _package(List<String> args) async {
   // manifest.json keeps its own name; sources use the marketplace encoding.
   await File('${releaseDir.path}/manifest.json')
       .writeAsString(manifest);
-  await File('${releaseDir.path}/integrity.json')
-      .writeAsString(const JsonEncoder.withIndent('  ').convert({
-    for (final e in integrity.entries)
-      ExtensionRegistryAsset.encode(e.key): e.value,
-  }));
   for (final e in sources.entries) {
     if (e.key == 'manifest.json') continue;
     await File('${releaseDir.path}/${ExtensionRegistryAsset.encode(e.key)}')

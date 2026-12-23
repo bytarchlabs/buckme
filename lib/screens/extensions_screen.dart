@@ -1,10 +1,8 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:file_picker/file_picker.dart';
-import 'package:crypto/crypto.dart' as crypto;
 
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -55,11 +53,6 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
       };
       final error = await ExtensionManager.instance.install(
         sources: sources,
-        integrity: {
-          for (final e in sources.entries)
-            if (e.key != 'manifest.json')
-              e.key: crypto.sha256.convert(utf8.encode(e.value)).toString(),
-        },
       );
       if (!mounted) return;
       if (error != null) {
@@ -90,15 +83,12 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
       );
       if (result == null || result.files.isEmpty) return;
       final sources = <String, String>{};
-      final integrity = <String, String>{};
       for (final f in result.files) {
         final path = f.path;
         if (path == null) continue;
-        final content = await Future<String?>(
-            () async => await _readFile(path));
+        final content = await _readFile(path);
         if (content == null) continue;
         sources[f.name] = content;
-        integrity[f.name] = _sha256(content);
       }
       if (!sources.containsKey('manifest.json')) {
         if (mounted) {
@@ -109,7 +99,6 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
       }
       final error = await ExtensionManager.instance.install(
         sources: sources,
-        integrity: integrity,
       );
       if (!mounted) return;
       if (error != null) {
@@ -132,9 +121,6 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
       return null;
     }
   }
-
-  String _sha256(String content) =>
-      crypto.sha256.convert(utf8.encode(content)).toString();
 
   Future<void> _toggle(InstalledExtension ext) async {
     await ExtensionManager.instance.setEnabled(

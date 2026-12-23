@@ -28,12 +28,13 @@ const _manifest = '''
 }
 ''';
 
-/// An HTTP client that answers from a fixed map of URL -> body, and records
-/// the URLs it was asked for.
+/// An HTTP client that answers from a fixed map of URL -> body (a String is
+/// UTF-8 encoded; a List<int> is returned as raw bytes), and records the
+/// URLs it was asked for.
 class StubClient implements http.Client {
   StubClient(this.responses);
 
-  final Map<String, String> responses;
+  final Map<String, Object> responses;
   final List<String> requested = [];
 
   @override
@@ -41,7 +42,11 @@ class StubClient implements http.Client {
     requested.add(url.toString());
     final body = responses[url.toString()];
     if (body == null) return http.Response('not found', 404);
-    return http.Response(body, 200);
+    if (body is List<int>) {
+      return http.Response.bytes(body, 200,
+          headers: const {'content-type': 'application/octet-stream'});
+    }
+    return http.Response(body as String, 200);
   }
 
   @override
@@ -111,7 +116,7 @@ void main() {
       }
     });
 
-    test('a valid release becomes a listing with its integrity', () async {
+    test('a valid release becomes a listing', () async {
       await ExtensionRegistry.instance.addRepo('alice/extensions');
       final client = StubClient({
         'https://api.github.com/repos/alice/extensions/releases?per_page=100':
@@ -120,21 +125,17 @@ void main() {
             tag: 'com.example.weather@1.0.0',
             assets: {
               'manifest.json': _manifest,
-              'integrity.json': jsonEncode({'lib__main.dart': 'abc123'}),
               'lib__main.dart': 'Widget build(c) => SizedBox();',
             },
           ),
         ]),
         'https://example.com/manifest.json': _manifest,
-        'https://example.com/integrity.json':
-            jsonEncode({'lib__main.dart': 'abc123'}),
       });
       final (listings, errors) =
           await ExtensionRegistry.instance.fetchListings(client: client);
       expect(errors, isEmpty);
       expect(listings.length, 1);
       expect(listings.first.manifest.id, 'com.example.weather');
-      expect(listings.first.integrity, {'lib/main.dart': 'abc123'});
     });
 
     test('a release whose tag disagrees with the manifest is skipped', () async {
@@ -278,17 +279,37 @@ void main() {
           'manifest.json': 'https://example.com/manifest.json',
           'lib__main.dart': 'https://example.com/lib__main.dart',
         },
-        integrity: {'lib/main.dart': 'abc123'},
       );
       final client = StubClient({
         'https://example.com/manifest.json': _manifest,
         'https://example.com/lib__main.dart': 'Widget build(c) => SizedBox();',
       });
-      final (sources, integrity) =
-          await ExtensionRegistry.instance.downloadBundle(listing,
-              client: client);
+      final sources = await ExtensionRegistry.instance
+          .downloadBundle(listing, client: client);
       expect(sources.keys, containsAll(['manifest.json', 'lib/main.dart']));
-      expect(integrity, {'lib/main.dart': 'abc123'});
+      expect(sources['lib/main.dart'],
+          'Widget build(c) => SizedBox();');
+    });
+
+    test('bundle sources are decoded as UTF-8 even without a charset', () async {
+      await ExtensionRegistry.instance.addRepo('alice/extensions');
+      final listing = RegistryListing(
+        manifest: ExtensionManifest.parse(_manifest).$1!,
+        repo: 'alice/extensions',
+        tag: 'com.example.weather@1.0.0',
+        assetUrls: {
+          'manifest.json': 'https://example.com/manifest.json',
+          'lib__main.dart': 'https://example.com/lib__main.dart',
+        },
+      );
+      const source = "Widget build(c) => Text('21°');";
+      final client = StubClient({
+        'https://example.com/manifest.json': utf8.encode(_manifest),
+        'https://example.com/lib__main.dart': utf8.encode(source),
+      });
+      final sources = await ExtensionRegistry.instance
+          .downloadBundle(listing, client: client);
+      expect(sources['lib/main.dart'], source);
     });
 
     test('asset name encoding round-trips', () {

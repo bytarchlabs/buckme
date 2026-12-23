@@ -95,16 +95,15 @@ dart run tool/extension_cli.dart package examples/weather_extension
 ```
 
 `package` writes `build/extensions/<id>@<version>/` containing
-`manifest.json`, `integrity.json` (SHA-256 per source file) and the source
-files with `/` encoded as `__` in the asset names. Attach that folder as the
-assets of a GitHub release tagged `<id>@<version>` (for example
-`com.example.weather@1.0.0`) in a public repo.
+`manifest.json` and the source files with `/` encoded as `__` in the asset
+names. Attach that folder as the assets of a GitHub release tagged
+`<id>@<version>` (for example `com.example.weather@1.0.0`) in a public repo.
 
 Users add that repo in **Settings → Extensions → Marketplace** and install
-from the listing. The host refuses any bundle whose files do not match the
-integrity list, and any release whose tag disagrees with its manifest.
+from the listing. The host validates the manifest and entrypoint, and refuses
+any release whose tag disagrees with its manifest.
 
 ## Installing from files (no marketplace)
 
 **Settings → Extensions → Install** lets you pick `manifest.json` and the
-`.dart` files together. Same validation and integrity checks apply.
+`.dart` files together. Same manifest and entrypoint validation applies.

@@ -3,13 +3,12 @@
 //
 // The manifest is the security contract (what the extension is and what it
 // may touch), the host API is the enforcement point (every call checks the
-// grant), and the manager is the lifecycle (install with integrity checks,
-// enable, disable, uninstall). The interpreted rendering itself needs a
-// device; CI covers the contract that surrounds it.
+// grant), and the manager is the lifecycle (install, enable, disable,
+// uninstall). The interpreted rendering itself needs a device; CI covers the
+// contract that surrounds it.
 
 import 'dart:convert';
 
-import 'package:crypto/crypto.dart' as crypto;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,9 +31,6 @@ const _validManifest = '''
   "permissions": ["network", "notifications"]
 }
 ''';
-
-String sha256Of(String content) =>
-    crypto.sha256.convert(utf8.encode(content)).toString();
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -209,12 +205,8 @@ void main() {
 
     test('a complete bundle installs and lists', () async {
       final sources = bundle();
-      final error = await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries) e.key: sha256Of(e.value),
-        },
-      );
+      final error =
+          await ExtensionManager.instance.install(sources: sources);
       expect(error, isNull);
       final ext = ExtensionManager.instance.byId('com.example.weather');
       expect(ext, isNotNull);
@@ -223,53 +215,36 @@ void main() {
     });
 
     test('a bundle without a manifest is rejected', () async {
-      final error = await ExtensionManager.instance.install(
-          sources: {'lib/main.dart': 'x'}, integrity: {});
+      final error = await ExtensionManager.instance
+          .install(sources: {'lib/main.dart': 'x'});
       expect(error, contains('manifest'));
     });
 
     test('a bundle whose entrypoint is missing is rejected', () async {
       final sources = bundle();
       sources.remove('lib/main.dart');
-      final error = await ExtensionManager.instance.install(
-          sources: sources,
-          integrity: {'manifest.json': sha256Of(_validManifest)});
+      final error =
+          await ExtensionManager.instance.install(sources: sources);
       expect(error, contains('entrypoint'));
     });
 
-    test('a file not in the integrity list is rejected', () async {
+    test('extra source files are stored with the bundle', () async {
       final sources = bundle();
-      sources['lib/sneak.dart'] = 'void x() {}';
-      final error = await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries)
-            if (e.key != 'lib/sneak.dart') e.key: sha256Of(e.value),
-        },
-      );
-      expect(error, contains('integrity list'));
-    });
-
-    test('a file whose hash does not match is rejected', () async {
-      final sources = bundle();
-      final error = await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries) e.key: sha256Of('tampered'),
-        },
-      );
-      expect(error, contains('does not match'));
+      sources['lib/helper.dart'] = 'int helper() => 1;';
+      final error =
+          await ExtensionManager.instance.install(sources: sources);
+      expect(error, isNull);
+      expect(
+          ExtensionManager.instance
+              .byId('com.example.weather')!
+              .sources['lib/helper.dart'],
+          'int helper() => 1;');
     });
 
     test('disable then enable flips the record, uninstall removes it',
         () async {
       final sources = bundle();
-      await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries) e.key: sha256Of(e.value),
-        },
-      );
+      await ExtensionManager.instance.install(sources: sources);
       await ExtensionManager.instance.setEnabled('com.example.weather', false);
       expect(
           ExtensionManager.instance.byId('com.example.weather')!.enabled,
@@ -284,19 +259,10 @@ void main() {
 
     test('reinstalling the same id replaces the record (an update)', () async {
       final sources = bundle();
-      await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries) e.key: sha256Of(e.value),
-        },
-      );
+      await ExtensionManager.instance.install(sources: sources);
       final updated = bundle(entry: '// v2');
-      final error = await ExtensionManager.instance.install(
-        sources: updated,
-        integrity: {
-          for (final e in updated.entries) e.key: sha256Of(e.value),
-        },
-      );
+      final error =
+          await ExtensionManager.instance.install(sources: updated);
       expect(error, isNull);
       expect(ExtensionManager.instance.installed.length, 1);
       expect(
@@ -307,12 +273,7 @@ void main() {
 
     test('records persist across a manager reload', () async {
       final sources = bundle();
-      await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries) e.key: sha256Of(e.value),
-        },
-      );
+      await ExtensionManager.instance.install(sources: sources);
       await ExtensionManager.instance.reload();
       expect(ExtensionManager.instance.byId('com.example.weather'), isNotNull);
     });
@@ -320,12 +281,7 @@ void main() {
     test('revoking a permission removes it from the effective grants',
         () async {
       final sources = bundle();
-      await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries) e.key: sha256Of(e.value),
-        },
-      );
+      await ExtensionManager.instance.install(sources: sources);
       // The manifest grants network and notifications.
       expect(
           ExtensionManager.instance
@@ -353,12 +309,7 @@ void main() {
 
     test('revoking a permission the extension never had is a no-op', () async {
       final sources = bundle();
-      await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries) e.key: sha256Of(e.value),
-        },
-      );
+      await ExtensionManager.instance.install(sources: sources);
       expect(
           await ExtensionManager.instance.revokePermission(
               'com.example.weather', ExtensionPermission.storage),
@@ -367,12 +318,7 @@ void main() {
 
     test('revocations persist across a reload', () async {
       final sources = bundle();
-      await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries) e.key: sha256Of(e.value),
-        },
-      );
+      await ExtensionManager.instance.install(sources: sources);
       await ExtensionManager.instance.revokePermission(
           'com.example.weather', ExtensionPermission.network);
       await ExtensionManager.instance.reload();
@@ -385,22 +331,12 @@ void main() {
 
     test('uninstalling clears the revocations', () async {
       final sources = bundle();
-      await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries) e.key: sha256Of(e.value),
-        },
-      );
+      await ExtensionManager.instance.install(sources: sources);
       await ExtensionManager.instance.revokePermission(
           'com.example.weather', ExtensionPermission.network);
       await ExtensionManager.instance.uninstall('com.example.weather');
       // Reinstalling starts with a clean grant set.
-      await ExtensionManager.instance.install(
-        sources: sources,
-        integrity: {
-          for (final e in sources.entries) e.key: sha256Of(e.value),
-        },
-      );
+      await ExtensionManager.instance.install(sources: sources);
       expect(
           ExtensionManager.instance
               .grantsForSync('com.example.weather')

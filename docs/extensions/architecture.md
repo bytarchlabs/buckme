@@ -77,26 +77,25 @@ What extensions can never reach: the app's private keys, the peer identity,
 tokens, the raw SQLite database, other extensions' storage. Extension
 storage is namespaced under the extension id inside shared_preferences.
 
-## Install integrity
+## Install validation
 
-A bundle is a set of source files plus an integrity map (SHA-256 per file).
-At install, the host requires:
+A bundle is a set of source files plus a manifest. At install, the host
+requires:
 
-- Every file in the bundle is listed in the integrity map (nothing sneaks
-  in unsigned).
-- Every integrity entry matches the actual file hash (nothing was swapped
-  after publishing).
-- The entrypoint named in the manifest exists and declares a top-level
-  `build(BuildContext)`.
+- A valid manifest (id, version, entrypoint path, API version, known
+  permissions).
+- The entrypoint named in the manifest exists.
 
 A release whose tag disagrees with its manifest id/version is not listed in
-the marketplace at all.
+the marketplace at all. Extensions are trusted source code: the user chooses
+which repos and bundles to install, and the permission grants still apply
+after install.
 
 ## Data flow
 
 ```
-extension bundle (manifest.json + .dart files + integrity.json)
-        │ install: validate manifest, verify hashes
+extension bundle (manifest.json + .dart files)
+        │ install: validate manifest and entrypoint
         ▼
 ExtensionManager (shared_preferences: manifest, sources, enabled, revocations)
         │ open: resolve relative imports inside the bundle
@@ -110,11 +109,10 @@ ExtensionScreen (hosts the widget; errors become an error card, never a crash)
 ## Marketplace
 
 Extensions are published as GitHub Releases in public repos. A release is
-tagged `<id>@<version>`, carries `manifest.json`, `integrity.json` and the
-sources as release assets (asset names encode `/` as `__`), and the
-marketplace lists releases from repos the user has added. No server of ours
-is involved, and nothing is hardcoded: the user chooses which repos to
-trust.
+tagged `<id>@<version>`, carries `manifest.json` and the sources as release
+assets (asset names encode `/` as `__`), and the marketplace lists releases
+from repos the user has added. No server of ours is involved, and nothing is
+hardcoded: the user chooses which repos to trust.
 
 ## Developer workflow
 
@@ -131,9 +129,8 @@ dart run tool/extension_cli.dart package my_extension
 # attach build/extensions/<id>@<version>/ as the assets of a GitHub release
 ```
 
-The packager hashes the real files and runs the same structural checks the
-host applies at install time, so a bundle that packages cleanly installs
-cleanly.
+The packager runs the same structural checks the host applies at install
+time, so a bundle that packages cleanly installs cleanly.
 
 ## Known limitations (summary)
 

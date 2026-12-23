@@ -1,15 +1,13 @@
 // Installed extension records and the manager.
 //
-// The manager owns the lifecycle: install (validate manifest, verify the
-// SHA-256 of every source file against the bundle's integrity list, store),
-// enable/disable (the UI simply stops rendering a disabled extension),
-// uninstall (drop the record and the files), and revoking permissions
+// The manager owns the lifecycle: install (validate the manifest and the
+// entrypoint, store), enable/disable (the UI simply stops rendering a
+// disabled extension), uninstall (drop the record), and revoking permissions
 // (dropping grants the extension no longer has).
 
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart' as crypto;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -129,12 +127,11 @@ class ExtensionManager {
     );
   }
 
-  /// Validates and installs a bundle. [integrity] maps path -> SHA-256 of
-  /// the source; every file must match, and a bundle whose entrypoint is
-  /// missing is rejected. Returns an error string on rejection.
+  /// Validates and installs a bundle. A bundle whose manifest is invalid or
+  /// whose entrypoint is missing is rejected. Returns an error string on
+  /// rejection.
   Future<String?> install({
     required Map<String, String> sources,
-    required Map<String, String> integrity,
   }) async {
     await _ensureLoaded();
     final manifestRaw = sources['manifest.json'];
@@ -143,26 +140,6 @@ class ExtensionManager {
     if (manifest == null) return error;
     if (sources[manifest.entrypoint] == null) {
       return 'The entrypoint ${manifest.entrypoint} is missing';
-    }
-    // Integrity: every declared file must hash to what the publisher said.
-    for (final entry in integrity.entries) {
-      final source = sources[entry.key];
-      if (source == null) {
-        return 'Integrity list names a file that is not in the bundle '
-            '(${entry.key})';
-      }
-      final actual = crypto.sha256.convert(utf8.encode(source)).toString();
-      if (actual != entry.value) {
-        return 'File ${entry.key} does not match its published hash '
-            '(computed $actual, published ${entry.value})';
-      }
-    }
-    // Every source file must be declared, so nothing sneaks in unsigned.
-    for (final path in sources.keys) {
-      if (path == 'manifest.json') continue;
-      if (!integrity.containsKey(path)) {
-        return 'File $path is not in the integrity list';
-      }
     }
     // Replace an existing install (an update), else add.
     _installed.removeWhere((e) => e.manifest.id == manifest.id);
@@ -247,6 +224,6 @@ class ExtensionManager {
       sources[f.path.split(Platform.pathSeparator).last] =
           await f.readAsString();
     }
-    return install(sources: sources, integrity: {});
+    return install(sources: sources);
   }
 }
