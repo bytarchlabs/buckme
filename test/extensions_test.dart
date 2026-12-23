@@ -213,12 +213,18 @@ Widget build(BuildContext context) {
       };
       await tester.pumpWidget(MaterialApp(
         home: Builder(builder: (context) {
-          final widget = ExtensionRuntime.instance.build(
-            manifest: manifest,
-            sources: sources,
-            grants: const ExtensionGrants({}),
-            context: context,
-          );
+          final Widget widget;
+          try {
+            widget = ExtensionRuntime.instance.build(
+              manifest: manifest,
+              sources: sources,
+              grants: const ExtensionGrants({}),
+              context: context,
+            );
+          } catch (e) {
+            throw StateError('build failed: $e\n'
+                '${ExtensionLog.instance.forExtension(manifest.id).join('\n')}');
+          }
           return Scaffold(body: widget);
         }),
       ));
@@ -244,12 +250,18 @@ Widget build(BuildContext context) {
       };
       await tester.pumpWidget(MaterialApp(
         home: Builder(builder: (context) {
-          final widget = ExtensionRuntime.instance.build(
-            manifest: manifest,
-            sources: sources,
-            grants: ExtensionGrants(manifest.permissions.toSet()),
-            context: context,
-          );
+          final Widget widget;
+          try {
+            widget = ExtensionRuntime.instance.build(
+              manifest: manifest,
+              sources: sources,
+              grants: ExtensionGrants(manifest.permissions.toSet()),
+              context: context,
+            );
+          } catch (e) {
+            throw StateError('build failed: $e\n'
+                '${ExtensionLog.instance.forExtension(manifest.id).join('\n')}');
+          }
           return Scaffold(body: widget);
         }),
       ));
