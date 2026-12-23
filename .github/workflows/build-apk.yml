@@ -12,6 +12,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  actions: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -100,4 +104,48 @@ jobs:
         with:
           name: buckme-savings-apk
           path: build/app/outputs/flutter-apk/app-release.apk
-          retention-days: 30
+          retention-days: 7
+
+      - name: Clean up old artifacts and runs
+        # Storage housekeeping on main pushes: keep the APK from this run plus
+        # the previous one, and only the newest completed runs (their logs).
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          KEEP_OTHER_ARTIFACTS: "1"
+          KEEP_COMPLETED_RUNS: "20"
+        run: |
+          set -euo pipefail
+
+          # Artifacts, newest first: always keep this run's artifact plus the
+          # newest KEEP_OTHER_ARTIFACTS from other runs; delete the rest.
+          gh api --paginate "repos/$REPO/actions/artifacts?per_page=100" \
+            --jq '.artifacts[] | [.id, .workflow_run.id, .created_at] | @tsv' \
+            | sort -k3,3r \
+            | awk -v cur="$RUN_ID" -v keep="$KEEP_OTHER_ARTIFACTS" '
+                $2 == cur { next }
+                kept < keep { kept++; next }
+                { print $1 }
+              ' \
+            | while read -r id; do
+                echo "Deleting artifact $id"
+                gh api -X DELETE "repos/$REPO/actions/artifacts/$id" >/dev/null || true
+              done
+
+          # Completed runs: keep the newest KEEP_COMPLETED_RUNS (the current
+          # run is still in progress and never listed as completed); delete
+          # older ones and their logs.
+          gh api --paginate "repos/$REPO/actions/workflows/build-apk.yml/runs?per_page=100" \
+            --jq '.workflow_runs[] | select(.status == "completed") | [.id, .created_at] | @tsv' \
+            | sort -k2,2r \
+            | awk -v keep="$KEEP_COMPLETED_RUNS" '
+                kept < keep { kept++; next }
+                { print $1 }
+              ' \
+            | while read -r id; do
+                echo "Deleting run $id"
+                gh api -X DELETE "repos/$REPO/actions/runs/$id" >/dev/null || true
+              done
