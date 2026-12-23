@@ -1,12 +1,12 @@
-// Community, the app's community board rebuilt as an extension.
+// Community, the community board rebuilt as an extension.
 //
-// This is the UI of `lib/screens/community_screen.dart` re-created in
-// interpreted Dart, wired to the real community board through the host's
-// `social` surface: posts and events are read with `hostCommunityPosts` /
-// `hostCommunityEvents`, written with `hostPostCommunityPost` /
-// `hostPostCommunityEvent`, and removed with `hostRemoveCommunityPost` /
-// `hostRemoveCommunityEvent`. What an extension posts is broadcast to
-// friends exactly like the app's own screen does.
+// This UI was formerly the app's built-in community screen and now lives
+// only here, in interpreted Dart, wired to the real community board through
+// the host's `social` surface: posts and events are read with
+// `hostCommunityPosts` / `hostCommunityEvents`, written with
+// `hostPostCommunityPost` / `hostPostCommunityEvent`, and removed with
+// `hostRemoveCommunityPost` / `hostRemoveCommunityEvent`. What an extension
+// posts is broadcast to friends exactly like the host does.
 //
 // AppTheme is not bridged, so the app colors are inlined as constants.
 

@@ -422,13 +422,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => Navigator.pushNamed(context, '/ask-buck'),
             ),
             _Tile(
-              icon: Icons.auto_awesome,
-              title: 'AI Tools',
-              subtitle: 'Coach, budget snap, smart receipts',
-              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-              onTap: () => Navigator.pushNamed(context, '/ai-tools'),
-            ),
-            _Tile(
               icon: Icons.lightbulb_outline,
               title: 'AI tips',
               subtitle: 'Daily money tips written by your local model',

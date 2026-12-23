@@ -1,9 +1,11 @@
 # AI Tools (extension)
 
-The app's AI extras screen (`lib/screens/ai_tools_screen.dart`) rebuilt as a
-BuckMe extension: the same three cards — Savings coach, Budget Snap, smart
-receipt parsing — with the same layout and colors, rendered by the
-extension interpreter.
+AI extras built as a BuckMe extension: three cards — Savings coach, Budget
+Snap, smart receipt parsing — with the same layout and colors as the rest of
+the app, rendered by the extension interpreter.
+
+The AI Tools UI now lives only here — the host app no longer ships a built-in
+AI Tools screen. Install this extension from the Marketplace to get it.
 
 The coach and the receipt parse are **real**: they call `hostAiChat`, which
 runs the prompt through the user's selected local chat model. This is the

@@ -39,14 +39,12 @@ import 'package:buckme_savings/screens/goals_plus_screen.dart';
 import 'package:buckme_savings/screens/budget_screen.dart';
 import 'package:buckme_savings/screens/kiddo_screen.dart';
 import 'package:buckme_savings/screens/ask_buck_screen.dart';
-import 'package:buckme_savings/screens/ai_tools_screen.dart';
 import 'package:buckme_savings/screens/model_management_screen.dart';
 import 'package:buckme_savings/screens/chat_model_screen.dart';
 import 'package:buckme_savings/screens/tips_screen.dart';
 import 'package:buckme_savings/screens/friends_screen.dart';
 import 'package:buckme_savings/screens/price_compare_screen.dart';
 import 'package:buckme_savings/screens/errands_screen.dart';
-import 'package:buckme_savings/screens/community_screen.dart';
 import 'package:buckme_savings/screens/help_screen.dart';
 import 'package:buckme_savings/screens/safety_screen.dart';
 import 'package:buckme_savings/screens/extensions_screen.dart';
@@ -301,9 +299,6 @@ class BuckMeApp extends StatelessWidget {
           case '/ask-buck':
             page = const AskBuckScreen();
             break;
-          case '/ai-tools':
-            page = const AiToolsScreen();
-            break;
           case '/models':
             page = const ModelManagementScreen();
             break;
@@ -327,9 +322,6 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/errands':
             page = const ErrandsScreen();
-            break;
-          case '/community':
-            page = const CommunityScreen();
             break;
           case '/help':
             page = const HelpScreen();

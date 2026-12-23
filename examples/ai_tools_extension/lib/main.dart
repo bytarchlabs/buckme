@@ -1,10 +1,8 @@
-// AI Tools, the app's AI extras screen rebuilt as an extension.
+// AI Tools, the AI extras screen rebuilt as an extension.
 //
-// This is the UI of `lib/screens/ai_tools_screen.dart` (Savings coach,
-// Budget Snap, smart receipt parsing) re-created in interpreted Dart. It
-// renders the same three cards with the same layout and colors. The coach
-// and the receipt parse are real: they run through the host's `hostAiChat`,
-// which asks the user's local chat model (the `ai` permission).
+// Savings coach, Budget Snap and smart receipt parsing re-created in
+// interpreted Dart. This UI lives only here now: it is not part of the
+// host app's screens.
 //
 // What is different from the app screen:
 // - no ImagePicker / OCR: the "snap" and "parse" actions use sample text

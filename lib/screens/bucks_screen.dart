@@ -110,14 +110,6 @@ class BucksScreen extends StatelessWidget {
             _FriendsCard(onTap: () => Navigator.pushNamed(context, '/friends')),
             const _SectionHeader('Together'),
             _ToolCard(
-              icon: Icons.groups_outlined,
-              color: AppTheme.primary,
-              title: 'Community board',
-              subtitle: 'Posts and events with nearby BuckMe friends',
-              onTap: () => Navigator.pushNamed(context, '/community'),
-            ),
-            const SizedBox(height: 10),
-            _ToolCard(
               icon: Icons.volunteer_activism_outlined,
               color: AppTheme.savings,
               title: 'Help requests',

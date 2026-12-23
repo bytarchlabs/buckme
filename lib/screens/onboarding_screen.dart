@@ -372,12 +372,6 @@ class _AiFeaturesPage extends StatelessWidget {
                 'you want, then update your balance.',
           ),
           _FeatureRow(
-            icon: Icons.lightbulb_outline,
-            title: 'AI Tools',
-            body: 'Weekly coach, budget snap and receipt parsing — all use your '
-                'chosen local model when available.',
-          ),
-          _FeatureRow(
             icon: Icons.mic_none,
             title: 'Voice input',
             body: 'Tap the mic in Ask BuckMe. Whistle transcribes offline after '

@@ -516,7 +516,8 @@ class FeedService {
         authorName: author.name,
         authorHandle: author.handle,
         badge: p.announcement ? 'Announcement' : '',
-        route: '/community',
+        route: '/extension',
+        routeArgs: 'com.example.community',
         mine: author.mine,
       ));
     }
