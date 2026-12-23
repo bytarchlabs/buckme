@@ -200,6 +200,11 @@ class ExtensionRegistry {
   Future<void> removeRepo(String ownerName) async {
     await repos();
     _repos = _repos.where((r) => r != ownerName).toList();
+    // The official registry always comes back: it is the default catalog,
+    // not a user choice, so removing it is a no-op for the next read.
+    if (!_repos.contains(officialRegistryRepo)) {
+      _repos = [..._repos, officialRegistryRepo];
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_reposKey, _repos);
   }
