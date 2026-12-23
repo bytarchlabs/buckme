@@ -309,6 +309,41 @@ Widget build(BuildContext context) {
       expect(find.text('Clear'), findsOneWidget);
       expect(find.text('0°'), findsOneWidget);
     });
+
+    testWidgets('the Community example renders its empty board',
+        (tester) async {
+      final manifestRaw =
+          File('examples/community_extension/manifest.json').readAsStringSync();
+      final manifest = ExtensionManifest.parse(manifestRaw).$1!;
+      final sources = <String, String>{
+        'manifest.json': manifestRaw,
+        'lib/main.dart': File('examples/community_extension/lib/main.dart')
+            .readAsStringSync(),
+        'lib/ext_api.dart': File('examples/community_extension/lib/ext_api.dart')
+            .readAsStringSync(),
+      };
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(builder: (context) {
+          final Widget widget;
+          try {
+            widget = ExtensionRuntime.instance.build(
+              manifest: manifest,
+              sources: sources,
+              grants: ExtensionGrants(manifest.permissions.toSet()),
+              context: context,
+            );
+          } catch (e) {
+            throw StateError('build failed: $e\n'
+                '${ExtensionLog.instance.forExtension(manifest.id).join('\n')}');
+          }
+          return Scaffold(body: widget);
+        }),
+      ));
+      await tester.pump();
+      expect(find.text('Community'), findsOneWidget);
+      expect(find.text('No posts yet'), findsOneWidget);
+      expect(find.text('Write the first post'), findsOneWidget);
+    });
   });
 
   group('host api permissions', () {
