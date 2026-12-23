@@ -52,6 +52,8 @@ import 'package:buckme_savings/screens/safety_screen.dart';
 import 'package:buckme_savings/screens/extensions_screen.dart';
 import 'package:buckme_savings/screens/extension_screen.dart';
 import 'package:buckme_savings/screens/marketplace_screen.dart';
+import 'package:buckme_savings/extensions/runtime.dart';
+import 'package:buckme_savings/services/extension_update_service.dart';
 import 'package:buckme_savings/screens/carpool_screen.dart';
 import 'package:buckme_savings/screens/bulk_pool_screen.dart';
 import 'package:buckme_savings/screens/no_spend_screen.dart';
@@ -148,6 +150,11 @@ Future<void> main() async {
   // Keep the offline road map downloaded and updated in the background
   // whenever the phone has internet; notifications report the progress.
   unawaited(RoadMapSync.instance.start());
+  // Install extension updates in the background (immediately when stale,
+  // then every 6 hours while the app runs).
+  unawaited(ExtensionUpdateService.instance.start());
+  // Warm the extension interpreter off the first frame.
+  unawaited(ExtensionRuntime.instance.warmup());
   runApp(const BuckMeApp());
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(UpdateService.instance.autoCheckAndInstall(appNavigatorKey));

@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/screens/atm_screen.dart';
 import 'package:buckme_savings/screens/bucks_screen.dart';
+import 'package:buckme_savings/screens/extensions_screen.dart';
 import 'package:buckme_savings/screens/feed_screen.dart';
 import 'package:buckme_savings/screens/friends_screen.dart';
 import 'package:buckme_savings/screens/profile_screen.dart';
@@ -26,8 +27,9 @@ class _HomeScreenState extends State<HomeScreen> {
   static const int _feedTab = 0;
   static const int _mapTab = 1;
   static const int _bucksTab = 2;
-  static const int _friendsTab = 3;
-  static const int _profileTab = 4;
+  static const int _extensionsTab = 3;
+  static const int _friendsTab = 4;
+  static const int _profileTab = 5;
 
   int _index = _feedTab;
   final Map<int, Widget> _pages = {};
@@ -76,6 +78,8 @@ class _HomeScreenState extends State<HomeScreen> {
           return const BucksScreen();
         case _friendsTab:
           return const FriendsScreen(embedded: true);
+        case _extensionsTab:
+          return const ExtensionsScreen(embedded: true);
         case _profileTab:
           return ProfileScreen(
             onOpenBucks: () => _select(_bucksTab),
@@ -98,7 +102,7 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: AppTheme.bg,
       body: IndexedStack(
         index: _index,
-        children: List.generate(5, (i) {
+        children: List.generate(6, (i) {
           if (i != _index && !_pages.containsKey(i)) {
             return const SizedBox.shrink();
           }
@@ -179,6 +183,13 @@ class _HomeScreenState extends State<HomeScreen> {
                     ? Icons.group_rounded
                     : Icons.group_outlined,
                 dot: _friendsBadge > 0,
+              ),
+              _navItem(
+                tab: _extensionsTab,
+                tooltip: 'Extensions',
+                icon: _index == _extensionsTab
+                    ? Icons.extension_rounded
+                    : Icons.extension_outlined,
               ),
               _navItem(
                 tab: _profileTab,

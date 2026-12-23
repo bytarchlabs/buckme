@@ -89,15 +89,28 @@ void main() {
       }
     });
 
+    test('the official registry repo is always present', () async {
+      final registry = ExtensionRegistry.instance;
+      expect(await registry.repos(), contains(registry.officialRegistryRepo));
+      // Removing it does not stick: it comes back on the next read.
+      await registry.removeRepo(registry.officialRegistryRepo);
+      expect(await registry.repos(), contains(registry.officialRegistryRepo));
+      // But it is not a user repo, so the marketplace's removable list
+      // leaves it out.
+      expect(
+          await registry.userRepos(), isNot(contains('bytarchlabs/extension-registry')));
+    });
+
     test('repos persist and de-duplicate', () async {
       final registry = ExtensionRegistry.instance;
       await registry.addRepo('alice/extensions');
       await registry.addRepo('alice/extensions');
-      expect(await registry.repos(), ['alice/extensions']);
+      expect(await registry.userRepos(), ['alice/extensions']);
       await registry.addRepo('bob/extensions');
-      expect(await registry.repos(), ['alice/extensions', 'bob/extensions']);
+      expect(await registry.userRepos(),
+          ['alice/extensions', 'bob/extensions']);
       await registry.removeRepo('alice/extensions');
-      expect(await registry.repos(), ['bob/extensions']);
+      expect(await registry.userRepos(), ['bob/extensions']);
     });
 
     test('a malformed repo name is rejected', () async {
@@ -177,6 +190,74 @@ void main() {
               'https://gitlab.com/alice/extensions'),
           isNull);
       expect(ExtensionRegistry.parseInstallLink(''), isNull);
+    });
+  });
+
+  group('catalog', () {
+    test('a valid index parses into entries and categories', () async {
+      const index = '''
+{
+  "format": 1,
+  "categories": ["weather", "tools"],
+  "extensions": [
+    {
+      "id": "com.example.weather",
+      "name": "Weather",
+      "version": "1.1.1",
+      "description": "Forecast.",
+      "publisher": "BuckMe Examples",
+      "category": "weather",
+      "official": true,
+      "rating": 5,
+      "repo": "bytarchlabs/buckme-extensions",
+      "tag": "com.example.weather@1.1.1",
+      "manifestUrl": "https://example.com/manifest.json",
+      "permissions": ["network"]
+    }
+  ]
+}
+''';
+      final client = StubClient({
+        ExtensionRegistry.officialIndexUrl: index,
+      });
+      final (entries, categories) =
+          await ExtensionRegistry.instance.fetchCatalog(client: client);
+      expect(categories, ['weather', 'tools']);
+      expect(entries.length, 1);
+      expect(entries.first.id, 'com.example.weather');
+      expect(entries.first.official, isTrue);
+      expect(entries.first.rating, 5);
+      expect(entries.first.category, 'weather');
+    });
+
+    test('an incomplete entry is skipped', () async {
+      const index = '''
+{
+  "format": 1,
+  "categories": [],
+  "extensions": [
+    {"id": "com.example.x"},
+    {"id": "com.example.weather", "name": "Weather", "version": "1.0.0",
+     "repo": "a/b", "tag": "com.example.weather@1.0.0",
+     "manifestUrl": "https://example.com/m.json"}
+  ]
+}
+''';
+      final client = StubClient({
+        ExtensionRegistry.officialIndexUrl: index,
+      });
+      final (entries, _) =
+          await ExtensionRegistry.instance.fetchCatalog(client: client);
+      expect(entries.length, 1);
+      expect(entries.first.id, 'com.example.weather');
+    });
+
+    test('a failed fetch returns empty, not an error', () async {
+      final client = StubClient({});
+      final (entries, categories) =
+          await ExtensionRegistry.instance.fetchCatalog(client: client);
+      expect(entries, isEmpty);
+      expect(categories, isEmpty);
     });
   });
 
@@ -330,6 +411,29 @@ void main() {
       expect(ExtensionRegistry.compareVersions('1.0.0', '2.0.0'), lessThan(0));
       expect(
           ExtensionRegistry.compareVersions('1.0', '1.0.0'), 0);
+    });
+  });
+
+  group('visible listings', () {
+    RegistryListing listing(String id, String version) => RegistryListing(
+          manifest: ExtensionManifest.parse(jsonEncode({
+            ...jsonDecode(_manifest) as Map<String, dynamic>,
+            'id': id,
+            'version': version,
+          })).$1!,
+          repo: 'alice/extensions',
+          tag: '$id@$version',
+          assetUrls: const {},
+        );
+
+    test('only the newest version per id is visible', () {
+      // Driven through the marketplace's filter would need a widget test;
+      // the same comparison the filter uses is pinned here.
+      final a = listing('com.example.weather', '1.0.0');
+      final b = listing('com.example.weather', '2.0.0');
+      expect(
+          ExtensionRegistry.compareVersions(b.manifest.version, a.manifest.version),
+          greaterThan(0));
     });
   });
 

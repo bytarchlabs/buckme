@@ -45,6 +45,12 @@ class ExtensionRegistry {
 
   static const _reposKey = 'extension_registry_repos';
 
+  /// The curated catalog the marketplace shows by default. Users can add
+  /// their own repos on top; this one is never removed.
+  static const String officialRegistryRepo = 'bytarchlabs/extension-registry';
+  static const String officialIndexUrl =
+      'https://raw.githubusercontent.com/$officialRegistryRepo/main/index.json';
+
   /// Asset-name encoding: release asset names cannot contain `/`, so the
   /// publisher replaces them with `__` (lib/main.dart -> lib__main.dart).
   static String assetNameFor(String path) => path.replaceAll('/', '__');
@@ -165,9 +171,22 @@ class ExtensionRegistry {
     if (_loaded) return List.unmodifiable(_repos);
     final prefs = await SharedPreferences.getInstance();
     _repos = prefs.getStringList(_reposKey) ?? const [];
+    // The official registry is always present: it is the default catalog
+    // and the user never has to type its link. It can be removed from the
+    // marketplace UI (the repo list is still theirs), but it comes back on
+    // the next app start.
+    if (!_repos.contains(officialRegistryRepo)) {
+      _repos = [..._repos, officialRegistryRepo];
+      await prefs.setStringList(_reposKey, _repos);
+    }
     _loaded = true;
     return List.unmodifiable(_repos);
   }
+
+  /// The user-added repos (without the official one), for the marketplace
+  /// UI's removable list.
+  Future<List<String>> userRepos() async =>
+      (await repos()).where((r) => r != officialRegistryRepo).toList();
 
   Future<void> addRepo(String ownerName) async {
     final clean = normalizeRepo(ownerName);
@@ -183,6 +202,43 @@ class ExtensionRegistry {
     _repos = _repos.where((r) => r != ownerName).toList();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setStringList(_reposKey, _repos);
+  }
+
+  /// One entry from the curated catalog index.
+  static CatalogEntry? parseCatalogEntry(Map<String, dynamic> json) =>
+      CatalogEntry.parse(json);
+
+  /// Fetches the curated catalog index. Returns the entries and the
+  /// category list; a failed fetch returns empty (the marketplace falls
+  /// back to the plain release listing).
+  Future<(List<CatalogEntry>, List<String>)> fetchCatalog({
+    http.Client? client,
+  }) async {
+    final c = client ?? http.Client();
+    try {
+      final res = await c
+          .get(Uri.parse(officialIndexUrl))
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) return (const [], const []);
+      final decoded = jsonDecode(utf8.decode(res.bodyBytes,
+          allowMalformed: true));
+      if (decoded is! Map<String, dynamic>) return (const [], const []);
+      final categories = [
+        for (final c in decoded['categories'] ?? const [])
+          if (c is String && c.isNotEmpty) c
+      ];
+      final entries = <CatalogEntry>[];
+      for (final raw in decoded['extensions'] ?? const []) {
+        if (raw is! Map<String, dynamic>) continue;
+        final entry = CatalogEntry.parse(raw);
+        if (entry != null) entries.add(entry);
+      }
+      return (entries, categories);
+    } catch (_) {
+      return (const [], const []);
+    } finally {
+      if (client == null) c.close();
+    }
   }
 
   /// Fetches every extension listing across all configured repos.
@@ -299,5 +355,67 @@ class ExtensionRegistry {
     // has no charset (GitHub serves release assets as octet-stream), which
     // corrupts non-ASCII characters in the source.
     return utf8.decode(res.bodyBytes, allowMalformed: true);
+  }
+}
+
+/// One entry from the curated catalog index (extension-registry repo).
+class CatalogEntry {
+  const CatalogEntry({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.description,
+    required this.publisher,
+    required this.category,
+    required this.official,
+    required this.rating,
+    required this.repo,
+    required this.tag,
+    required this.manifestUrl,
+    this.installs = 0,
+  });
+
+  final String id;
+  final String name;
+  final String version;
+  final String description;
+  final String publisher;
+  final String category;
+  final bool official;
+  final int rating;
+  final String repo;
+  final String tag;
+  final String manifestUrl;
+  final int installs;
+
+  static CatalogEntry? parse(Map<String, dynamic> json) {
+    final id = (json['id'] ?? '').toString().trim();
+    final name = (json['name'] ?? '').toString().trim();
+    final version = (json['version'] ?? '').toString().trim();
+    final repo = (json['repo'] ?? '').toString().trim();
+    final tag = (json['tag'] ?? '').toString().trim();
+    final manifestUrl = (json['manifestUrl'] ?? '').toString().trim();
+    if (id.isEmpty ||
+        name.isEmpty ||
+        version.isEmpty ||
+        repo.isEmpty ||
+        tag.isEmpty ||
+        manifestUrl.isEmpty) {
+      return null;
+    }
+    return CatalogEntry(
+      id: id,
+      name: name,
+      version: version,
+      description: (json['description'] ?? '').toString().trim(),
+      publisher: (json['publisher'] ?? '').toString().trim(),
+      category: (json['category'] ?? 'tools').toString().trim(),
+      official: json['official'] == true,
+      rating: json['rating'] is num ? (json['rating'] as num).toInt() : 0,
+      repo: repo,
+      tag: tag,
+      manifestUrl: manifestUrl,
+      installs: json['installs'] is num ? (json['installs'] as num).toInt() : 0,
+    );
   }
 }

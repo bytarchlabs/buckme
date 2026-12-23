@@ -15,7 +15,11 @@ import 'package:buckme_savings/widgets/app_toast.dart';
 /// extension from a bundle of Dart files. The extension's UI renders in its
 /// own screen once installed (see extension_screen.dart).
 class ExtensionsScreen extends StatefulWidget {
-  const ExtensionsScreen({super.key});
+  const ExtensionsScreen({super.key, this.embedded = false});
+
+  /// When true the screen lives inside the home tab host: no back button,
+  /// and the marketplace pushes onto the root navigator.
+  final bool embedded;
 
   @override
   State<ExtensionsScreen> createState() => _ExtensionsScreenState();
@@ -323,6 +327,7 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
         elevation: 0,
         scrolledUnderElevation: 0,
         foregroundColor: AppTheme.textDark,
+        automaticallyImplyLeading: !widget.embedded,
         title: const Text('Extensions',
             style: TextStyle(
                 color: AppTheme.textDark,

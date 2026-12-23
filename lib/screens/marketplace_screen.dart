@@ -32,6 +32,9 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   List<RegistryListing> _listings = [];
   List<String> _errors = [];
   List<String> _repos = [];
+  List<CatalogEntry> _catalog = [];
+  List<String> _categories = [];
+  String _selectedCategory = '';
   bool _loading = true;
   bool _installing = false;
   String _query = '';
@@ -116,9 +119,19 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
 
   Future<void> _refresh() async {
     setState(() => _loading = true);
-    _repos = await ExtensionRegistry.instance.repos();
-    if (_repos.isEmpty) {
-      if (!mounted) return;
+    _repos = await ExtensionRegistry.instance.userRepos();
+    final (catalog, categories) =
+        await ExtensionRegistry.instance.fetchCatalog();
+    if (!mounted) return;
+    setState(() {
+      _catalog = catalog;
+      _categories = categories;
+      if (_selectedCategory.isNotEmpty &&
+          !categories.contains(_selectedCategory)) {
+        _selectedCategory = '';
+      }
+    });
+    if (catalog.isEmpty && _repos.isEmpty) {
       setState(() {
         _listings = [];
         _errors = [];
@@ -218,16 +231,83 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     return cmp > 0 ? installed.manifest.version : null;
   }
 
+  /// The best listing per extension id: the newest version, or the one
+  /// installed when it is newer than every listing (a side-loaded bundle a
+  /// repo no longer publishes). Older releases are hidden, so the
+  /// marketplace never shows a row for a version the user cannot use.
+  List<RegistryListing> get _visible {
+    final byId = <String, RegistryListing>{};
+    for (final l in _listings) {
+      final existing = byId[l.manifest.id];
+      if (existing == null ||
+          ExtensionRegistry.compareVersions(
+                  l.manifest.version, existing.manifest.version) >
+              0) {
+        byId[l.manifest.id] = l;
+      }
+    }
+    // Keep an installed side-loaded version visible even when no repo
+    // publishes it anymore, so the user can still manage it.
+    for (final installed in ExtensionManager.instance.installed) {
+      if (!byId.containsKey(installed.manifest.id)) continue;
+      final listing = byId[installed.manifest.id]!;
+      if (ExtensionRegistry.compareVersions(
+              installed.manifest.version, listing.manifest.version) >
+          0) {
+        byId[installed.manifest.id] = RegistryListing(
+          manifest: installed.manifest,
+          repo: listing.repo,
+          tag: '${installed.manifest.id}@${installed.manifest.version}',
+          assetUrls: listing.assetUrls,
+        );
+      }
+    }
+    var out = byId.values.toList();
+    if (_selectedCategory.isNotEmpty) {
+      final inCategory = _catalog
+          .where((e) => e.category == _selectedCategory)
+          .map((e) => e.id)
+          .toSet();
+      out = out.where((l) => inCategory.contains(l.manifest.id)).toList();
+    }
+    if (_query.isNotEmpty) {
+      out = out
+          .where((l) =>
+              l.manifest.name.toLowerCase().contains(_query) ||
+              l.manifest.description.toLowerCase().contains(_query) ||
+              l.manifest.id.toLowerCase().contains(_query))
+          .toList();
+    }
+    out.sort((a, b) => a.manifest.id.compareTo(b.manifest.id));
+    return out;
+  }
+
+  /// Installs the newest release for every installed extension that has an
+  /// update available. Used by the auto-update check.
+  Future<int> autoUpdateAll() async {
+    if (_installing) return 0;
+    var updated = 0;
+    for (final ext in ExtensionManager.instance.installed) {
+      final candidates = _listings
+          .where((l) => l.manifest.id == ext.manifest.id)
+          .toList()
+        ..sort((a, b) => ExtensionRegistry.compareVersions(
+            b.manifest.version, a.manifest.version));
+      if (candidates.isEmpty) continue;
+      final newest = candidates.first;
+      if (ExtensionRegistry.compareVersions(
+              newest.manifest.version, ext.manifest.version) >
+          0) {
+        await _install(newest);
+        updated++;
+      }
+    }
+    return updated;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final filtered = _query.isEmpty
-        ? _listings
-        : _listings
-            .where((l) =>
-                l.manifest.name.toLowerCase().contains(_query) ||
-                l.manifest.description.toLowerCase().contains(_query) ||
-                l.manifest.id.toLowerCase().contains(_query))
-            .toList();
+    final filtered = _visible;
     return Scaffold(
       backgroundColor: AppTheme.bg,
       appBar: AppBar(
@@ -253,7 +333,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
         top: false,
         child: _loading
             ? const Center(child: CircularProgressIndicator())
-            : _repos.isEmpty
+            : (_repos.isEmpty && _catalog.isEmpty)
                 ? _empty()
                 : RefreshIndicator(
                     onRefresh: _refresh,
@@ -277,6 +357,20 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                             ),
                           ),
                         ),
+                        if (_categories.isNotEmpty) ...[
+                          const SizedBox(height: 10),
+                          SizedBox(
+                            height: 34,
+                            child: ListView(
+                              scrollDirection: Axis.horizontal,
+                              children: [
+                                _categoryChip('', 'All'),
+                                for (final c in _categories)
+                                  _categoryChip(c, _categoryLabel(c)),
+                              ],
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 8),
                         for (final repo in _repos)
                           Padding(
@@ -325,10 +419,50 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                             updateFrom: _updateFor(listing),
                             installing: _installing,
                             onInstall: () => _install(listing),
+                            official: _catalog.any((e) =>
+                                e.id == listing.manifest.id && e.official),
+                            rating: _catalog
+                                .where((e) => e.id == listing.manifest.id)
+                                .map((e) => e.rating)
+                                .firstOrNull,
                           ),
                       ],
                     ),
                   ),
+      ),
+    );
+  }
+
+  static String _categoryLabel(String category) =>
+      category.isEmpty ? 'All' : category[0].toUpperCase() + category.substring(1);
+
+  Widget _categoryChip(String category, String label) {
+    final selected = _selectedCategory == category;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: GestureDetector(
+        onTap: () => setState(() => _selectedCategory = category),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+          decoration: BoxDecoration(
+            color: selected
+                ? AppTheme.primary
+                : AppTheme.card.withValues(alpha: 0.7),
+            borderRadius: BorderRadius.circular(17),
+            border: Border.all(
+              color: selected
+                  ? AppTheme.primary
+                  : Colors.white.withValues(alpha: 0.08),
+            ),
+          ),
+          child: Text(label,
+              style: TextStyle(
+                  color: selected ? Colors.white : AppTheme.textMuted,
+                  fontSize: 12,
+                  fontWeight:
+                      selected ? FontWeight.w700 : FontWeight.w500)),
+        ),
       ),
     );
   }
@@ -377,6 +511,8 @@ class _ListingCard extends StatelessWidget {
     required this.updateFrom,
     required this.installing,
     this.onInstall,
+    this.official = false,
+    this.rating,
   });
 
   final RegistryListing listing;
@@ -386,6 +522,11 @@ class _ListingCard extends StatelessWidget {
   final String? updateFrom;
   final bool installing;
   final VoidCallback? onInstall;
+
+  /// Whether the curated catalog marks this extension official, and its
+  /// 1-5 editorial rating (null = unrated).
+  final bool official;
+  final int? rating;
 
   @override
   Widget build(BuildContext context) {
@@ -408,7 +549,7 @@ class _ListingCard extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      Expanded(
+                      Flexible(
                         child: Text(manifest.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -417,6 +558,20 @@ class _ListingCard extends StatelessWidget {
                                 fontSize: 14,
                                 fontWeight: FontWeight.w700)),
                       ),
+                      if (official) ...[
+                        const SizedBox(width: 5),
+                        const Icon(Icons.verified_rounded,
+                            color: AppTheme.savings, size: 15),
+                      ],
+                      if (rating != null && rating! > 0) ...[
+                        const SizedBox(width: 5),
+                        Icon(Icons.star_rounded,
+                            color: Colors.amber.shade400, size: 14),
+                        Text('$rating',
+                            style: const TextStyle(
+                                color: AppTheme.textMuted, fontSize: 10.5)),
+                      ],
+                      const SizedBox(width: 6),
                       Text('v${manifest.version}',
                           style: const TextStyle(
                               color: AppTheme.textMuted, fontSize: 11)),
