@@ -183,17 +183,55 @@ Widget build(BuildContext context) => const SizedBox();
               e.message.contains('not part of the extension bundle'))));
     });
 
-    test('bundled host API stubs are served from the host bridge', () {
-      final libraries = hostApiLibrariesFor({
-        'lib/main.dart': "import 'ext_api.dart';",
-        'lib/ext_api.dart': '// Host API for BuckMe extensions.\n'
-            'Future<String> hostFetch(String url) => throw UnimplementedError();',
-      });
-      expect(libraries, [kHostApiLibrary, 'lib/ext_api.dart']);
+    test('bundled host API stubs are replaced with the generated wrapper', () {
+      final prepared = prepareExtensionSources(
+        extensionId: 'com.example.test',
+        entrypoint: 'lib/main.dart',
+        sources: {
+          'lib/main.dart': "import 'ext_api.dart';\n"
+              'Widget build(BuildContext context) => const SizedBox();',
+          'lib/ext_api.dart': '// Host API for BuckMe extensions.\n'
+              'Future<String> hostFetch(String url) => throw UnimplementedError();',
+        },
+      );
+      expect(prepared['lib/ext_api.dart'], isNot(contains('UnimplementedError')));
+      expect(prepared['lib/ext_api.dart'], contains('com.example.test'));
+      expect(prepared['lib/ext_api.dart'],
+          contains('package:buckme_host/host.dart'));
+      expect(prepared[kHostApiLibrary], prepared['lib/ext_api.dart']);
+    });
+
+    test('package:ext_api/ext_api.dart is always provided by the wrapper', () {
+      final prepared = prepareExtensionSources(
+        extensionId: 'com.example.test',
+        entrypoint: 'lib/main.dart',
+        sources: {
+          'lib/main.dart': "import 'package:ext_api/ext_api.dart';\n"
+              'Widget build(BuildContext context) => const SizedBox();',
+        },
+      );
+      expect(prepared[kHostApiLibrary], contains('com.example.test'));
+      expect(prepared[kHostApiLibrary], contains('package:buckme_host/host.dart'));
+    });
+
+    test('importing the raw host dispatcher library is rejected', () {
+      expect(
+          () => prepareExtensionSources(
+                extensionId: 'com.example.test',
+                entrypoint: 'lib/main.dart',
+                sources: {
+                  'lib/main.dart':
+                      "import 'package:buckme_host/host.dart';\n"
+                          'Widget build(BuildContext context) => const SizedBox();',
+                },
+              ),
+          throwsA(predicate((e) =>
+              e is BundleImportException &&
+              e.message.contains('host dispatcher'))));
     });
 
     testWidgets(
-        'an extension importing a bundled ext_api.dart stub renders with the '
+        'an extension importing package:ext_api/ext_api.dart renders with the '
         'host API', (tester) async {
       final manifest = ExtensionManifest.parse(_validManifest).$1!;
       ExtensionLog.instance.clear(manifest.id);
@@ -201,15 +239,13 @@ Widget build(BuildContext context) => const SizedBox();
         'manifest.json': _validManifest,
         'lib/main.dart': '''
 import 'package:flutter/material.dart';
-import 'ext_api.dart';
+import 'package:ext_api/ext_api.dart';
 
 Widget build(BuildContext context) {
   hostLog('stub-bridge-ok');
   return const Text('extension-rendered');
 }
 ''',
-        'lib/ext_api.dart': '// Host API for BuckMe extensions.\n'
-            'void hostLog(String message) => throw UnimplementedError();',
       };
       await tester.pumpWidget(MaterialApp(
         home: Builder(builder: (context) {
@@ -507,6 +543,20 @@ Widget build(BuildContext context) {
               .grantsForSync('com.example.weather')
               .allows(ExtensionPermission.network),
           isTrue);
+    });
+
+    test('uninstalling forgets the live host API for the extension', () async {
+      final sources = bundle();
+      await ExtensionManager.instance.install(sources: sources);
+      final api = ExtensionHostApi(
+          extensionId: 'com.example.weather',
+          grants: const ExtensionGrants({}));
+      ExtensionApiRegistry.instance.register(api);
+      expect(
+          ExtensionApiRegistry.instance.lookup('com.example.weather'), same(api));
+      await ExtensionManager.instance.uninstall('com.example.weather');
+      expect(
+          ExtensionApiRegistry.instance.lookup('com.example.weather'), isNull);
     });
   });
 }

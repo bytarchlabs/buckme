@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 
@@ -166,6 +167,7 @@ class ExtensionManager {
     await _ensureLoaded();
     _installed.removeWhere((e) => e.manifest.id == id);
     _revokedKeys.removeWhere((key) => key.startsWith('$id:'));
+    ExtensionApiRegistry.instance.forget(id);
     await _saveRevoked();
     await _save();
   }

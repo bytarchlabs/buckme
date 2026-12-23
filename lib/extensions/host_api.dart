@@ -138,6 +138,30 @@ class ExtensionHostApi {
   }
 }
 
+/// The live [ExtensionHostApi] for each loaded extension id.
+///
+/// The generated host API wrapper embeds its extension id and calls one
+/// stateless native dispatcher; the dispatcher uses this registry to route
+/// each call to the right extension's API (and therefore its own grants).
+/// Registering a new API for the same id replaces the old one; uninstalling
+/// forgets it.
+class ExtensionApiRegistry {
+  ExtensionApiRegistry._();
+  static final ExtensionApiRegistry instance = ExtensionApiRegistry._();
+
+  final Map<String, ExtensionHostApi> _apis = {};
+
+  void register(ExtensionHostApi api) {
+    _apis[api.extensionId] = api;
+  }
+
+  ExtensionHostApi? lookup(String extensionId) => _apis[extensionId];
+
+  void forget(String extensionId) {
+    _apis.remove(extensionId);
+  }
+}
+
 /// A small per-extension log ring, shown in the extension manager.
 class ExtensionLog {
   ExtensionLog._();

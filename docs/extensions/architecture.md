@@ -60,14 +60,18 @@ Two rings, both enforced in the host:
    filesystem access, no network, no process execution, no isolates. A
    script that tries `dart:io` gets a runtime error, not host data.
 2. **The host API's permission checks.** The only host functionality an
-   extension can reach is the API registered under
-   `package:ext_api/ext_api.dart` (and under a bundled host API stub's own
-   path when an extension imports it relatively), and every function checks
-   the extension's granted permissions first. The extension never receives a
-   host object it could walk: only top-level function closures bound to its
-   own per-extension API instance. Each extension build gets fresh
-   interpreter module environments, so one extension's closures can never be
-   reused for another.
+   extension can reach is the documented host API
+   (`package:ext_api/ext_api.dart`, or a bundled copy of the stub it imports
+   relatively). At load time the host replaces the stub with a generated
+   wrapper whose functions call one stateless native dispatcher
+   (`buckmeHostCall`) with the extension id. The dispatcher looks up that
+   extension's own host API instance, and every call checks the extension's
+   granted permissions first. The extension never receives a host object it
+   could walk, and because the dispatcher is stateless and routed by id, one
+   extension's calls can never reach another extension's grants. Bundles
+   that try to import the dispatcher library directly are rejected at load.
+   Each build also gets fresh interpreter module environments, so interpreted
+   state does not carry between extensions.
 
 Permissions (`lib/extensions/permissions.dart`): `network`, `notifications`,
 `storage`, `profile`, `transactions`, `navigation`. Declared in the
@@ -101,9 +105,9 @@ extension bundle (manifest.json + .dart files)
         │ install: validate manifest and entrypoint
         ▼
 ExtensionManager (shared_preferences: manifest, sources, enabled, revocations)
-        │ open: resolve relative imports inside the bundle
+        │ open: resolve relative imports, substitute host API wrapper
         ▼
-ExtensionRuntime (SourceFlutterD4rt: Material bridge + injected host API)
+ExtensionRuntime (SourceFlutterD4rt: Material bridge + native dispatcher)
         │ build(BuildContext) → Widget
         ▼
 ExtensionScreen (hosts the widget; errors become an error card, never a crash)
