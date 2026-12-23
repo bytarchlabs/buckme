@@ -255,7 +255,7 @@ class ExtensionHostApi {
     grants.require(ExtensionPermission.social);
     if (id.isEmpty) throw ArgumentError('post id must not be empty');
     final mine = FriendService.instance.communityPostsNow
-        .any((p) => p.id == id && p.authorPeerId == myPeerId);
+        .any((p) => p.id == id && p.authorPeerId == _myPeerId);
     if (mine) {
       await FriendService.instance.removeCommunityPost(id);
     } else {
@@ -269,7 +269,7 @@ class ExtensionHostApi {
     grants.require(ExtensionPermission.social);
     if (id.isEmpty) throw ArgumentError('event id must not be empty');
     final mine = FriendService.instance.communityEventsNow
-        .any((e) => e.id == id && e.createdBy == myPeerId);
+        .any((e) => e.id == id && e.createdBy == _myPeerId);
     if (mine) {
       await FriendService.instance.removeCommunityEvent(id);
     } else {
@@ -405,7 +405,7 @@ class ExtensionHostApi {
       }
     }
     return StoryService.instance.publish(
-      place: StoryPlace.custom,
+      place: StoryPlace.other,
       placeName: placeName.trim(),
       address: address.trim(),
       lat: lat,
