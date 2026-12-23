@@ -119,6 +119,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
 
   Future<void> _refresh() async {
     setState(() => _loading = true);
+    await ExtensionManager.instance.reload();
     _repos = await ExtensionRegistry.instance.userRepos();
     final (catalog, categories) =
         await ExtensionRegistry.instance.fetchCatalog();
@@ -220,6 +221,19 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     } finally {
       if (mounted) setState(() => _installing = false);
     }
+  }
+
+  /// The installed version for [listing]'s extension id, or null when it is
+  /// not installed on this phone.
+  String? _installedVersion(RegistryListing listing) {
+    return ExtensionManager.instance.byId(listing.manifest.id)?.manifest.version;
+  }
+
+  Future<void> _openInstalled(RegistryListing listing) async {
+    await Navigator.pushNamed(context, '/extension',
+        arguments: listing.manifest.id);
+    if (!mounted) return;
+    await _refresh();
   }
 
   /// Whether an installed extension has a newer release available.
@@ -417,8 +431,10 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                           _ListingCard(
                             listing: listing,
                             updateFrom: _updateFor(listing),
+                            installedVersion: _installedVersion(listing),
                             installing: _installing,
                             onInstall: () => _install(listing),
+                            onOpen: () => _openInstalled(listing),
                             official: _catalog.any((e) =>
                                 e.id == listing.manifest.id && e.official),
                             rating: _catalog
@@ -510,18 +526,24 @@ class _ListingCard extends StatelessWidget {
     required this.listing,
     required this.updateFrom,
     required this.installing,
+    this.installedVersion,
     this.onInstall,
+    this.onOpen,
     this.official = false,
     this.rating,
   });
 
   final RegistryListing listing;
 
+  /// The installed version on this phone (null = not installed).
+  final String? installedVersion;
+
   /// The installed version an update is available from (null = not installed
   /// or up to date).
   final String? updateFrom;
   final bool installing;
   final VoidCallback? onInstall;
+  final VoidCallback? onOpen;
 
   /// Whether the curated catalog marks this extension official, and its
   /// 1-5 editorial rating (null = unrated).
@@ -532,6 +554,7 @@ class _ListingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final manifest = listing.manifest;
     final isUpdate = updateFrom != null;
+    final isInstalled = installedVersion != null;
     return Card(
       color: AppTheme.card.withValues(alpha: 0.9),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
@@ -571,10 +594,6 @@ class _ListingCard extends StatelessWidget {
                             style: const TextStyle(
                                 color: AppTheme.textMuted, fontSize: 10.5)),
                       ],
-                      const SizedBox(width: 6),
-                      Text('v${manifest.version}',
-                          style: const TextStyle(
-                              color: AppTheme.textMuted, fontSize: 11)),
                     ],
                   ),
                   if (manifest.description.isNotEmpty) ...[
@@ -588,29 +607,77 @@ class _ListingCard extends StatelessWidget {
                             height: 1.3)),
                   ],
                   const SizedBox(height: 4),
-                  Text(
-                    '${manifest.publisher} · '
-                    '${manifest.permissions.length} permission${manifest.permissions.length == 1 ? '' : 's'}',
-                    style: const TextStyle(
-                        color: AppTheme.textMuted, fontSize: 10.5),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 3,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text('v${manifest.version}',
+                          style: const TextStyle(
+                              color: AppTheme.textMuted, fontSize: 11)),
+                      if (isInstalled)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppTheme.savings.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.check_circle_rounded,
+                                  color: AppTheme.savings, size: 11),
+                              const SizedBox(width: 3),
+                              Text(
+                                isUpdate
+                                    ? 'Installed v$installedVersion'
+                                    : 'Installed',
+                                style: const TextStyle(
+                                    color: AppTheme.savings,
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700),
+                              ),
+                            ],
+                          ),
+                        ),
+                      Text(
+                        '${manifest.publisher} · '
+                        '${manifest.permissions.length} permission${manifest.permissions.length == 1 ? '' : 's'}',
+                        style: const TextStyle(
+                            color: AppTheme.textMuted, fontSize: 10.5),
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
             const SizedBox(width: 8),
             FilledButton.tonal(
-              onPressed: installing ? null : onInstall,
+              onPressed: installing
+                  ? null
+                  : isUpdate
+                      ? onInstall
+                      : isInstalled
+                          ? onOpen
+                          : onInstall,
               style: FilledButton.styleFrom(
-                backgroundColor: (isUpdate ? AppTheme.savings : AppTheme.primary)
+                backgroundColor: (isUpdate || isInstalled
+                        ? AppTheme.savings
+                        : AppTheme.primary)
                     .withValues(alpha: 0.15),
                 foregroundColor:
-                    isUpdate ? AppTheme.savings : AppTheme.primary,
+                    isUpdate || isInstalled ? AppTheme.savings : AppTheme.primary,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                 textStyle: const TextStyle(
                     fontSize: 12, fontWeight: FontWeight.w700),
               ),
-              child: Text(isUpdate ? 'Update' : 'Install'),
+              child: Text(isUpdate
+                  ? 'Update'
+                  : isInstalled
+                      ? 'Open'
+                      : 'Install'),
             ),
           ],
         ),

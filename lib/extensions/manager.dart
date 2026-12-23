@@ -84,7 +84,10 @@ class ExtensionManager {
   List<InstalledExtension> get installed => List.unmodifiable(_installed);
 
   /// Re-reads the store (called by the manager screen on return).
-  Future<void> reload() => _ensureLoaded();
+  Future<void> reload() async {
+    _loaded = false;
+    await _ensureLoaded();
+  }
 
   InstalledExtension? byId(String id) {
     for (final e in _installed) {

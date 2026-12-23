@@ -185,6 +185,12 @@ class ExtensionRegistry {
     _seedOfficial = true;
   }
 
+  /// Test-only HTTP client used when a method is called without an explicit
+  /// [client]. Widget tests stub the marketplace's network through this
+  /// instead of touching the real GitHub API.
+  @visibleForTesting
+  http.Client? debugClient;
+
   List<String> _repos = [];
   bool _loaded = false;
   bool _seedOfficial = true;
@@ -241,7 +247,8 @@ class ExtensionRegistry {
   Future<(List<CatalogEntry>, List<String>)> fetchCatalog({
     http.Client? client,
   }) async {
-    final c = client ?? http.Client();
+    final c = client ?? debugClient ?? http.Client();
+    final owned = client == null && debugClient == null;
     try {
       final res = await c
           .get(Uri.parse(officialIndexUrl))
@@ -268,7 +275,7 @@ class ExtensionRegistry {
     } catch (_) {
       return (<CatalogEntry>[], <String>[]);
     } finally {
-      if (client == null) c.close();
+      if (owned) c.close();
     }
   }
 
@@ -278,7 +285,8 @@ class ExtensionRegistry {
   Future<(List<RegistryListing>, List<String> errors)> fetchListings({
     http.Client? client,
   }) async {
-    final c = client ?? http.Client();
+    final c = client ?? debugClient ?? http.Client();
+    final owned = client == null && debugClient == null;
     final out = <RegistryListing>[];
     final errors = <String>[];
     try {
@@ -290,7 +298,7 @@ class ExtensionRegistry {
         }
       }
     } finally {
-      if (client == null) c.close();
+      if (owned) c.close();
     }
     // Newest version first per extension id.
     out.sort((a, b) {
@@ -356,7 +364,8 @@ class ExtensionRegistry {
     RegistryListing listing, {
     http.Client? client,
   }) async {
-    final c = client ?? http.Client();
+    final c = client ?? debugClient ?? http.Client();
+    final owned = client == null && debugClient == null;
     final sources = <String, String>{};
     try {
       for (final entry in listing.assetUrls.entries) {
@@ -369,7 +378,7 @@ class ExtensionRegistry {
         sources[path] = text;
       }
     } finally {
-      if (client == null) c.close();
+      if (owned) c.close();
     }
     return sources;
   }
