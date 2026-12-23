@@ -49,12 +49,12 @@ String _describe(int code) {
 }
 
 IconData _weatherIcon(int code, {bool day = true}) {
-  if (code == 0) return day ? Icons.wb_sunny_rounded : Icons.nightlight_round;
+  if (code == 0) return day ? Icons.wb_sunny_rounded : Icons.mode_night_rounded;
   if (code <= 2) {
-    return day ? Icons.partly_cloudy_day_rounded : Icons.nightlight_round;
+    return day ? Icons.wb_cloudy : Icons.mode_night_rounded;
   }
   if (code == 3) return Icons.cloud_rounded;
-  if (code == 45 || code == 48) return Icons.foggy_rounded;
+  if (code == 45 || code == 48) return Icons.foggy;
   if (code <= 57) return Icons.grain_rounded;
   if (code <= 67) return Icons.water_drop_rounded;
   if (code <= 77) return Icons.ac_unit_rounded;
@@ -155,7 +155,7 @@ class _WeatherScreenState extends State<WeatherScreen> {
         }
         final dayCodes = daily?['weathercode'] as List? ?? const [];
         final his = daily?['temperature_2m_max'] as List? ?? const [];
-        const los = daily?['temperature_2m_min'] as List? ?? const [];
+        final los = daily?['temperature_2m_min'] as List? ?? const [];
         final uv = daily?['uv_index_max'] as List? ?? const [];
         final hum = daily?['relative_humidity_2m_mean'] as List? ?? const [];
         final windMax = daily?['wind_speed_10m_max'] as List? ?? const [];

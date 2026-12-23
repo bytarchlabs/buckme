@@ -219,10 +219,14 @@ class ExtensionRegistry {
       final res = await c
           .get(Uri.parse(officialIndexUrl))
           .timeout(const Duration(seconds: 15));
-      if (res.statusCode != 200) return (const [], const []);
+      if (res.statusCode != 200) {
+        return (<CatalogEntry>[], <String>[]);
+      }
       final decoded = jsonDecode(utf8.decode(res.bodyBytes,
           allowMalformed: true));
-      if (decoded is! Map<String, dynamic>) return (const [], const []);
+      if (decoded is! Map<String, dynamic>) {
+        return (<CatalogEntry>[], <String>[]);
+      }
       final categories = [
         for (final c in decoded['categories'] ?? const [])
           if (c is String && c.isNotEmpty) c
@@ -235,7 +239,7 @@ class ExtensionRegistry {
       }
       return (entries, categories);
     } catch (_) {
-      return (const [], const []);
+      return (<CatalogEntry>[], <String>[]);
     } finally {
       if (client == null) c.close();
     }

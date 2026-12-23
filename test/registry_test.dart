@@ -91,10 +91,10 @@ void main() {
 
     test('the official registry repo is always present', () async {
       final registry = ExtensionRegistry.instance;
-      expect(await registry.repos(), contains(registry.officialRegistryRepo));
+      expect(await registry.repos(), contains(ExtensionRegistry.officialRegistryRepo));
       // Removing it does not stick: it comes back on the next read.
-      await registry.removeRepo(registry.officialRegistryRepo);
-      expect(await registry.repos(), contains(registry.officialRegistryRepo));
+      await registry.removeRepo(ExtensionRegistry.officialRegistryRepo);
+      expect(await registry.repos(), contains(ExtensionRegistry.officialRegistryRepo));
       // But it is not a user repo, so the marketplace's removable list
       // leaves it out.
       expect(
