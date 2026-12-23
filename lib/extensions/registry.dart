@@ -165,12 +165,15 @@ class ExtensionRegistry {
     }
   }
 
-  /// Test-only: clears the cached repo list (and the store) so a test that
-  /// stubs only its own repos does not hit the real official registry.
+  /// Test-only: clears the cached repo list and the persisted store, so a
+  /// test that stubs only its own repos does not hit the real official
+  /// registry. `addRepo` after this seeds exactly what the test stubs.
   @visibleForTesting
-  void debugResetRepos() {
+  Future<void> debugResetRepos() async {
     _repos = [];
     _loaded = false;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_reposKey);
   }
 
   List<String> _repos = [];

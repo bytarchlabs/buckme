@@ -240,13 +240,15 @@ void main() {
       expect(categories, isEmpty);
     });
   });
+
   group('listing', () {
     setUp(() async {
       // The listing tests stub only their own repos, so the official
       // registry (which would hit the network) is dropped from the list.
-      ExtensionRegistry.instance.debugResetRepos();
+      await ExtensionRegistry.instance.debugResetRepos();
       await ExtensionRegistry.instance.addRepo('alice/extensions');
     });
+
     test('a valid release becomes a listing', () async {
       final client = StubClient({
         'https://api.github.com/repos/alice/extensions/releases?per_page=100':
@@ -413,7 +415,7 @@ void main() {
     setUp(() async {
       // The download tests drive a listing directly; the official registry
       // is dropped so the stub is the only thing consulted.
-      ExtensionRegistry.instance.debugResetRepos();
+      await ExtensionRegistry.instance.debugResetRepos();
     });
 
     test('asset names decode back to bundle paths', () async {
