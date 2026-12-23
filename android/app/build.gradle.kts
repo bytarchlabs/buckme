@@ -8,7 +8,10 @@ plugins {
 android {
     namespace = "com.bytarch.buckme_savings"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    // Pin to the NDK already preinstalled on the CI runner and used by
+    // android/scripts/link_cactus.sh. Flutter's default (NDK 28.2) is not
+    // preinstalled, so AGP downloads/unzips ~1 GB on every fresh runner.
+    ndkVersion = "27.0.12077973"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
