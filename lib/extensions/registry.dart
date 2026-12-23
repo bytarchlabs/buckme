@@ -12,6 +12,7 @@
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -162,6 +163,14 @@ class ExtensionRegistry {
     } catch (_) {
       return null;
     }
+  }
+
+  /// Test-only: clears the cached repo list (and the store) so a test that
+  /// stubs only its own repos does not hit the real official registry.
+  @visibleForTesting
+  void debugResetRepos() {
+    _repos = [];
+    _loaded = false;
   }
 
   List<String> _repos = [];

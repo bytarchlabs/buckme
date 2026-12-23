@@ -5,16 +5,12 @@
 // one id and ship another), and the asset encoding maps bundle paths to
 // release asset names (which cannot contain slashes). The tests drive the
 // registry through a stubbed HTTP client, so no network is touched.
-
 import 'dart:convert';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
-
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/registry.dart';
-
 const _manifest = '''
 {
   "id": "com.example.weather",
@@ -27,16 +23,13 @@ const _manifest = '''
   "permissions": ["network"]
 }
 ''';
-
 /// An HTTP client that answers from a fixed map of URL -> body (a String is
 /// UTF-8 encoded; a List<int> is returned as raw bytes), and records the
 /// URLs it was asked for.
 class StubClient implements http.Client {
   StubClient(this.responses);
-
   final Map<String, Object> responses;
   final List<String> requested = [];
-
   @override
   Future<http.Response> get(Uri url, {Map<String, String>? headers}) async {
     requested.add(url.toString());
@@ -48,17 +41,13 @@ class StubClient implements http.Client {
     }
     return http.Response(body as String, 200);
   }
-
   @override
   void close() {}
-
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
-
 String releasesJson(List<Map<String, dynamic>> releases) =>
     jsonEncode(releases);
-
 Map<String, dynamic> release({
   required String tag,
   Map<String, String> assets = const {},
@@ -73,14 +62,11 @@ Map<String, dynamic> release({
           }
       ],
     };
-
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
   });
-
   group('repo management', () {
     setUp(() async {
       // The registry is a singleton; reset its repo list between tests.
@@ -90,7 +76,6 @@ void main() {
         await ExtensionRegistry.instance.removeRepo(r);
       }
     });
-
     test('the official registry repo is always present', () async {
       final registry = ExtensionRegistry.instance;
       expect(await registry.repos(),
@@ -104,7 +89,6 @@ void main() {
       expect(await registry.userRepos(),
           isNot(contains(ExtensionRegistry.officialRegistryRepo)));
     });
-
     test('repos persist and de-duplicate', () async {
       final registry = ExtensionRegistry.instance;
       await registry.addRepo('alice/extensions');
@@ -116,7 +100,6 @@ void main() {
       await registry.removeRepo('alice/extensions');
       expect(await registry.userRepos(), ['bob/extensions']);
     });
-
     test('a malformed repo name is rejected', () async {
       final registry = ExtensionRegistry.instance;
       for (final bad in const ['', 'justname', 'a/b/c', '../etc']) {
@@ -124,14 +107,12 @@ void main() {
             reason: bad);
       }
     });
-
     test('a GitHub repo link is accepted and normalized', () async {
       final registry = ExtensionRegistry.instance;
       await registry.addRepo('https://github.com/alice/extensions');
       expect(await registry.userRepos(), ['alice/extensions']);
     });
   });
-
   group('repo links', () {
     test('normalizeRepo accepts owner/name and GitHub links', () {
       expect(ExtensionRegistry.normalizeRepo('alice/extensions'),
@@ -151,7 +132,6 @@ void main() {
             reason: link);
       }
     });
-
     test('normalizeRepo rejects other hosts and malformed refs', () {
       for (final bad in const [
         'https://gitlab.com/alice/extensions',
@@ -165,7 +145,6 @@ void main() {
             reason: bad);
       }
     });
-
     test('parseInstallLink handles buckme extension links', () {
       expect(
           ExtensionRegistry.parseInstallLink(
@@ -196,7 +175,6 @@ void main() {
       expect(ExtensionRegistry.parseInstallLink(''), isNull);
     });
   });
-
   group('catalog', () {
     test('a valid index parses into entries and categories', () async {
       const index = '''
@@ -233,7 +211,6 @@ void main() {
       expect(entries.first.rating, 5);
       expect(entries.first.category, 'weather');
     });
-
     test('an incomplete entry is skipped', () async {
       const index = '''
 {
@@ -255,7 +232,6 @@ void main() {
       expect(entries.length, 1);
       expect(entries.first.id, 'com.example.weather');
     });
-
     test('a failed fetch returns empty, not an error', () async {
       final client = StubClient({});
       final (entries, categories) =
@@ -264,16 +240,14 @@ void main() {
       expect(categories, isEmpty);
     });
   });
-
   group('listing', () {
     setUp(() async {
-      for (final r in await ExtensionRegistry.instance.repos()) {
-        await ExtensionRegistry.instance.removeRepo(r);
-      }
-    });
-
-    test('a valid release becomes a listing', () async {
+      // The listing tests stub only their own repos, so the official
+      // registry (which would hit the network) is dropped from the list.
+      ExtensionRegistry.instance.debugResetRepos();
       await ExtensionRegistry.instance.addRepo('alice/extensions');
+    });
+    test('a valid release becomes a listing', () async {
       final client = StubClient({
         'https://api.github.com/repos/alice/extensions/releases?per_page=100':
             releasesJson([
@@ -294,8 +268,8 @@ void main() {
       expect(listings.first.manifest.id, 'com.example.weather');
     });
 
-    test('a release whose tag disagrees with the manifest is skipped', () async {
-      await ExtensionRegistry.instance.addRepo('alice/extensions');
+    test('a release whose tag disagrees with the manifest is skipped',
+        () async {
       final client = StubClient({
         'https://api.github.com/repos/alice/extensions/releases?per_page=100':
             releasesJson([
@@ -313,7 +287,6 @@ void main() {
     });
 
     test('a release without manifest.json is skipped', () async {
-      await ExtensionRegistry.instance.addRepo('alice/extensions');
       final client = StubClient({
         'https://api.github.com/repos/alice/extensions/releases?per_page=100':
             releasesJson([
@@ -328,7 +301,6 @@ void main() {
 
     test('a failing repo reports an error and the others still load',
         () async {
-      await ExtensionRegistry.instance.addRepo('alice/extensions');
       await ExtensionRegistry.instance.addRepo('bob/extensions');
       final goodRelease = release(
         tag: 'com.example.weather@1.0.0',
@@ -349,7 +321,6 @@ void main() {
     });
 
     test('listings sort by id then newest version first', () async {
-      await ExtensionRegistry.instance.addRepo('alice/extensions');
       Map<String, String> manifestFor(String id, String v) => {
             'https://example.com/$id-$v.json': jsonEncode({
               ...jsonDecode(_manifest) as Map<String, dynamic>,
@@ -408,7 +379,6 @@ void main() {
       expect(listings[1].manifest.version, '2.0.0');
       expect(listings[2].manifest.version, '1.0.0');
     });
-
     test('version comparison handles missing segments', () {
       expect(ExtensionRegistry.compareVersions('1.0.0', '1.0.0'), 0);
       expect(ExtensionRegistry.compareVersions('2.0.0', '1.0.0'), greaterThan(0));
@@ -417,7 +387,6 @@ void main() {
           ExtensionRegistry.compareVersions('1.0', '1.0.0'), 0);
     });
   });
-
   group('visible listings', () {
     RegistryListing listing(String id, String version) => RegistryListing(
           manifest: ExtensionManifest.parse(jsonEncode({
@@ -429,7 +398,6 @@ void main() {
           tag: '$id@$version',
           assetUrls: const {},
         );
-
     test('only the newest version per id is visible', () {
       // Driven through the marketplace's filter would need a widget test;
       // the same comparison the filter uses is pinned here.
@@ -443,13 +411,12 @@ void main() {
 
   group('bundle download', () {
     setUp(() async {
-      for (final r in await ExtensionRegistry.instance.repos()) {
-        await ExtensionRegistry.instance.removeRepo(r);
-      }
+      // The download tests drive a listing directly; the official registry
+      // is dropped so the stub is the only thing consulted.
+      ExtensionRegistry.instance.debugResetRepos();
     });
 
     test('asset names decode back to bundle paths', () async {
-      await ExtensionRegistry.instance.addRepo('alice/extensions');
       final listing = RegistryListing(
         manifest: ExtensionManifest.parse(_manifest).$1!,
         repo: 'alice/extensions',
@@ -469,7 +436,6 @@ void main() {
       expect(sources['lib/main.dart'],
           'Widget build(c) => SizedBox();');
     });
-
     test('bundle sources are decoded as UTF-8 even without a charset', () async {
       await ExtensionRegistry.instance.addRepo('alice/extensions');
       final listing = RegistryListing(
@@ -490,7 +456,6 @@ void main() {
           .downloadBundle(listing, client: client);
       expect(sources['lib/main.dart'], source);
     });
-
     test('asset name encoding round-trips', () {
       for (final path in const [
         'lib/main.dart',
