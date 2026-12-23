@@ -247,7 +247,7 @@ Widget build(BuildContext context) {
           final widget = ExtensionRuntime.instance.build(
             manifest: manifest,
             sources: sources,
-            grants: ExtensionGrants(manifest.permissions),
+            grants: ExtensionGrants(manifest.permissions.toSet()),
             context: context,
           );
           return Scaffold(body: widget);
