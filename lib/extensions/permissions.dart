@@ -5,6 +5,12 @@
 // call the granted set does not cover, so an extension that never asked
 // for `network` gets an ExtensionPermissionException from hostFetch, not a
 // silent failure or a broad capability.
+//
+// The goal is coverage of the whole app: every user-facing surface has a
+// matching permission group, so an extension can rebuild or extend any
+// part of BuckMe. Each group is still a separate grant — an extension that
+// only draws charts never sees the wallet, and one that reads the wallet
+// never posts as the user.
 
 /// What an extension may ask the host for. Each entry maps to a concrete
 /// host API surface; nothing outside this list is reachable at all.
@@ -29,6 +35,21 @@ enum ExtensionPermission {
 
   /// Run a prompt through the user's local AI model (hostAiChat).
   ai,
+
+  /// Read and post on the community board (hostCommunity*).
+  social,
+
+  /// Read and post on the public feed (hostFeed*), and the user's own
+  /// stories (hostStory*).
+  feed,
+
+  /// Read and send direct messages, manage friends and groups (hostChat*,
+  /// hostFriends*, hostGroup*). The most sensitive grant: it can talk as
+  /// the user.
+  chat,
+
+  /// Read the user's location and nearby friends (hostLocation*).
+  location,
 }
 
 extension ExtensionPermissionX on ExtensionPermission {
@@ -41,6 +62,10 @@ extension ExtensionPermissionX on ExtensionPermission {
         ExtensionPermission.transactions => 'transactions',
         ExtensionPermission.navigation => 'navigation',
         ExtensionPermission.ai => 'ai',
+        ExtensionPermission.social => 'social',
+        ExtensionPermission.feed => 'feed',
+        ExtensionPermission.chat => 'chat',
+        ExtensionPermission.location => 'location',
       };
 
   /// What the user is told this permission means.
@@ -56,6 +81,14 @@ extension ExtensionPermissionX on ExtensionPermission {
         ExtensionPermission.navigation => 'Open app screens',
         ExtensionPermission.ai =>
           'Ask your local AI model questions (no data leaves the phone)',
+        ExtensionPermission.social =>
+          'Read and post on the community board, shared with nearby friends',
+        ExtensionPermission.feed =>
+          'Read and post on the public feed and your stories',
+        ExtensionPermission.chat =>
+          'Read your messages and send messages as you',
+        ExtensionPermission.location =>
+          'See your location and which friends are nearby',
       };
 }
 

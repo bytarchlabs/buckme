@@ -216,6 +216,9 @@ class FriendService {
 
   /// The peer id, once the signaling connection is open.
   String? get peerId => _peerId;
+
+  /// The display name we broadcast to friends.
+  String get myName => _myName;
   bool get started => _started;
 
   /// Status lines for the UI ("Connecting…", "Online as …").

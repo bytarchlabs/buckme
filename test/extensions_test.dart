@@ -409,6 +409,75 @@ Widget build(BuildContext context) {
       final api = buildApi({ExtensionPermission.ai});
       await expectLater(api.aiChat('hello'), throwsException);
     });
+
+    test('feed without the grant throws, with it the feed builds', () {
+      final api = buildApi({});
+      expect(() => api.feedMoments(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.posts(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.stories(),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.feed});
+      expect(granted.feedMoments, returnsNormally);
+      expect(granted.posts, returnsNormally);
+      expect(granted.stories, returnsNormally);
+    });
+
+    test('publishPost rejects an empty post', () async {
+      final api = buildApi({ExtensionPermission.feed});
+      await expectLater(api.publishPost(''), throwsArgumentError);
+    });
+
+    test('chat without the grant throws', () {
+      final api = buildApi({});
+      expect(() => api.friends(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.conversations(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.groups(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.sendMessage('peer', 'hi'),
+          throwsA(isA<ExtensionPermissionException>()));
+    });
+
+    test('chat with the grant reads friends, threads and groups', () async {
+      final api = buildApi({ExtensionPermission.chat});
+      expect(api.friends, returnsNormally);
+      expect(api.conversations, returnsNormally);
+      expect(api.groups, returnsNormally);
+      expect(api.messages('nobody'), isEmpty);
+    });
+
+    test('sendMessage rejects an empty or oversized text', () async {
+      final api = buildApi({ExtensionPermission.chat});
+      expect(() => api.sendMessage('peer', '  '), throwsA(isA<ArgumentError>()));
+      expect(() => api.sendMessage('peer', 'x' * 1001),
+          throwsA(isA<ArgumentError>()));
+    });
+
+    test('createGroup rejects an empty name and no members', () async {
+      final api = buildApi({ExtensionPermission.chat});
+      expect(() => api.createGroup('  '), throwsA(isA<ArgumentError>()));
+      expect(() => api.createGroup('name'), throwsA(isA<ArgumentError>()));
+    });
+
+    test('location without the grant throws', () {
+      final api = buildApi({});
+      expect(() => api.nearbyFriends(),
+          throwsA(isA<ExtensionPermissionException>()));
+    });
+
+    test('social without the grant throws, with it the board reads', () {
+      final api = buildApi({});
+      expect(() => api.communityPosts(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.communityEvents(),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.social});
+      expect(granted.communityPosts, returnsNormally);
+      expect(granted.communityEvents, returnsNormally);
+    });
   });
 
   group('manager', () {

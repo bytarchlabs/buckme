@@ -83,6 +83,64 @@ dynamic hostJsonDecode(String source) =>
     buckmeHostCall($id, 'jsonDecode', source);
 Future<String> hostAiChat(String prompt) =>
     buckmeHostCall($id, 'aiChat', prompt);
+List<Map<String, dynamic>> hostCommunityPosts() =>
+    buckmeHostCall($id, 'communityPosts');
+List<Map<String, dynamic>> hostCommunityEvents() =>
+    buckmeHostCall($id, 'communityEvents');
+Future<Map<String, dynamic>> hostPostCommunityPost(String text,
+        {bool announcement = false}) =>
+    buckmeHostCall($id, 'postCommunityPost', text, announcement);
+Future<Map<String, dynamic>> hostPostCommunityEvent(
+        {required String title,
+        required int startAt,
+        String place = '',
+        String note = ''}) =>
+    buckmeHostCall($id, 'postCommunityEvent', title, startAt, place, note);
+Future<void> hostRemoveCommunityPost(String id) =>
+    buckmeHostCall($id, 'removeCommunityPost', id);
+Future<void> hostRemoveCommunityEvent(String id) =>
+    buckmeHostCall($id, 'removeCommunityEvent', id);
+List<Map<String, dynamic>> hostFeedMoments() =>
+    buckmeHostCall($id, 'feedMoments');
+List<Map<String, dynamic>> hostPosts() => buckmeHostCall($id, 'posts');
+Future<int> hostPublishPost(String text, {String? photo}) =>
+    buckmeHostCall($id, 'publishPost', text, photo);
+Future<void> hostDeletePost(String id) =>
+    buckmeHostCall($id, 'deletePost', id);
+List<Map<String, dynamic>> hostStories() => buckmeHostCall($id, 'stories');
+Future<int> hostPublishStory(
+        {required String placeName,
+        required String address,
+        required double lat,
+        required double lng,
+        required String caption,
+        String? photo}) =>
+    buckmeHostCall(
+        $id, 'publishStory', placeName, address, lat, lng, caption, photo);
+Future<void> hostDeleteStory(String id) =>
+    buckmeHostCall($id, 'deleteStory', id);
+List<Map<String, dynamic>> hostFriends() => buckmeHostCall($id, 'friends');
+Future<bool> hostAddFriend(String peerId, {String? name}) =>
+    buckmeHostCall($id, 'addFriend', peerId, name);
+Future<void> hostRemoveFriend(String peerId) =>
+    buckmeHostCall($id, 'removeFriend', peerId);
+Future<bool> hostNudge(String peerId) => buckmeHostCall($id, 'nudge', peerId);
+List<Map<String, dynamic>> hostConversations() =>
+    buckmeHostCall($id, 'conversations');
+List<Map<String, dynamic>> hostMessages(String peerId) =>
+    buckmeHostCall($id, 'messages', peerId);
+Future<bool> hostSendMessage(String peerId, String text) =>
+    buckmeHostCall($id, 'sendMessage', peerId, text);
+List<Map<String, dynamic>> hostGroups() => buckmeHostCall($id, 'groups');
+Future<Map<String, dynamic>> hostCreateGroup(String name,
+        {List<String> members = const [], String description = ''}) =>
+    buckmeHostCall($id, 'createGroup', name, members, description);
+Future<bool> hostSendGroupMessage(String groupId, String text) =>
+    buckmeHostCall($id, 'sendGroupMessage', groupId, text);
+Future<void> hostLeaveGroup(String groupId) =>
+    buckmeHostCall($id, 'leaveGroup', groupId);
+List<Map<String, dynamic>> hostNearbyFriends() =>
+    buckmeHostCall($id, 'nearbyFriends');
 ''';
 }
 
@@ -279,6 +337,156 @@ class ExtensionRuntime {
       case 'aiChat':
         return api.aiChat(D4.getRequiredArg<String>(
             positional, 2, 'prompt', 'hostAiChat'));
+      case 'communityPosts':
+        return api.communityPosts();
+      case 'communityEvents':
+        return api.communityEvents();
+      case 'postCommunityPost':
+        final text = D4.getRequiredArg<String>(
+            positional, 2, 'text', 'hostPostCommunityPost');
+        final announcement =
+            positional.length > 3 && positional[3] == true;
+        return () async {
+          final post = await api.postCommunityPost(text,
+              announcement: announcement);
+          return post;
+        }();
+      case 'postCommunityEvent':
+        final title = D4.getRequiredArg<String>(
+            positional, 2, 'title', 'hostPostCommunityEvent');
+        final rawStart = D4.getRequiredArg<Object>(
+            positional, 3, 'startAt', 'hostPostCommunityEvent');
+        final startAt = rawStart is num
+            ? rawStart.toInt()
+            : int.tryParse(rawStart.toString()) ?? 0;
+        final place = positional.length > 4 && positional[4] is String
+            ? positional[4] as String
+            : '';
+        final note = positional.length > 5 && positional[5] is String
+            ? positional[5] as String
+            : '';
+        return () async {
+          final event = await api.postCommunityEvent(
+              title: title, startAt: startAt, place: place, note: note);
+          return event;
+        }();
+      case 'removeCommunityPost':
+        return () async {
+          await api.removeCommunityPost(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemoveCommunityPost'));
+          return null;
+        }();
+      case 'removeCommunityEvent':
+        return () async {
+          await api.removeCommunityEvent(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemoveCommunityEvent'));
+          return null;
+        }();
+      case 'feedMoments':
+        return api.feedMoments();
+      case 'posts':
+        return api.posts();
+      case 'publishPost':
+        final text = D4.getRequiredArg<String>(
+            positional, 2, 'text', 'hostPublishPost');
+        final photo = positional.length > 4 && positional[4] is String
+            ? positional[4] as String
+            : null;
+        return () async =>
+            api.publishPost(text, photo: photo);
+      case 'deletePost':
+        return () async {
+          await api.deletePost(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostDeletePost'));
+          return null;
+        }();
+      case 'stories':
+        return api.stories();
+      case 'publishStory':
+        final placeName = D4.getRequiredArg<String>(
+            positional, 2, 'placeName', 'hostPublishStory');
+        final address = D4.getRequiredArg<String>(
+            positional, 3, 'address', 'hostPublishStory');
+        final rawLat = D4.getRequiredArg<Object>(
+            positional, 4, 'lat', 'hostPublishStory');
+        final rawLng = D4.getRequiredArg<Object>(
+            positional, 5, 'lng', 'hostPublishStory');
+        final caption = D4.getRequiredArg<String>(
+            positional, 6, 'caption', 'hostPublishStory');
+        final photo = positional.length > 7 && positional[7] is String
+            ? positional[7] as String
+            : null;
+        return () async => api.publishStory(
+              placeName: placeName,
+              address: address,
+              lat: rawLat is num ? rawLat.toDouble() : 0,
+              lng: rawLng is num ? rawLng.toDouble() : 0,
+              caption: caption,
+              photo: photo,
+            );
+      case 'deleteStory':
+        return () async {
+          await api.deleteStory(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostDeleteStory'));
+          return null;
+        }();
+      case 'friends':
+        return api.friends();
+      case 'addFriend':
+        final peerId = D4.getRequiredArg<String>(
+            positional, 2, 'peerId', 'hostAddFriend');
+        final name = positional.length > 3 && positional[3] is String
+            ? positional[3] as String
+            : null;
+        return () async => api.addFriend(peerId, name: name);
+      case 'removeFriend':
+        return () async {
+          await api.removeFriend(D4.getRequiredArg<String>(
+              positional, 2, 'peerId', 'hostRemoveFriend'));
+          return null;
+        }();
+      case 'nudge':
+        return () async => api.nudge(D4.getRequiredArg<String>(
+            positional, 2, 'peerId', 'hostNudge'));
+      case 'conversations':
+        return api.conversations();
+      case 'messages':
+        return api.messages(D4.getRequiredArg<String>(
+            positional, 2, 'peerId', 'hostMessages'));
+      case 'sendMessage':
+        return () async => api.sendMessage(
+            D4.getRequiredArg<String>(
+                positional, 2, 'peerId', 'hostSendMessage'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'text', 'hostSendMessage'));
+      case 'groups':
+        return api.groups();
+      case 'createGroup':
+        final name = D4.getRequiredArg<String>(
+            positional, 2, 'name', 'hostCreateGroup');
+        final rawMembers = positional.length > 3 && positional[3] is List
+            ? (positional[3] as List).whereType<String>().toList()
+            : <String>[];
+        final description =
+            positional.length > 4 && positional[4] is String
+                ? positional[4] as String
+                : '';
+        return () async =>
+            api.createGroup(name, members: rawMembers, description: description);
+      case 'sendGroupMessage':
+        return () async => api.sendGroupMessage(
+            D4.getRequiredArg<String>(
+                positional, 2, 'groupId', 'hostSendGroupMessage'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'text', 'hostSendGroupMessage'));
+      case 'leaveGroup':
+        return () async {
+          await api.leaveGroup(D4.getRequiredArg<String>(
+              positional, 2, 'groupId', 'hostLeaveGroup'));
+          return null;
+        }();
+      case 'nearbyFriends':
+        return api.nearbyFriends();
       default:
         throw StateError('Unknown host API operation "$op"');
     }
