@@ -522,41 +522,41 @@ Widget build(BuildContext context) {
       expect(() => api.postErrand(title: 'x'),
           throwsA(isA<ExtensionPermissionException>()));
       final granted = buildApi({ExtensionPermission.social});
-      expect(granted.errands, isEmpty);
+      expect(granted.errands(), isEmpty);
       final errand = await granted.postErrand(title: 'Pick up bread');
       expect(errand['title'], 'Pick up bread');
       expect(errand['mine'], true);
       expect(errand['status'], 'open');
-      expect(granted.errands, hasLength(1));
+      expect(granted.errands(), hasLength(1));
       expect(await granted.acceptErrand(errand['id'] as String), isTrue);
-      expect(granted.errands.single['status'], 'accepted');
+      expect(granted.errands().single['status'], 'accepted');
       expect(
           await granted.completeErrand(errand['id'] as String), isTrue);
-      expect(granted.errands.single['status'], 'done');
+      expect(granted.errands().single['status'], 'done');
       expect(await granted.reopenErrand(errand['id'] as String), isTrue);
-      expect(granted.errands.single['status'], 'open');
+      expect(granted.errands().single['status'], 'open');
       await granted.removeErrand(errand['id'] as String);
-      expect(granted.errands, isEmpty);
+      expect(granted.errands(), isEmpty);
       expect(() => granted.postErrand(title: '  '),
           throwsA(isA<ArgumentError>()));
     });
 
     test('carpools read and write with the social grant', () async {
       final granted = buildApi({ExtensionPermission.social});
-      expect(granted.carpools, isEmpty);
+      expect(granted.carpools(), isEmpty);
       final ride = await granted.offerRide(
           fromLabel: 'Home', toLabel: 'Airport', seats: 2);
       expect(ride['seats'], 2);
       expect(ride['seatsLeft'], 2);
       expect(ride['mine'], true);
-      expect(granted.carpools, hasLength(1));
+      expect(granted.carpools(), hasLength(1));
       expect(await granted.claimSeat(ride['id'] as String), isTrue);
-      expect(granted.carpools.single['seatsLeft'], 1);
-      expect(granted.carpools.single['rider'], true);
+      expect(granted.carpools().single['seatsLeft'], 1);
+      expect(granted.carpools().single['rider'], true);
       expect(await granted.releaseSeat(ride['id'] as String), isTrue);
-      expect(granted.carpools.single['rider'], false);
+      expect(granted.carpools().single['rider'], false);
       await granted.removeCarpool(ride['id'] as String);
-      expect(granted.carpools, isEmpty);
+      expect(granted.carpools(), isEmpty);
       expect(() => granted.offerRide(fromLabel: 'Home', toLabel: ' '),
           throwsA(isA<ArgumentError>()));
       expect(
@@ -567,24 +567,24 @@ Widget build(BuildContext context) {
 
     test('pools read and write with the social grant', () async {
       final granted = buildApi({ExtensionPermission.social});
-      expect(granted.pools, isEmpty);
+      expect(granted.pools(), isEmpty);
       final pool = await granted.createPool(
           title: 'Rice', unitPrice: 10, targetQty: 20, soloPrice: 14);
       expect(pool['targetQty'], 20);
       expect(pool['myQty'], 0);
       expect(pool['mine'], true);
       expect(pool['savings'], 0);
-      expect(granted.pools, hasLength(1));
+      expect(granted.pools(), hasLength(1));
       expect(await granted.joinPool(pool['id'] as String, 4), isTrue);
-      expect(granted.pools.single['myQty'], 4);
-      expect(granted.pools.single['totalQty'], 4);
-      expect((granted.pools.single['savings'] as num).toDouble(), 16);
+      expect(granted.pools().single['myQty'], 4);
+      expect(granted.pools().single['totalQty'], 4);
+      expect((granted.pools().single['savings'] as num).toDouble(), 16);
       expect(await granted.leavePool(pool['id'] as String), isTrue);
-      expect(granted.pools.single['myQty'], 0);
+      expect(granted.pools().single['myQty'], 0);
       expect(await granted.closePool(pool['id'] as String), isTrue);
-      expect(granted.pools.single['closed'], true);
+      expect(granted.pools().single['closed'], true);
       await granted.removePool(pool['id'] as String);
-      expect(granted.pools, isEmpty);
+      expect(granted.pools(), isEmpty);
       expect(() => granted.createPool(title: 'x', unitPrice: 0, targetQty: 5),
           throwsA(isA<ArgumentError>()));
       expect(
@@ -593,15 +593,15 @@ Widget build(BuildContext context) {
 
     test('prices read and write with the social grant', () async {
       final granted = buildApi({ExtensionPermission.social});
-      expect(granted.prices, isEmpty);
+      expect(granted.prices(), isEmpty);
       final price = await granted.sharePrice(
           item: 'Rice', store: 'Central market', price: 25);
       expect(price['price'], 25);
       expect(price['mine'], true);
-      expect(granted.prices, hasLength(1));
-      expect(granted.prices.single['groupKey'], 'rice');
+      expect(granted.prices(), hasLength(1));
+      expect(granted.prices().single['groupKey'], 'rice');
       await granted.removePrice(price['id'] as String);
-      expect(granted.prices, isEmpty);
+      expect(granted.prices(), isEmpty);
       expect(
           () => granted.sharePrice(
               item: ' ', store: 'x', price: 1),
@@ -614,13 +614,13 @@ Widget build(BuildContext context) {
 
     test('sou-sous read and write with the transactions grant', () async {
       final granted = buildApi({ExtensionPermission.transactions});
-      expect(granted.souSous, isEmpty);
+      expect(granted.souSous(), isEmpty);
       final club = await granted.createSouSou(
           name: 'Work', amount: 50, members: ['You', 'Maria']);
       expect(club['pot'], 100);
       expect(club['paidCount'], 0);
       expect(club['nextRecipientName'], 'You');
-      expect(granted.souSous, hasLength(1));
+      expect(granted.souSous(), hasLength(1));
       final updated = await granted.setSouSouMemberPaid(
           club['id'] as String,
           ((club['members'] as List).first as Map<String, dynamic>)['id']
@@ -640,7 +640,7 @@ Widget build(BuildContext context) {
           await granted.setSouSouArchived(club['id'] as String, true);
       expect(closed['archived'], true);
       await granted.deleteSouSou(club['id'] as String);
-      expect(granted.souSous, isEmpty);
+      expect(granted.souSous(), isEmpty);
       expect(
           () => granted.createSouSou(
               name: 'x', amount: 10, members: ['You']),
@@ -653,7 +653,7 @@ Widget build(BuildContext context) {
       final stats = granted.noSpendStats();
       expect(stats['currentStreak'], 0);
       expect(stats['hasLedger'], false);
-      expect(granted.spendZones, isEmpty);
+      expect(granted.spendZones(), isEmpty);
       expect(granted.spendZoneAlerts, isFalse);
       await granted.setSpendZoneAlerts(true);
       expect(granted.spendZoneAlerts, isTrue);
@@ -661,9 +661,9 @@ Widget build(BuildContext context) {
           name: 'Mall', lat: 17.5, lng: -88.2, radius: 300);
       expect(zone['name'], 'Mall');
       expect(zone['radius'], 300);
-      expect(granted.spendZones, hasLength(1));
+      expect(granted.spendZones(), hasLength(1));
       await granted.removeSpendZone(zone['id'] as String);
-      expect(granted.spendZones, isEmpty);
+      expect(granted.spendZones(), isEmpty);
       await granted.setSpendZoneAlerts(false);
       expect(granted.spendZoneAlerts, isFalse);
       expect(
