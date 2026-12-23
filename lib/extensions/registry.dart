@@ -165,19 +165,29 @@ class ExtensionRegistry {
     }
   }
 
-  /// Test-only: clears the cached repo list and the persisted store, so a
-  /// test that stubs only its own repos does not hit the real official
-  /// registry. `addRepo` after this seeds exactly what the test stubs.
+  /// Test-only: clears the cached repo list and the persisted store, and
+  /// suppresses the official-registry re-seed until [debugRestoreOfficial]
+  /// is called. Tests that stub only their own repos use this so the stub
+  /// is the only thing consulted.
   @visibleForTesting
   Future<void> debugResetRepos() async {
     _repos = [];
     _loaded = false;
+    _seedOfficial = false;
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_reposKey);
   }
 
+  /// Test-only: restores the official-registry re-seed (the production
+  /// behavior).
+  @visibleForTesting
+  void debugRestoreOfficial() {
+    _seedOfficial = true;
+  }
+
   List<String> _repos = [];
   bool _loaded = false;
+  bool _seedOfficial = true;
 
   Future<List<String>> repos() async {
     if (_loaded) return List.unmodifiable(_repos);
@@ -187,7 +197,7 @@ class ExtensionRegistry {
     // and the user never has to type its link. It can be removed from the
     // marketplace UI (the repo list is still theirs), but it comes back on
     // the next app start.
-    if (!_repos.contains(officialRegistryRepo)) {
+    if (_seedOfficial && !_repos.contains(officialRegistryRepo)) {
       _repos = [..._repos, officialRegistryRepo];
       await prefs.setStringList(_reposKey, _repos);
     }
@@ -214,7 +224,7 @@ class ExtensionRegistry {
     _repos = _repos.where((r) => r != ownerName).toList();
     // The official registry always comes back: it is the default catalog,
     // not a user choice, so removing it is a no-op for the next read.
-    if (!_repos.contains(officialRegistryRepo)) {
+    if (_seedOfficial && !_repos.contains(officialRegistryRepo)) {
       _repos = [..._repos, officialRegistryRepo];
     }
     final prefs = await SharedPreferences.getInstance();

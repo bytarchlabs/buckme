@@ -248,7 +248,6 @@ void main() {
       await ExtensionRegistry.instance.debugResetRepos();
       await ExtensionRegistry.instance.addRepo('alice/extensions');
     });
-
     test('a valid release becomes a listing', () async {
       final client = StubClient({
         'https://api.github.com/repos/alice/extensions/releases?per_page=100':
