@@ -352,6 +352,7 @@ Widget build(BuildContext context) {
       final data = AppData();
       data.debugResetForTest();
       await data.init();
+      await data.clearAll();
     });
 
     ExtensionHostApi buildApi(Set<ExtensionPermission> granted) =>

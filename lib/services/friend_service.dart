@@ -156,6 +156,19 @@ class FriendService {
   /// Bulk pool ids removed or dismissed on this phone.
   final Set<String> _poolsRemoved = {};
   final _poolController = StreamController<List<BulkPool>>.broadcast();
+
+  /// Test hook: forgets every dismissal so seeded data shows up in the
+  /// live lists and the feed again.
+  void debugResetDismissalsForTest() {
+    _dealsRemoved.clear();
+    _pricesRemoved.clear();
+    _errandsRemoved.clear();
+    _carpoolsRemoved.clear();
+    _poolsRemoved.clear();
+    _splitsRemoved.clear();
+    _communityRemoved.clear();
+    _helpRemoved.clear();
+  }
   /// Receipt split ids removed or dismissed on this phone.
   final Set<String> _splitsRemoved = {};
   final _splitController = StreamController<List<ReceiptSplit>>.broadcast();

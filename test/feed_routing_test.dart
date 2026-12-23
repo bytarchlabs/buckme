@@ -15,7 +15,9 @@ import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/bulk_pool.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/sou_sou.dart';
+import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/services/feed_service.dart';
+import 'package:buckme_savings/services/friend_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -26,6 +28,7 @@ void main() {
     data.debugResetForTest();
     await data.init();
     await data.clearAll();
+    FriendService.instance.debugResetDismissalsForTest();
   });
 
   test('a community post on the feed opens the Community extension', () async {
@@ -112,6 +115,19 @@ void main() {
         updatedAt: now,
       ),
     ]);
+    // A sou-sou payout moment only appears once a payout is recorded.
+    final club = data.souSous.single;
+    await data.setSouSous([
+      club.copyWith(payouts: [
+        SouSouPayout(
+          round: 0,
+          memberId: 'm-1',
+          memberName: 'You',
+          amount: club.pot,
+          at: now,
+        ),
+      ]),
+    ]);
 
     final moments = FeedService.build();
     expect(
@@ -139,7 +155,19 @@ void main() {
     }
   });
 
-  test('the no-spend moment opens the No-spend extension', () {
+  test('the no-spend moment opens the No-spend extension', () async {
+    // A no-spend streak needs a ledger with days and no expense today.
+    final data = AppData();
+    final now = DateTime.now();
+    final yesterday = DateTime(now.year, now.month, now.day - 1);
+    await data.addTransaction(Tx(
+      title: 'Salary',
+      amount: 500,
+      date: 'Jan 1',
+      positive: true,
+      timestamp: yesterday.millisecondsSinceEpoch,
+    ), applyRoundUp: false);
+
     final moments = FeedService.build();
     final moment = moments.firstWhere((m) => m.id == 'no-spend');
     expect(moment.route, '/extension');
