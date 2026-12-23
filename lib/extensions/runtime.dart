@@ -4,8 +4,9 @@
 // The runtime:
 //  1. hands the sources to a SourceFlutterD4rt interpreter (full Flutter
 //     Material bridge, so the extension builds real widgets)
-//  2. injects a per-extension host API as top-level functions under a
-//     `package:ext_api` library URI, so the extension calls `hostNotify()`,
+//  2. injects a per-extension host API as top-level functions under the
+//     documented `package:ext_api/ext_api.dart` URI and under any bundled
+//     host API stub path, so the extension calls `hostNotify()`,
 //     `hostFetch()` and friends without knowing they are permission checks
 //  3. calls the entrypoint's top-level `build(BuildContext)` and returns
 //     the resulting native Widget
@@ -21,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:tom_d4rt/tom_d4rt.dart';
 import 'package:tom_d4rt_flutter/tom_d4rt_flutter.dart';
 
+import 'package:buckme_savings/extensions/bundle_paths.dart';
 import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -28,6 +30,28 @@ import 'package:buckme_savings/extensions/permissions.dart';
 /// The library URI the host API is registered under. Extensions import it
 /// with `import 'package:ext_api/ext_api.dart';`.
 const String kHostApiLibrary = 'package:ext_api/ext_api.dart';
+
+/// Banner carried by the host API stub (`lib/ext_api.dart` in the example
+/// bundles). A bundled source containing it is served from the host API
+/// bridge instead of being interpreted, so its throwing stubs never run.
+const String kHostApiStubMarker = 'Host API for BuckMe extensions';
+
+/// Library URIs the host API must be registered under for [sources]: the
+/// documented `package:ext_api/ext_api.dart`, plus any bundled copy of the
+/// host API stub an extension imports relatively (for example
+/// `lib/ext_api.dart`). Registering the stub's own path as a bridged library
+/// makes the interpreter bind the extension's calls to the host
+/// implementations instead of executing the stub's throwing functions.
+List<String> hostApiLibrariesFor(Map<String, String> sources) {
+  final libraries = <String>[kHostApiLibrary];
+  for (final entry in sources.entries) {
+    if (entry.value.contains(kHostApiStubMarker) &&
+        !libraries.contains(entry.key)) {
+      libraries.add(entry.key);
+    }
+  }
+  return libraries;
+}
 
 class ExtensionLoadException implements Exception {
   ExtensionLoadException(this.message);
@@ -38,7 +62,14 @@ class ExtensionLoadException implements Exception {
 }
 
 class ExtensionRuntime {
-  ExtensionRuntime._() : _runner = SourceFlutterD4rt();
+  // `reuseAcrossRuns: false` keeps the interpreter from serving the host API
+  // module out of its process-global bridged-module cache: that cache would
+  // reuse the closures (and therefore the extension id and permission grants)
+  // of whichever extension was opened first. Each extension build gets fresh
+  // module environments bound to its own ExtensionHostApi instead.
+  ExtensionRuntime._()
+      : _runner = SourceFlutterD4rt.withInterpreter(
+            D4rt(reuseAcrossRuns: false));
 
   static final ExtensionRuntime instance = ExtensionRuntime._();
 
@@ -75,7 +106,7 @@ class ExtensionRuntime {
     );
     try {
       final interpreter = _runner.interpreter;
-      _injectHostApi(interpreter, api);
+      _injectHostApi(interpreter, api, hostApiLibrariesFor(sources));
       final program = _resolveProgram(manifest.entrypoint, sources);
       return _runner.buildProgram<Widget>(program, buildContext: context);
     } on ExtensionLoadException {
@@ -89,64 +120,39 @@ class ExtensionRuntime {
   }
 
   /// Builds the source map into a [SampleProgram] rooted at the entrypoint,
-  /// resolving only relative imports between the bundle's own files. A file
-  /// importing something outside the bundle (or a parent path) is rejected.
+  /// resolving only relative imports between the bundle's own files. Imports
+  /// resolve against the importing file's directory (`lib/main.dart` +
+  /// `ext_api.dart` -> `lib/ext_api.dart`). A file importing something
+  /// outside the bundle (or a parent path) is rejected.
   SampleProgram _resolveProgram(
       String entrypoint, Map<String, String> sources) {
-    final resolved = <String, String>{};
-    final pending = <String>[entrypoint];
-    while (pending.isNotEmpty) {
-      final path = pending.removeLast();
-      if (resolved.containsKey(path)) continue;
-      final source = sources[path];
-      if (source == null) {
-        throw ExtensionLoadException(
-            'Import "$path" is not part of the extension bundle');
-      }
-      resolved[path] = source;
-      pending.addAll(_relativeImports(source));
+    try {
+      return SampleProgram(
+        libraryUri: entrypoint,
+        basePath: '',
+        sources: resolveBundleSources(entrypoint, sources),
+      );
+    } on BundleImportException catch (e) {
+      throw ExtensionLoadException(e.message);
     }
-    return SampleProgram(
-      libraryUri: entrypoint,
-      basePath: '',
-      sources: resolved,
-    );
-  }
-
-  /// Relative `import 'x.dart'` paths in a source file, normalized to
-  /// bundle-relative paths. `package:` and `dart:` imports stay out: those
-  /// resolve through the bridge layer.
-  static final RegExp _importPattern =
-      RegExp(r'''import\s+['"]([^'"]+)['"]''');
-
-  List<String> _relativeImports(String source) {
-    final out = <String>[];
-    for (final match in _importPattern.allMatches(source)) {
-      final raw = match.group(1) ?? '';
-      if (raw.startsWith('dart:') || raw.startsWith('package:')) continue;
-      if (raw.startsWith('/')) {
-        throw ExtensionLoadException('Absolute imports are not allowed');
-      }
-      if (raw.contains('..')) {
-        throw ExtensionLoadException('Parent-path imports are not allowed');
-      }
-      // Relative to the importing file's directory; the bundle is flat
-      // (lib/...), so resolve lexically.
-      out.add(_normalize(raw));
-    }
-    return out;
-  }
-
-  String _normalize(String raw) {
-    if (raw.startsWith('./')) return raw.substring(2);
-    return raw;
   }
 
   /// Registers the host API functions the extension can import. Each is a
   /// thin closure over the per-extension [api], so the permission checks
   /// inside it are the extension's own grants. The signature is
   /// `(visitor, positional, named, typeArgs)` per the D4 bridge contract.
-  void _injectHostApi(D4rt interpreter, ExtensionHostApi api) {
+  /// Registered under every library URI in [libraries] so both the
+  /// `package:ext_api/ext_api.dart` import and a relative import of a bundled
+  /// host API stub resolve to the real implementations.
+  void _injectHostApi(
+      D4rt interpreter, ExtensionHostApi api, Iterable<String> libraries) {
+    for (final library in libraries) {
+      _injectHostApiInto(interpreter, api, library);
+    }
+  }
+
+  void _injectHostApiInto(
+      D4rt interpreter, ExtensionHostApi api, String library) {
     // Idempotent: re-registering the same names on the same URI replaces
     // them, and the interpreter tolerates a repeated registration.
     interpreter.registertopLevelFunction(
@@ -158,19 +164,19 @@ class ExtensionRuntime {
                 positional, 1, 'value', 'hostStorageSet'));
         return null;
       },
-      kHostApiLibrary,
+      library,
     );
     interpreter.registertopLevelFunction(
       'hostStorageGet',
       (visitor, positional, named, typeArgs) => api.storageGet(
           D4.getRequiredArg<String>(positional, 0, 'key', 'hostStorageGet')),
-      kHostApiLibrary,
+      library,
     );
     interpreter.registertopLevelFunction(
       'hostFetch',
       (visitor, positional, named, typeArgs) =>
           api.fetch(D4.getRequiredArg<String>(positional, 0, 'url', 'hostFetch')),
-      kHostApiLibrary,
+      library,
     );
     interpreter.registertopLevelFunction(
       'hostNotify',
@@ -181,21 +187,21 @@ class ExtensionRuntime {
         );
         return null;
       },
-      kHostApiLibrary,
+      library,
     );
     interpreter.registerGlobalGetter(
-        'hostUserName', () => api.userName, kHostApiLibrary);
+        'hostUserName', () => api.userName, library);
     interpreter.registerGlobalGetter(
-        'hostUserHandle', () => api.userHandle, kHostApiLibrary);
+        'hostUserHandle', () => api.userHandle, library);
     interpreter.registerGlobalGetter(
-        'hostCheckingBalance', () => api.checkingBalance, kHostApiLibrary);
+        'hostCheckingBalance', () => api.checkingBalance, library);
     interpreter.registerGlobalGetter(
-        'hostSavingsBalance', () => api.savingsBalance, kHostApiLibrary);
+        'hostSavingsBalance', () => api.savingsBalance, library);
     interpreter.registertopLevelFunction(
       'hostRecentTransactions',
       (visitor, positional, named, typeArgs) => api.recentTransactions(
           limit: D4.getNamedArgWithDefault<int>(named, 'limit', 20)),
-      kHostApiLibrary,
+      library,
     );
     interpreter.registertopLevelFunction(
       'hostLog',
@@ -203,7 +209,7 @@ class ExtensionRuntime {
         api.log(D4.getRequiredArg<String>(positional, 0, 'message', 'hostLog'));
         return null;
       },
-      kHostApiLibrary,
+      library,
     );
     // A JSON helper so extensions do not hand-roll encoding for storage.
     interpreter.registertopLevelFunction(
@@ -211,14 +217,14 @@ class ExtensionRuntime {
       (visitor, positional, named, typeArgs) =>
           jsonEncode(D4.getRequiredArg<Object>(positional, 0, 'value',
               'hostJsonEncode')),
-      kHostApiLibrary,
+      library,
     );
     interpreter.registertopLevelFunction(
       'hostJsonDecode',
       (visitor, positional, named, typeArgs) => jsonDecode(
           D4.getRequiredArg<String>(positional, 0, 'source',
               'hostJsonDecode')),
-      kHostApiLibrary,
+      library,
     );
   }
 }

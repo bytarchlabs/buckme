@@ -46,6 +46,13 @@ Widget build(BuildContext context) {
 }
 ```
 
+The weather example keeps a local copy of the same contract at
+`lib/ext_api.dart` so it analyzes standalone and imports it relatively
+(`import 'ext_api.dart';`). Both forms work at runtime: the host serves the
+real implementations and the stub's throwing bodies never run. Relative
+imports resolve against the importing file's folder (`lib/main.dart` +
+`ext_api.dart` -> `lib/ext_api.dart`); absolute paths and `..` are rejected.
+
 | Function | Permission | What it does |
 | --- | --- | --- |
 | `hostStorageSet(key, value)` / `hostStorageGet(key)` | `storage` | Per-extension key-value store, namespaced under the extension id |

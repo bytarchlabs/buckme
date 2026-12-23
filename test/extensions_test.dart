@@ -4,20 +4,24 @@
 // The manifest is the security contract (what the extension is and what it
 // may touch), the host API is the enforcement point (every call checks the
 // grant), and the manager is the lifecycle (install, enable, disable,
-// uninstall). The interpreted rendering itself needs a device; CI covers the
-// contract that surrounds it.
+// uninstall). The render tests at the end of the bundle-import group drive
+// the real interpreter against minimal and example bundles.
 
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/bundle_paths.dart';
 import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/extensions/runtime.dart';
 
 const _validManifest = '''
 {
@@ -103,6 +107,155 @@ void main() {
       final (manifest, error) = ExtensionManifest.parse('{not json');
       expect(manifest, isNull);
       expect(error, isNotNull);
+    });
+  });
+
+  group('bundle imports', () {
+    test('relative imports resolve against the importing file', () {
+      expect(resolveBundleImport('lib/main.dart', 'ext_api.dart'),
+          'lib/ext_api.dart');
+      expect(resolveBundleImport('lib/main.dart', './helper.dart'),
+          'lib/helper.dart');
+      expect(resolveBundleImport('lib/widgets/card.dart', 'helper.dart'),
+          'lib/widgets/helper.dart');
+      expect(resolveBundleImport('main.dart', 'ext_api.dart'), 'ext_api.dart');
+    });
+
+    test('dart: and package: imports stay with the interpreter', () {
+      expect(resolveBundleImport('lib/main.dart', 'dart:math'), isNull);
+      expect(
+          resolveBundleImport('lib/main.dart', 'package:flutter/material.dart'),
+          isNull);
+      expect(
+          resolveBundleImport(
+              'lib/main.dart', 'package:ext_api/ext_api.dart'),
+          isNull);
+    });
+
+    test('imports that escape the bundle are rejected', () {
+      for (final raw in const [
+        '/etc/passwd',
+        '../secret.dart',
+        'sub/../../secret.dart',
+        'sub\\helper.dart',
+        'https://example.com/x.dart',
+      ]) {
+        expect(
+            () => resolveBundleImport('lib/main.dart', raw),
+            throwsA(isA<BundleImportException>()),
+            reason: raw);
+      }
+    });
+
+    test('the import graph includes transitively imported bundle files', () {
+      final resolved = resolveBundleSources('lib/main.dart', {
+        'lib/main.dart': '''
+import 'package:flutter/material.dart';
+import 'ext_api.dart';
+import 'widgets/card.dart';
+Widget build(BuildContext context) => const SizedBox();
+''',
+        'lib/ext_api.dart':
+            'Future<String> hostFetch(String url) => throw UnimplementedError();',
+        'lib/widgets/card.dart': "import 'helper.dart';\nclass Card {}",
+        'lib/widgets/helper.dart': 'int helper() => 1;',
+        'lib/unused.dart': 'int unused() => 0;',
+      });
+      expect(
+          resolved.keys,
+          containsAll([
+            'lib/main.dart',
+            'lib/ext_api.dart',
+            'lib/widgets/card.dart',
+            'lib/widgets/helper.dart',
+          ]));
+      expect(resolved.containsKey('lib/unused.dart'), isFalse);
+    });
+
+    test('a missing relative import is reported with its resolved path', () {
+      expect(
+          () => resolveBundleSources('lib/main.dart', {
+                'lib/main.dart': "import 'missing.dart';\nvoid main() {}",
+              }),
+          throwsA(predicate((e) =>
+              e is BundleImportException &&
+              e.message.contains('lib/missing.dart') &&
+              e.message.contains('not part of the extension bundle'))));
+    });
+
+    test('bundled host API stubs are served from the host bridge', () {
+      final libraries = hostApiLibrariesFor({
+        'lib/main.dart': "import 'ext_api.dart';",
+        'lib/ext_api.dart': '// Host API for BuckMe extensions.\n'
+            'Future<String> hostFetch(String url) => throw UnimplementedError();',
+      });
+      expect(libraries, [kHostApiLibrary, 'lib/ext_api.dart']);
+    });
+
+    testWidgets(
+        'an extension importing a bundled ext_api.dart stub renders with the '
+        'host API', (tester) async {
+      final manifest = ExtensionManifest.parse(_validManifest).$1!;
+      ExtensionLog.instance.clear(manifest.id);
+      final sources = <String, String>{
+        'manifest.json': _validManifest,
+        'lib/main.dart': '''
+import 'package:flutter/material.dart';
+import 'ext_api.dart';
+
+Widget build(BuildContext context) {
+  hostLog('stub-bridge-ok');
+  return const Text('extension-rendered');
+}
+''',
+        'lib/ext_api.dart': '// Host API for BuckMe extensions.\n'
+            'void hostLog(String message) => throw UnimplementedError();',
+      };
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(builder: (context) {
+          final widget = ExtensionRuntime.instance.build(
+            manifest: manifest,
+            sources: sources,
+            grants: const ExtensionGrants({}),
+            context: context,
+          );
+          return Scaffold(body: widget);
+        }),
+      ));
+      expect(find.text('extension-rendered'), findsOneWidget);
+      expect(
+          ExtensionLog.instance
+              .forExtension(manifest.id)
+              .any((line) => line.contains('stub-bridge-ok')),
+          isTrue);
+    });
+
+    testWidgets('the Weather example renders with its local ext_api stub',
+        (tester) async {
+      final manifestRaw =
+          File('examples/weather_extension/manifest.json').readAsStringSync();
+      final manifest = ExtensionManifest.parse(manifestRaw).$1!;
+      final sources = <String, String>{
+        'manifest.json': manifestRaw,
+        'lib/main.dart': File('examples/weather_extension/lib/main.dart')
+            .readAsStringSync(),
+        'lib/ext_api.dart': File('examples/weather_extension/lib/ext_api.dart')
+            .readAsStringSync(),
+      };
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(builder: (context) {
+          final widget = ExtensionRuntime.instance.build(
+            manifest: manifest,
+            sources: sources,
+            grants: ExtensionGrants(manifest.permissions),
+            context: context,
+          );
+          return Scaffold(body: widget);
+        }),
+      ));
+      expect(find.text('Weather'), findsOneWidget);
+      expect(find.text('Tap to load the forecast.'), findsOneWidget);
+      expect(find.text('Load forecast'), findsOneWidget);
     });
   });
 

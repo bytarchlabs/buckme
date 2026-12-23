@@ -120,7 +120,7 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
                     fontWeight: FontWeight.w600)),
             const SizedBox(height: 6),
             const Text(
-                'The extension\'s developer has been logged. You can '
+                'The error was saved to this extension\'s log. You can '
                 'uninstall it from Extensions.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppTheme.textMuted, fontSize: 12)),

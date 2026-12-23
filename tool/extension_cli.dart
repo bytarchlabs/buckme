@@ -19,6 +19,7 @@
 
 import 'dart:io';
 
+import 'package:buckme_savings/extensions/bundle_paths.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 
@@ -73,7 +74,7 @@ Future<void> _validate(List<String> args) async {
   stdout.writeln(
       'Permissions: ${parsed.permissions.isEmpty ? 'none' : parsed.permissions.map((p) => p.wireName).join(', ')}');
   stdout.writeln('Files: ${sources.keys.length - 1} source file(s) + manifest');
-  final problems = _findStructuralProblems(parsed, sources);
+  final problems = findStructuralProblems(parsed, sources);
   if (problems.isNotEmpty) {
     for (final p in problems) {
       stderr.writeln('Problem: $p');
@@ -109,7 +110,7 @@ Future<void> _package(List<String> args) async {
     stderr.writeln('Manifest error: $parseError');
     exit(1);
   }
-  final problems = _findStructuralProblems(parsed, sources);
+  final problems = findStructuralProblems(parsed, sources);
   if (problems.isNotEmpty) {
     for (final p in problems) {
       stderr.writeln('Problem: $p');
@@ -160,7 +161,7 @@ Future<(Map<String, String>?, String?)> _collectSources(Directory dir) async {
 
 /// Structural checks the host will apply at install time, run here so a
 /// publisher sees them before publishing.
-List<String> _findStructuralProblems(
+List<String> findStructuralProblems(
     ExtensionManifest manifest, Map<String, String> sources) {
   final problems = <String>[];
   if (sources[manifest.entrypoint] == null) {
@@ -179,18 +180,19 @@ List<String> _findStructuralProblems(
       problems.add('Path $path uses backslashes; use forward slashes');
     }
   }
-  // Relative imports must resolve inside the bundle.
-  final importPattern = RegExp(r'''import\s+['"]([^'"]+)['"]''');
+  // Relative imports resolve against the importing file's directory, exactly
+  // as the runtime does, and must stay inside the bundle.
   for (final e in sources.entries) {
-    for (final match in importPattern.allMatches(e.value)) {
+    for (final match in extensionImportPattern.allMatches(e.value)) {
       final raw = match.group(1) ?? '';
-      if (raw.startsWith('dart:') || raw.startsWith('package:')) continue;
-      if (raw.startsWith('/') || raw.contains('..')) {
-        problems.add(
-            '${e.key} imports "$raw", which is outside the bundle');
+      final String? resolved;
+      try {
+        resolved = resolveBundleImport(e.key, raw);
+      } on BundleImportException {
+        problems.add('${e.key} imports "$raw", which is outside the bundle');
         continue;
       }
-      final resolved = raw.startsWith('./') ? raw.substring(2) : raw;
+      if (resolved == null) continue;
       if (!sources.containsKey(resolved)) {
         problems.add(
             '${e.key} imports "$resolved", which is not in the bundle');

@@ -61,10 +61,13 @@ Two rings, both enforced in the host:
    script that tries `dart:io` gets a runtime error, not host data.
 2. **The host API's permission checks.** The only host functionality an
    extension can reach is the API registered under
-   `package:ext_api/ext_api.dart`, and every function checks the
-   extension's granted permissions first. The extension never receives a
+   `package:ext_api/ext_api.dart` (and under a bundled host API stub's own
+   path when an extension imports it relatively), and every function checks
+   the extension's granted permissions first. The extension never receives a
    host object it could walk: only top-level function closures bound to its
-   own per-extension API instance.
+   own per-extension API instance. Each extension build gets fresh
+   interpreter module environments, so one extension's closures can never be
+   reused for another.
 
 Permissions (`lib/extensions/permissions.dart`): `network`, `notifications`,
 `storage`, `profile`, `transactions`, `navigation`. Declared in the
