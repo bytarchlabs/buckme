@@ -19,14 +19,23 @@ import 'package:http/http.dart' as http;
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/models/bulk_pool.dart';
+import 'package:buckme_savings/models/commute.dart';
+import 'package:buckme_savings/models/errand.dart';
+import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/message.dart';
+import 'package:buckme_savings/models/price_entry.dart';
+import 'package:buckme_savings/models/sou_sou.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/edge_chat_service.dart';
 import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
+import 'package:buckme_savings/services/live_location_service.dart';
+import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/post_service.dart';
 import 'package:buckme_savings/services/story_service.dart';
+import 'package:geolocator/geolocator.dart';
 
 /// One extension's view of the host. All calls are permission-checked and
 /// namespaced to this extension's id.
@@ -633,6 +642,902 @@ class ExtensionHostApi {
           'seenAt': n.seenAt.millisecondsSinceEpoch,
         }
     ];
+  }
+
+  /// The last known position as a one-shot snapshot, or null when the host
+  /// has no fix. Extensions have no geolocator: they read the phone's
+  /// shared GPS cache through this and re-read it after actions to refresh.
+  /// Starting a fix may take a few seconds the first time.
+  Future<Map<String, dynamic>?> locationSnapshot() async {
+    grants.require(ExtensionPermission.location);
+    final pos = LiveLocationService.instance.current ??
+        await LiveLocationService.instance.start();
+    if (pos == null) return null;
+    return {
+      'lat': pos.latitude,
+      'lng': pos.longitude,
+    };
+  }
+
+  /// Great-circle distance in metres between two points, the same value the
+  /// map screens show. Lets extensions sort by distance and render "x m
+  /// away" without latlong2, which is not bridged.
+  double distanceMeters({
+    required double fromLat,
+    required double fromLng,
+    required double toLat,
+    required double toLng,
+  }) {
+    grants.require(ExtensionPermission.location);
+    return Geolocator.distanceBetween(fromLat, fromLng, toLat, toLng);
+  }
+
+  // ---- errands ----
+  //
+  // Errand pings are P2P: posted to every friend, expiring after 24 hours.
+  // Extensions see the same live list the Errands screen shows, and what
+  // they post is broadcast to friends the same way. Only with the `social`
+  // permission (errands are social coordination, not wallet data).
+
+  /// The live errand pings, open first then newest. Each map carries `id`,
+  /// `title`, `place`, `lat`, `lng` (null when no pin), `reward`, `note`,
+  /// `status` (`open` | `accepted` | `done`), `createdBy`, `createdByName`,
+  /// `createdAt` (ms), `updatedAt` (ms), `leftLabel` ("5h left"),
+  /// `acceptedByName` (null), `mine` and `runner` (accepted by this user).
+  List<Map<String, dynamic>> errands() {
+    grants.require(ExtensionPermission.social);
+    final myPeerId = _myPeerId;
+    return [
+      for (final e in FriendService.instance.errandsNow)
+        {
+          'id': e.id,
+          'title': e.title,
+          'place': e.place,
+          'lat': e.lat,
+          'lng': e.lng,
+          'reward': e.reward,
+          'note': e.note,
+          'status': e.status.name,
+          'createdBy': e.createdBy,
+          'createdByName': e.createdByName,
+          'createdAt': e.createdAt,
+          'updatedAt': e.updatedAt,
+          'leftLabel': e.leftLabel,
+          'acceptedByName': e.acceptedByName,
+          'mine': e.createdBy == myPeerId,
+          'runner': e.acceptedBy == myPeerId,
+        }
+    ];
+  }
+
+  /// Posts an errand ping and broadcasts it to friends. `lat`/`lng` attach
+  /// the map pin. Returns the created ping (same shape as [errands]).
+  Future<Map<String, dynamic>> postErrand({
+    required String title,
+    String place = '',
+    double reward = 0,
+    String note = '',
+    double? lat,
+    double? lng,
+  }) async {
+    grants.require(ExtensionPermission.social);
+    final clean = title.trim();
+    if (clean.isEmpty) throw ArgumentError('errand title must not be empty');
+    if (clean.length > 120) {
+      throw ArgumentError('errand title too long (max 120 chars)');
+    }
+    final errand = await FriendService.instance.postErrand(
+      title: clean,
+      place: place.trim(),
+      reward: reward,
+      note: note.trim(),
+      lat: lat,
+      lng: lng,
+    );
+    return _errandMap(errand, mine: true);
+  }
+
+  /// Takes an open errand for this user. Returns false when it was just
+  /// taken by someone else or no longer open.
+  Future<bool> acceptErrand(String id) async {
+    grants.require(ExtensionPermission.social);
+    return FriendService.instance.acceptErrand(id.trim());
+  }
+
+  /// Marks an errand done (the runner or whoever asked can do this).
+  Future<bool> completeErrand(String id) async {
+    grants.require(ExtensionPermission.social);
+    return FriendService.instance.completeErrand(id.trim());
+  }
+
+  /// Puts an accepted errand back up for grabs.
+  Future<bool> reopenErrand(String id) async {
+    grants.require(ExtensionPermission.social);
+    return FriendService.instance.reopenErrand(id.trim());
+  }
+
+  /// Removes one of our own errands (broadcast), or hides someone else's on
+  /// this phone.
+  Future<void> removeErrand(String id) async {
+    grants.require(ExtensionPermission.social);
+    final clean = id.trim();
+    if (clean.isEmpty) throw ArgumentError('errand id must not be empty');
+    final mine = FriendService.instance.errandsNow
+        .any((e) => e.id == clean && e.createdBy == _myPeerId);
+    if (mine) {
+      await FriendService.instance.removeErrand(clean);
+    } else {
+      await FriendService.instance.dismissErrand(clean);
+    }
+  }
+
+  Map<String, dynamic> _errandMap(Errand e, {required bool mine}) {
+    final myPeerId = _myPeerId;
+    return {
+      'id': e.id,
+      'title': e.title,
+      'place': e.place,
+      'lat': e.lat,
+      'lng': e.lng,
+      'reward': e.reward,
+      'note': e.note,
+      'status': e.status.name,
+      'createdBy': e.createdBy,
+      'createdByName': e.createdByName,
+      'createdAt': e.createdAt,
+      'updatedAt': e.updatedAt,
+      'leftLabel': e.leftLabel,
+      'acceptedByName': e.acceptedByName,
+      'mine': mine || e.createdBy == myPeerId,
+      'runner': e.acceptedBy == myPeerId,
+    };
+  }
+
+  // ---- carpool ----
+  //
+  // Ride offers are P2P like errands, expiring after 8 hours. Only with the
+  // `social` permission.
+
+  /// The live ride offers, soonest departure first. Each map carries `id`,
+  /// `driverPeer`, `driverName`, `fromLabel`, `fromLat`, `fromLng`,
+  /// `toLabel`, `toLat`, `toLng`, `departAt` (ms or null for flexible),
+  /// `seats`, `seatsLeft`, `taken`, `isFull`, `note`, `createdAt`,
+  /// `updatedAt`, `leftLabel`, `departLabel`, `mine`, `rider` (this user has
+  /// a seat) and `riders` (`peerId`, `name`).
+  List<Map<String, dynamic>> carpools() {
+    grants.require(ExtensionPermission.social);
+    final myPeerId = _myPeerId;
+    return [
+      for (final r in FriendService.instance.carpoolsNow)
+        {
+          'id': r.id,
+          'driverPeer': r.driverPeer,
+          'driverName': r.driverName,
+          'fromLabel': r.fromLabel,
+          'fromLat': r.fromLat,
+          'fromLng': r.fromLng,
+          'toLabel': r.toLabel,
+          'toLat': r.toLat,
+          'toLng': r.toLng,
+          'departAt': r.departAt,
+          'seats': r.seats,
+          'seatsLeft': r.seatsLeft,
+          'taken': r.taken,
+          'isFull': r.isFull,
+          'note': r.note,
+          'createdAt': r.createdAt,
+          'updatedAt': r.updatedAt,
+          'leftLabel': r.leftLabel,
+          'departLabel': r.departLabel,
+          'mine': r.driverPeer == myPeerId,
+          'rider': r.hasRider(myPeerId),
+          'riders': [
+            for (final x in r.riders) {'peerId': x.peerId, 'name': x.name}
+          ],
+        }
+    ];
+  }
+
+  /// Offers empty seats and broadcasts the ride. `departAt` is ms since
+  /// epoch (null = flexible). Returns the created ride (same shape as
+  /// [carpools]).
+  Future<Map<String, dynamic>> offerRide({
+    required String fromLabel,
+    required String toLabel,
+    double? fromLat,
+    double? fromLng,
+    double? toLat,
+    double? toLng,
+    int? departAt,
+    int seats = 3,
+    String note = '',
+  }) async {
+    grants.require(ExtensionPermission.social);
+    final from = fromLabel.trim();
+    final to = toLabel.trim();
+    if (from.isEmpty) throw ArgumentError('fromLabel must not be empty');
+    if (to.isEmpty) throw ArgumentError('toLabel must not be empty');
+    if (seats < 1 || seats > 8) throw ArgumentError('seats must be 1 to 8');
+    final ride = await FriendService.instance.offerRide(
+      fromLabel: from,
+      fromLat: fromLat,
+      fromLng: fromLng,
+      toLabel: to,
+      toLat: toLat,
+      toLng: toLng,
+      departAt: departAt,
+      seats: seats,
+      note: note.trim(),
+    );
+    final myPeerId = _myPeerId;
+    return {
+      'id': ride.id,
+      'driverPeer': ride.driverPeer,
+      'driverName': ride.driverName,
+      'fromLabel': ride.fromLabel,
+      'fromLat': ride.fromLat,
+      'fromLng': ride.fromLng,
+      'toLabel': ride.toLabel,
+      'toLat': ride.toLat,
+      'toLng': ride.toLng,
+      'departAt': ride.departAt,
+      'seats': ride.seats,
+      'seatsLeft': ride.seatsLeft,
+      'taken': ride.taken,
+      'isFull': ride.isFull,
+      'note': ride.note,
+      'createdAt': ride.createdAt,
+      'updatedAt': ride.updatedAt,
+      'leftLabel': ride.leftLabel,
+      'departLabel': ride.departLabel,
+      'mine': ride.driverPeer == myPeerId,
+      'rider': false,
+      'riders': const [],
+    };
+  }
+
+  /// Claims a free seat. Returns false when the ride just filled up.
+  Future<bool> claimSeat(String id) async {
+    grants.require(ExtensionPermission.social);
+    return FriendService.instance.claimSeat(id.trim());
+  }
+
+  /// Gives up a seat this user holds.
+  Future<bool> releaseSeat(String id) async {
+    grants.require(ExtensionPermission.social);
+    return FriendService.instance.releaseSeat(id.trim());
+  }
+
+  /// Cancels one of our rides (broadcast), or hides someone else's on this
+  /// phone.
+  Future<void> removeCarpool(String id) async {
+    grants.require(ExtensionPermission.social);
+    final clean = id.trim();
+    if (clean.isEmpty) throw ArgumentError('ride id must not be empty');
+    final mine = FriendService.instance.carpoolsNow
+        .any((c) => c.id == clean && c.driverPeer == _myPeerId);
+    if (mine) {
+      await FriendService.instance.removeCarpool(clean);
+    } else {
+      await FriendService.instance.dismissCarpool(clean);
+    }
+  }
+
+  // ---- bulk pools ----
+  //
+  // Bulk-buy pools are P2P like errands, expiring after at most 48 hours.
+  // Only with the `social` permission.
+
+  /// The live pools, open first then newest. Each map carries `id`, `title`,
+  /// `store`, `unit`, `unitPrice`, `soloPrice` (null when unknown),
+  /// `targetQty`, `note`, `createdBy`, `createdByName`, `createdAt`,
+  /// `updatedAt`, `closed`, `totalQty`, `remaining`, `progress` (0..1),
+  /// `totalCost`, `savings` (null when no solo price), `unitSaving`,
+  /// `leftLabel`, `mine`, `myQty` (this user's share) and `members`
+  /// (`peerId`, `name`, `qty`).
+  List<Map<String, dynamic>> pools() {
+    grants.require(ExtensionPermission.social);
+    final myPeerId = _myPeerId;
+    return [
+      for (final p in FriendService.instance.poolsNow)
+        {
+          'id': p.id,
+          'title': p.title,
+          'store': p.store,
+          'unit': p.unit,
+          'unitPrice': p.unitPrice,
+          'soloPrice': p.soloPrice,
+          'targetQty': p.targetQty,
+          'note': p.note,
+          'createdBy': p.createdBy,
+          'createdByName': p.createdByName,
+          'createdAt': p.createdAt,
+          'updatedAt': p.updatedAt,
+          'closed': p.closed,
+          'totalQty': p.totalQty,
+          'remaining': p.remaining,
+          'progress': p.progress,
+          'totalCost': p.totalCost,
+          'savings': p.savings,
+          'unitSaving': p.unitSaving,
+          'leftLabel': p.leftLabel,
+          'mine': p.createdBy == myPeerId,
+          'myQty': p.memberQty(myPeerId),
+          'members': [
+            for (final m in p.members)
+              {'peerId': m.peerId, 'name': m.name, 'qty': m.qty}
+          ],
+        }
+    ];
+  }
+
+  /// Starts a bulk-buy pool and shares it with friends. `deadline` is ms
+  /// since epoch, capped at 48h out. Returns the created pool (same shape
+  /// as [pools]).
+  Future<Map<String, dynamic>> createPool({
+    required String title,
+    required double unitPrice,
+    required int targetQty,
+    String store = '',
+    String unit = 'unit',
+    double? soloPrice,
+    int? deadline,
+    String note = '',
+  }) async {
+    grants.require(ExtensionPermission.social);
+    final clean = title.trim();
+    if (clean.isEmpty) throw ArgumentError('pool title must not be empty');
+    if (unitPrice <= 0) throw ArgumentError('unitPrice must be positive');
+    if (targetQty < 1) throw ArgumentError('targetQty must be at least 1');
+    final pool = await FriendService.instance.createPool(
+      title: clean,
+      store: store.trim(),
+      unit: unit.trim().isEmpty ? 'unit' : unit.trim(),
+      unitPrice: unitPrice,
+      soloPrice: soloPrice,
+      targetQty: targetQty,
+      deadline: deadline,
+      note: note.trim(),
+    );
+    final myPeerId = _myPeerId;
+    return {
+      'id': pool.id,
+      'title': pool.title,
+      'store': pool.store,
+      'unit': pool.unit,
+      'unitPrice': pool.unitPrice,
+      'soloPrice': pool.soloPrice,
+      'targetQty': pool.targetQty,
+      'note': pool.note,
+      'createdBy': pool.createdBy,
+      'createdByName': pool.createdByName,
+      'createdAt': pool.createdAt,
+      'updatedAt': pool.updatedAt,
+      'closed': pool.closed,
+      'totalQty': pool.totalQty,
+      'remaining': pool.remaining,
+      'progress': pool.progress,
+      'totalCost': pool.totalCost,
+      'savings': pool.savings,
+      'unitSaving': pool.unitSaving,
+      'leftLabel': pool.leftLabel,
+      'mine': pool.createdBy == myPeerId,
+      'myQty': 0,
+      'members': const [],
+    };
+  }
+
+  /// Adds or changes this user's share in an open pool. Returns false when
+  /// the pool just closed.
+  Future<bool> joinPool(String id, int qty) async {
+    grants.require(ExtensionPermission.social);
+    if (qty < 1 || qty > 999) throw ArgumentError('qty must be 1 to 999');
+    return FriendService.instance.joinPool(id.trim(), qty);
+  }
+
+  /// Takes this user's share back out of an open pool.
+  Future<bool> leavePool(String id) async {
+    grants.require(ExtensionPermission.social);
+    return FriendService.instance.leavePool(id.trim());
+  }
+
+  /// The creator marks the order placed, closing the pool everywhere.
+  Future<bool> closePool(String id) async {
+    grants.require(ExtensionPermission.social);
+    return FriendService.instance.closePool(id.trim());
+  }
+
+  /// Removes one of our pools (broadcast), or hides someone else's on this
+  /// phone.
+  Future<void> removePool(String id) async {
+    grants.require(ExtensionPermission.social);
+    final clean = id.trim();
+    if (clean.isEmpty) throw ArgumentError('pool id must not be empty');
+    final mine = FriendService.instance.poolsNow
+        .any((p) => p.id == clean && p.createdBy == _myPeerId);
+    if (mine) {
+      await FriendService.instance.removePool(clean);
+    } else {
+      await FriendService.instance.dismissPool(clean);
+    }
+  }
+
+  // ---- price compare ----
+  //
+  // The crowdsourced price book is P2P: prices shared with friends stay
+  // until removed, latest price per store wins. Only with the `social`
+  // permission.
+
+  /// The price book, newest first. Each map carries `id`, `item`, `store`,
+  /// `price`, `size`, `note`, `createdBy`, `createdByName`, `updatedAt`
+  /// (ms), `groupKey`, `storeKey` and `mine`.
+  List<Map<String, dynamic>> prices() {
+    grants.require(ExtensionPermission.social);
+    final myPeerId = _myPeerId;
+    return [
+      for (final p in FriendService.instance.pricesNow)
+        {
+          'id': p.id,
+          'item': p.item,
+          'store': p.store,
+          'price': p.price,
+          'size': p.size,
+          'note': p.note,
+          'createdBy': p.createdBy,
+          'createdByName': p.createdByName,
+          'updatedAt': p.updatedAt,
+          'groupKey': p.groupKey,
+          'storeKey': p.storeKey,
+          'mine': p.createdBy == myPeerId,
+        }
+    ];
+  }
+
+  /// Records a price and shares it with every friend. Returns the created
+  /// entry (same shape as [prices]).
+  Future<Map<String, dynamic>> sharePrice({
+    required String item,
+    required String store,
+    required double price,
+    String size = '',
+    String note = '',
+  }) async {
+    grants.require(ExtensionPermission.social);
+    final cleanItem = item.trim();
+    final cleanStore = store.trim();
+    if (cleanItem.isEmpty) throw ArgumentError('item must not be empty');
+    if (cleanStore.isEmpty) throw ArgumentError('store must not be empty');
+    if (price <= 0) throw ArgumentError('price must be positive');
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final entry = PriceEntry(
+      id: 'price-$now-${cleanItem.hashCode}',
+      item: cleanItem,
+      store: cleanStore,
+      price: price,
+      size: size.trim(),
+      note: note.trim(),
+      createdBy: _myPeerId,
+      createdByName: AppData.instance.userName,
+      updatedAt: now,
+    );
+    await FriendService.instance.sharePrice(entry);
+    return {
+      'id': entry.id,
+      'item': entry.item,
+      'store': entry.store,
+      'price': entry.price,
+      'size': entry.size,
+      'note': entry.note,
+      'createdBy': entry.createdBy,
+      'createdByName': entry.createdByName,
+      'updatedAt': entry.updatedAt,
+      'groupKey': entry.groupKey,
+      'storeKey': entry.storeKey,
+      'mine': true,
+    };
+  }
+
+  /// Removes one of our own prices (broadcast), or hides someone else's on
+  /// this phone.
+  Future<void> removePrice(String id) async {
+    grants.require(ExtensionPermission.social);
+    final clean = id.trim();
+    if (clean.isEmpty) throw ArgumentError('price id must not be empty');
+    final mine = FriendService.instance.pricesNow
+        .any((p) => p.id == clean && p.createdBy == _myPeerId);
+    if (mine) {
+      await FriendService.instance.removePrice(clean);
+    } else {
+      await FriendService.instance.dismissPrice(clean);
+    }
+  }
+
+  // ---- sou-sou ----
+  //
+  // Sou-sous are tracked on this phone only (no peer sync), so extension
+  // calls write the same store the Sou-sou screen reads. Only with the
+  // `transactions` permission (they are savings arrangements, not social
+  // posts).
+
+  /// The tracked sou-sous, active first then closed. Each map carries `id`,
+  /// `name`, `amount`, `period` (`weekly` | `biweekly` | `monthly`),
+  /// `startAt`, `createdAt`, `updatedAt`, `paid` (member ids), `payouts`
+  /// (`round`, `memberId`, `memberName`, `amount`, `at`), `archived`,
+  /// `pot`, `members` (`id`, `name`), `cycle`, `roundInCycle`,
+  /// `roundsPerCycle`, `paidCount`, `unpaidCount`, `allPaid`,
+  /// `collectedThisRound`, `outstandingThisRound`, `nextRecipientId`,
+  /// `nextRecipientName` (null when none), `dueDateLabel`, `dueLabel`,
+  /// `periodLabel`, `scheduleLabel`.
+  List<Map<String, dynamic>> souSous() {
+    grants.require(ExtensionPermission.transactions);
+    final all = [...AppData.instance.souSous];
+    all.sort((a, b) {
+      final byArchived = (a.archived ? 1 : 0).compareTo(b.archived ? 1 : 0);
+      if (byArchived != 0) return byArchived;
+      return b.updatedAt.compareTo(a.updatedAt);
+    });
+    return [for (final s in all) _souSouMap(s)];
+  }
+
+  Map<String, dynamic> _souSouMap(SouSou s) {
+    final recipient = s.nextRecipient;
+    return {
+      'id': s.id,
+      'name': s.name,
+      'amount': s.amount,
+      'period': s.period.name,
+      'startAt': s.startAt,
+      'createdAt': s.createdAt,
+      'updatedAt': s.updatedAt,
+      'paid': s.paid,
+      'archived': s.archived,
+      'pot': s.pot,
+      'members': [
+        for (final m in s.members) {'id': m.id, 'name': m.name}
+      ],
+      'payouts': [
+        for (final p in s.payouts)
+          {
+            'round': p.round,
+            'memberId': p.memberId,
+            'memberName': p.memberName,
+            'amount': p.amount,
+            'at': p.at,
+          }
+      ],
+      'cycle': s.cycle,
+      'roundInCycle': s.roundInCycle,
+      'roundsPerCycle': s.roundsPerCycle,
+      'paidCount': s.paidCount,
+      'unpaidCount': s.unpaidCount,
+      'allPaid': s.allPaid,
+      'collectedThisRound': s.collectedThisRound,
+      'outstandingThisRound': s.outstandingThisRound,
+      'nextRecipientId': recipient?.id,
+      'nextRecipientName': recipient?.name,
+      'dueDateLabel': s.dueDateLabel,
+      'dueLabel': s.dueLabel(),
+      'periodLabel': s.periodLabel,
+      'scheduleLabel': s.scheduleLabel,
+    };
+  }
+
+  SouSou _souSouById(String id) {
+    for (final s in AppData.instance.souSous) {
+      if (s.id == id) return s;
+    }
+    throw ArgumentError('no such sou-sou: $id');
+  }
+
+  /// Creates a sou-sou. `members` is a list of display names (the user is
+  /// member 0, "You"). Returns the created club (same shape as [souSous]).
+  Future<Map<String, dynamic>> createSouSou({
+    required String name,
+    required double amount,
+    required List<String> members,
+    String period = 'weekly',
+  }) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = name.trim();
+    if (clean.isEmpty) throw ArgumentError('sou-sou name must not be empty');
+    if (amount <= 0) throw ArgumentError('amount must be positive');
+    if (members.length < SouSou.minMembers) {
+      throw ArgumentError('a sou-sou needs at least ${SouSou.minMembers} members');
+    }
+    var periodValue = SouSouPeriod.weekly;
+    for (final p in SouSouPeriod.values) {
+      if (p.name == period.trim()) periodValue = p;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final souSou = SouSou(
+      id: 'sousou-$now-${clean.hashCode}',
+      name: clean,
+      amount: amount,
+      period: periodValue,
+      members: [
+        for (var i = 0; i < members.length; i++)
+          SouSouMember(id: 'm-$now-$i', name: members[i].trim()),
+      ],
+      startAt: now,
+      createdAt: now,
+      updatedAt: now,
+    );
+    if (!souSou.isValid) throw ArgumentError('the sou-sou is not valid');
+    await AppData.instance.setSouSous([souSou, ...AppData.instance.souSous]);
+    return _souSouMap(souSou);
+  }
+
+  /// Marks one member paid (or unpaid when [paid] is false) for the current
+  /// round. Returns the updated club.
+  Future<Map<String, dynamic>> setSouSouMemberPaid(
+      String id, String memberId, bool paid) async {
+    grants.require(ExtensionPermission.transactions);
+    final s = _souSouById(id.trim());
+    if (s.archived) throw StateError('sou-sou is closed');
+    final updated = s.copyWith(
+      paid: paid
+          ? [...s.paid, memberId]
+          : s.paid.where((p) => p != memberId).toList(),
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _saveSouSou(updated);
+    return _souSouMap(updated);
+  }
+
+  /// Marks every member paid for the current round. Returns the updated club.
+  Future<Map<String, dynamic>> markSouSouAllPaid(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final s = _souSouById(id.trim());
+    if (s.archived) throw StateError('sou-sou is closed');
+    final updated = s.copyWith(
+      paid: s.members.map((m) => m.id).toList(),
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _saveSouSou(updated);
+    return _souSouMap(updated);
+  }
+
+  /// Records the pot hand-out for the next recipient, rotating the turn.
+  /// The round must be fully paid in first. Returns the updated club.
+  Future<Map<String, dynamic>> recordSouSouPayout(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final s = _souSouById(id.trim());
+    if (s.archived) throw StateError('sou-sou is closed');
+    final recipient = s.nextRecipient;
+    if (recipient == null) throw StateError('no member is next in line');
+    if (!s.allPaid) {
+      throw StateError(
+          'every member must pay in before the payout is recorded');
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updated = s.copyWith(
+      payouts: [
+        ...s.payouts,
+        SouSouPayout(
+          round: s.payouts.length,
+          memberId: recipient.id,
+          memberName: recipient.name,
+          amount: s.pot,
+          at: now,
+        ),
+      ],
+      paid: const [],
+      updatedAt: now,
+    );
+    await _saveSouSou(updated);
+    return _souSouMap(updated);
+  }
+
+  /// Closes (or reopens) a sou-sou. Returns the updated club.
+  Future<Map<String, dynamic>> setSouSouArchived(String id, bool archived) async {
+    grants.require(ExtensionPermission.transactions);
+    final s = _souSouById(id.trim());
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final updated = s.copyWith(
+      archived: archived,
+      archivedAt: archived ? now : null,
+      clearArchivedAt: !archived,
+      updatedAt: now,
+    );
+    await _saveSouSou(updated);
+    return _souSouMap(updated);
+  }
+
+  /// Deletes a sou-sou and its payout history from this phone.
+  Future<void> deleteSouSou(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = id.trim();
+    if (clean.isEmpty) throw ArgumentError('sou-sou id must not be empty');
+    _souSouById(clean);
+    await AppData.instance
+        .setSouSous(AppData.instance.souSous.where((s) => s.id != clean).toList());
+  }
+
+  Future<void> _saveSouSou(SouSou updated) async {
+    final list = List<SouSou>.from(AppData.instance.souSous)
+      ..removeWhere((s) => s.id == updated.id)
+      ..insert(0, updated);
+    await AppData.instance.setSouSous(list);
+  }
+
+  // ---- no-spend ----
+  //
+  // Streaks are computed from the ledger; spend zones are stored on this
+  // phone. Only with the `transactions` permission. Zone warnings
+  // (the notification part) stay with the host service.
+
+  /// The no-spend streak numbers: `currentStreak`, `bestStreak`,
+  /// `noSpendThisMonth`, `trackedDays`, `totalNoSpendDays`, `spentToday`,
+  /// `hasTodaySpend`, `hasLedger`, and `days` for the streak calendar
+  /// (`day` as "yyyy-MM-dd", `noSpend`, `tracked`, `spent`).
+  Map<String, dynamic> noSpendStats() {
+    grants.require(ExtensionPermission.transactions);
+    final s = NoSpendStats.fromTransactions(AppData.instance.transactions);
+    return {
+      'currentStreak': s.currentStreak,
+      'bestStreak': s.bestStreak,
+      'noSpendThisMonth': s.noSpendThisMonth,
+      'trackedDays': s.trackedDays,
+      'totalNoSpendDays': s.totalNoSpendDays,
+      'spentToday': s.spentToday,
+      'hasTodaySpend': s.hasTodaySpend,
+      'hasLedger': s.hasLedger,
+      'days': [
+        for (final d in s.days)
+          {
+            'day':
+                '${d.day.year.toString().padLeft(4, '0')}-${d.day.month.toString().padLeft(2, '0')}-${d.day.day.toString().padLeft(2, '0')}',
+            'noSpend': d.noSpend,
+            'tracked': d.tracked,
+            'spent': d.spent,
+          }
+      ],
+    };
+  }
+
+  /// The stored spend zones, each with `id`, `name`, `lat`, `lng`,
+  /// `radius`, `note`, `createdAt`.
+  List<Map<String, dynamic>> spendZones() {
+    grants.require(ExtensionPermission.transactions);
+    return [
+      for (final z in AppData.instance.spendZones)
+        {
+          'id': z.id,
+          'name': z.name,
+          'lat': z.lat,
+          'lng': z.lng,
+          'radius': z.radius,
+          'note': z.note,
+          'createdAt': z.createdAt,
+        }
+    ];
+  }
+
+  /// Whether spend-zone warnings are on (the user's global setting).
+  bool get spendZoneAlerts {
+    grants.require(ExtensionPermission.transactions);
+    return AppData.instance.spendZoneAlerts;
+  }
+
+  /// Turns spend-zone warnings on or off. Turning them off also forgets
+  /// which zones the user is currently inside, so leaving and re-entering
+  /// notifies again when they are turned back on.
+  Future<void> setSpendZoneAlerts(bool on) async {
+    grants.require(ExtensionPermission.transactions);
+    await AppData.instance.setSpendZoneAlerts(on);
+    if (!on) NoSpendService.instance.resetZones();
+  }
+
+  /// Adds a spend zone at the given point. `radius` is metres (50-2000).
+  /// Returns the created zone (same shape as [spendZones]).
+  Future<Map<String, dynamic>> addSpendZone({
+    required String name,
+    required double lat,
+    required double lng,
+    double radius = 200,
+    String note = '',
+  }) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = name.trim();
+    if (clean.isEmpty) throw ArgumentError('zone name must not be empty');
+    if (lat < -90 || lat > 90) throw ArgumentError('lat out of range');
+    if (lng < -180 || lng > 180) throw ArgumentError('lng out of range');
+    final zone = await NoSpendService.instance.addZone(
+      name: clean,
+      lat: lat,
+      lng: lng,
+      radius: radius,
+      note: note.trim(),
+    );
+    return {
+      'id': zone.id,
+      'name': zone.name,
+      'lat': zone.lat,
+      'lng': zone.lng,
+      'radius': zone.radius,
+      'note': zone.note,
+      'createdAt': zone.createdAt,
+    };
+  }
+
+  /// Removes a spend zone.
+  Future<void> removeSpendZone(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = id.trim();
+    if (clean.isEmpty) throw ArgumentError('zone id must not be empty');
+    await NoSpendService.instance.removeZone(clean);
+  }
+
+  // ---- commute ----
+  //
+  // The commute tracker writes normal expense transactions for trip costs,
+  // so it needs the transactions permission (read and write).
+
+  /// The saved commute trips, each with `id`, `from`, `to`, `minutes`,
+  /// `cost`, `count`, plus the running totals `totalCost` and
+  /// `totalMinutes`.
+  Map<String, dynamic> commute() {
+    grants.require(ExtensionPermission.transactions);
+    return {
+      'trips': [
+        for (final t in AppData.instance.commuteTrips)
+          {
+            'id': t.id,
+            'from': t.from,
+            'to': t.to,
+            'minutes': t.minutes,
+            'cost': t.cost,
+            'count': t.count,
+          }
+      ],
+      'totalCost': AppData.instance.commuteTotalCost,
+      'totalMinutes': AppData.instance.commuteTotalMinutes,
+    };
+  }
+
+  /// Logs one commute trip: the trip entry is added (or the existing
+  /// from/to pair is incremented) and the cost is written as a normal
+  /// expense transaction, exactly like the app's own log button.
+  Future<Map<String, dynamic>> logCommuteTrip({
+    required String from,
+    required String to,
+    required double minutes,
+    required double cost,
+  }) async {
+    grants.require(ExtensionPermission.transactions);
+    final cleanFrom = from.trim();
+    final cleanTo = to.trim();
+    if (cleanFrom.isEmpty || cleanTo.isEmpty) {
+      throw ArgumentError('from and to must not be empty');
+    }
+    if (minutes < 0 || cost < 0) {
+      throw ArgumentError('minutes and cost must not be negative');
+    }
+    await AppData.instance.logCommuteTrip(
+      from: cleanFrom,
+      to: cleanTo,
+      minutes: minutes,
+      cost: cost,
+    );
+    return commute();
+  }
+
+  /// Deletes one saved trip and recomputes the running totals from the
+  /// remaining trips. Returns the updated summary (same shape as
+  /// [commute]).
+  Future<Map<String, dynamic>> removeCommuteTrip(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = id.trim();
+    if (clean.isEmpty) throw ArgumentError('trip id must not be empty');
+    final remaining = AppData.instance.commuteTrips
+        .where((t) => t.id != clean)
+        .toList();
+    await AppData.instance.setCommute(
+      remaining,
+      totalCost: remaining.fold(0.0, (s, t) => s + t.cost * t.count),
+      totalMinutes: remaining.fold(0.0, (s, t) => s + t.minutes * t.count),
+    );
+    return commute();
   }
 
   /// Runs a one-shot prompt through the user's selected local chat model.

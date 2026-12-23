@@ -375,7 +375,8 @@ class FeedService {
         authorHandle: mineAuthor.handle,
         place: 'No-spend streak',
         badge: '${n}d',
-        route: '/no-spend',
+        route: '/extension',
+        routeArgs: 'com.example.no-spend',
         mine: true,
       ));
     }
@@ -429,7 +430,8 @@ class FeedService {
         place: p.store.trim(),
         amount: p.price,
         badge: _money(p.price),
-        route: '/price-compare',
+        route: '/extension',
+        routeArgs: 'com.example.price-compare',
         mine: author.mine,
       ));
     }
@@ -467,7 +469,8 @@ class FeedService {
         place: e.place.trim(),
         amount: e.reward > 0 ? e.reward : null,
         badge: badge,
-        route: '/errands',
+        route: '/extension',
+        routeArgs: 'com.example.errands',
         mine: author.mine,
       ));
     }
@@ -545,7 +548,8 @@ class FeedService {
         badge: ride.isFull
             ? 'Full'
             : '$seats seat${seats == 1 ? '' : 's'} left',
-        route: '/carpool',
+        route: '/extension',
+        routeArgs: 'com.example.carpool',
         mine: author.mine,
       ));
     }
@@ -573,7 +577,8 @@ class FeedService {
         badge: pool.closed
             ? 'Ordered'
             : '${_money(pool.unitPrice)}/${pool.unit}',
-        route: '/bulk-pool',
+        route: '/extension',
+        routeArgs: 'com.example.bulk-pool',
         mine: author.mine,
       ));
     }
@@ -629,7 +634,8 @@ class FeedService {
           place: club.name,
           amount: payout.amount,
           badge: _money(payout.amount),
-          route: '/sou-sou',
+          route: '/extension',
+          routeArgs: 'com.example.sou-sou',
           mine: true,
         ));
       }

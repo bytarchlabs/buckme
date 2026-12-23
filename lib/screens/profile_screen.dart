@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/services/extension_launcher.dart';
 import 'package:buckme_savings/models/feed.dart';
 import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
@@ -296,7 +297,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         '${noSpend.currentStreak == 1 ? '' : 's'}',
                     icon: Icons.event_available_outlined,
                     color: AppTheme.accent,
-                    onTap: () => Navigator.pushNamed(context, '/no-spend'),
+                    onTap: () =>
+                        launchExtension(context, 'com.example.no-spend'),
                   ),
                 ],
               ),

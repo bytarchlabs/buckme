@@ -38,13 +38,10 @@ import 'package:buckme_savings/screens/receipt_archive_screen.dart';
 import 'package:buckme_savings/screens/goals_plus_screen.dart';
 import 'package:buckme_savings/screens/budget_screen.dart';
 import 'package:buckme_savings/screens/kiddo_screen.dart';
-import 'package:buckme_savings/screens/ask_buck_screen.dart';
 import 'package:buckme_savings/screens/model_management_screen.dart';
 import 'package:buckme_savings/screens/chat_model_screen.dart';
 import 'package:buckme_savings/screens/tips_screen.dart';
 import 'package:buckme_savings/screens/friends_screen.dart';
-import 'package:buckme_savings/screens/price_compare_screen.dart';
-import 'package:buckme_savings/screens/errands_screen.dart';
 import 'package:buckme_savings/screens/help_screen.dart';
 import 'package:buckme_savings/screens/safety_screen.dart';
 import 'package:buckme_savings/screens/extensions_screen.dart';
@@ -52,12 +49,7 @@ import 'package:buckme_savings/screens/extension_screen.dart';
 import 'package:buckme_savings/screens/marketplace_screen.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
 import 'package:buckme_savings/services/extension_update_service.dart';
-import 'package:buckme_savings/screens/carpool_screen.dart';
-import 'package:buckme_savings/screens/bulk_pool_screen.dart';
-import 'package:buckme_savings/screens/no_spend_screen.dart';
 import 'package:buckme_savings/screens/receipt_split_screen.dart';
-import 'package:buckme_savings/screens/sou_sou_screen.dart';
-import 'package:buckme_savings/screens/commute_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
 import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
 import 'package:buckme_savings/widgets/app_gate.dart';
@@ -296,9 +288,6 @@ class BuckMeApp extends StatelessWidget {
           case '/kiddo':
             page = const KiddoScreen();
             break;
-          case '/ask-buck':
-            page = const AskBuckScreen();
-            break;
           case '/models':
             page = const ModelManagementScreen();
             break;
@@ -316,12 +305,6 @@ class BuckMeApp extends StatelessWidget {
                       as ({String peerId, String name, String handle})
                   : null,
             );
-            break;
-          case '/price-compare':
-            page = const PriceCompareScreen();
-            break;
-          case '/errands':
-            page = const ErrandsScreen();
             break;
           case '/help':
             page = const HelpScreen();
@@ -346,27 +329,12 @@ class BuckMeApp extends StatelessWidget {
             page = ExtensionScreen(extensionId: id);
             break;
           }
-          case '/carpool':
-            page = const CarpoolScreen();
-            break;
-          case '/bulk-pool':
-            page = const BulkPoolScreen();
-            break;
-          case '/no-spend':
-            page = const NoSpendScreen();
-            break;
-          case '/sou-sou':
-            page = const SouSouScreen();
-            break;
           case '/receipt-split':
             page = ReceiptSplitScreen(
               receipt: settings.arguments is Receipt
                   ? settings.arguments as Receipt
                   : null,
             );
-            break;
-          case '/commute':
-            page = const CommuteScreen();
             break;
           case '/offline-packs':
             page = const OfflinePacksScreen();

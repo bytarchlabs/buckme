@@ -4,6 +4,7 @@ import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/services/tip_store.dart';
 import 'package:buckme_savings/widgets/quick_add_sheet.dart';
+import 'package:buckme_savings/services/extension_launcher.dart';
 
 String _fmt(double v) {
   if (v >= 1000) {
@@ -97,7 +98,8 @@ class BucksScreen extends StatelessWidget {
             // notes and stories.
             _MapCard(onTap: () => Navigator.pushNamed(context, '/atm')),
             const SizedBox(height: 10),
-            _CommuteCard(onTap: () => Navigator.pushNamed(context, '/commute')),
+            _CommuteCard(
+                onTap: () => launchExtension(context, 'com.example.commute')),
             const _SectionHeader('Money'),
             _InsightsCard(onTap: () => Navigator.pushNamed(context, '/insights')),
             const SizedBox(height: 10),
@@ -105,7 +107,8 @@ class BucksScreen extends StatelessWidget {
             const SizedBox(height: 10),
             _GoalsCard(onTap: () => Navigator.pushNamed(context, '/goals-plus')),
             const _SectionHeader('AI & friends'),
-            _AiCard(onTap: () => Navigator.pushNamed(context, '/ask-buck')),
+            _AiCard(
+                onTap: () => launchExtension(context, 'com.example.ask-buck')),
             const SizedBox(height: 10),
             _FriendsCard(onTap: () => Navigator.pushNamed(context, '/friends')),
             const _SectionHeader('Together'),
@@ -122,7 +125,7 @@ class BucksScreen extends StatelessWidget {
               color: AppTheme.savings,
               title: 'Errand pings',
               subtitle: 'Ask friends for a small hand',
-              onTap: () => Navigator.pushNamed(context, '/errands'),
+              onTap: () => launchExtension(context, 'com.example.errands'),
             ),
             const SizedBox(height: 10),
             _ToolCard(
@@ -130,7 +133,7 @@ class BucksScreen extends StatelessWidget {
               color: AppTheme.primary,
               title: 'Carpool radar',
               subtitle: 'Offer empty seats or catch a ride',
-              onTap: () => Navigator.pushNamed(context, '/carpool'),
+              onTap: () => launchExtension(context, 'com.example.carpool'),
             ),
             const SizedBox(height: 10),
             _ToolCard(
@@ -138,7 +141,7 @@ class BucksScreen extends StatelessWidget {
               color: AppTheme.accent,
               title: 'Bulk-buy pools',
               subtitle: 'Go in together on bulk prices',
-              onTap: () => Navigator.pushNamed(context, '/bulk-pool'),
+              onTap: () => launchExtension(context, 'com.example.bulk-pool'),
             ),
             const SizedBox(height: 10),
             _ToolCard(
@@ -146,7 +149,7 @@ class BucksScreen extends StatelessWidget {
               color: AppTheme.savings,
               title: 'No-spend streaks & zones',
               subtitle: 'Track no-spend days, get spend-zone nudges',
-              onTap: () => Navigator.pushNamed(context, '/no-spend'),
+              onTap: () => launchExtension(context, 'com.example.no-spend'),
             ),
             const SizedBox(height: 10),
             _ToolCard(
@@ -162,7 +165,7 @@ class BucksScreen extends StatelessWidget {
               color: AppTheme.accent,
               title: 'What friends pay',
               subtitle: 'Add prices and compare stores together',
-              onTap: () => Navigator.pushNamed(context, '/price-compare'),
+              onTap: () => launchExtension(context, 'com.example.price-compare'),
             ),
             if (data.kiddoMode) ...[
               const SizedBox(height: 10),

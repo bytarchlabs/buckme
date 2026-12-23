@@ -63,6 +63,37 @@ against the importing file's folder (`lib/main.dart` + `ext_api.dart` ->
 | `hostRecentTransactions({limit})` | `transactions` | The newest transactions (max 100) |
 | `hostLog(message)` | — | Writes to the extension's own log |
 | `hostJsonEncode(value)` / `hostJsonDecode(source)` | — | JSON helpers |
+| `hostAiChat(prompt)` | `ai` | One-shot prompt through the user's local chat model |
+| `hostCommunityPosts()` / `hostCommunityEvents()` | `social` | The community board (posts and events) |
+| `hostPostCommunityPost(text, {announcement})` | `social` | Posts on the community board (broadcast to friends) |
+| `hostPostCommunityEvent({title, startAt, place, note})` | `social` | Posts a community event |
+| `hostRemoveCommunityPost(id)` / `hostRemoveCommunityEvent(id)` | `social` | Removes your own post/event, hides someone else's |
+| `hostFeedMoments()` / `hostPosts()` / `hostStories()` | `feed` | The public feed, posts and stories |
+| `hostPublishPost(text, {photo})` / `hostDeletePost(id)` | `feed` | Publishes/deletes a public post |
+| `hostPublishStory({placeName, address, lat, lng, caption, photo})` | `feed` | Publishes a story at a place |
+| `hostDeleteStory(id)` | `feed` | Deletes a story |
+| `hostFriends()` / `hostConversations()` / `hostMessages(peerId)` / `hostGroups()` | `chat` | Reads the friend list, threads and groups |
+| `hostSendMessage(peerId, text)` / `hostSendGroupMessage(groupId, text)` | `chat` | Sends a message as the user |
+| `hostAddFriend(peerId, {name})` / `hostRemoveFriend(peerId)` / `hostNudge(peerId)` | `chat` | Manages friends |
+| `hostCreateGroup(name, {members, description})` / `hostLeaveGroup(groupId)` | `chat` | Manages groups |
+| `hostNearbyFriends()` | `location` | Friends seen nearby in the last 30s |
+| `hostLocationSnapshot()` | `location` | The last known position (`{lat, lng}` or null) |
+| `hostDistanceMeters({fromLat, fromLng, toLat, toLng})` | `location` | Great-circle distance in metres |
+| `hostErrands()` / `hostPostErrand({title, place, reward, note, lat, lng})` | `social` | The errand ping list and posting |
+| `hostAcceptErrand(id)` / `hostCompleteErrand(id)` / `hostReopenErrand(id)` | `social` | Takes, finishes and releases pings |
+| `hostRemoveErrand(id)` | `social` | Removes your ping, hides someone else's |
+| `hostCarpools()` / `hostOfferRide({fromLabel, toLabel, …})` | `social` | The ride radar and offering seats |
+| `hostClaimSeat(id)` / `hostReleaseSeat(id)` / `hostRemoveCarpool(id)` | `social` | Claims, releases and removes rides |
+| `hostPools()` / `hostCreatePool({title, unitPrice, targetQty, …})` | `social` | The bulk-buy pools and starting one |
+| `hostJoinPool(id, qty)` / `hostLeavePool(id)` / `hostClosePool(id)` / `hostRemovePool(id)` | `social` | Joins, leaves, closes and removes pools |
+| `hostPrices()` / `hostSharePrice({item, store, price, …})` / `hostRemovePrice(id)` | `social` | The price book |
+| `hostSouSous()` / `hostCreateSouSou({name, amount, members, period})` | `transactions` | The sou-sou tracker |
+| `hostSetSouSouMemberPaid(id, memberId, paid)` / `hostMarkSouSouAllPaid(id)` | `transactions` | Marks members paid for the round |
+| `hostRecordSouSouPayout(id)` | `transactions` | Records the pot hand-out for the next recipient |
+| `hostSetSouSouArchived(id, archived)` / `hostDeleteSouSou(id)` | `transactions` | Closes/reopens and deletes a sou-sou |
+| `hostNoSpendStats()` / `hostSpendZones()` / `hostAddSpendZone({name, lat, lng, radius, note})` / `hostRemoveSpendZone(id)` | `transactions` | No-spend streaks and spend zones |
+| `hostSpendZoneAlerts` / `hostSetSpendZoneAlerts(on)` | `transactions` | The spend-zone warning toggle |
+| `hostCommute()` / `hostLogCommuteTrip({from, to, minutes, cost})` / `hostRemoveCommuteTrip(id)` | `transactions` | The commute cost tracker |
 
 Every call checks the extension's granted permissions. A call without its
 permission throws `ExtensionPermissionException`, which the host logs.

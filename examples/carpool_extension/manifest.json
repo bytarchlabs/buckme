@@ -1,0 +1,10 @@
+{
+  "id": "com.example.carpool",
+  "name": "Carpool",
+  "version": "1.0.0",
+  "description": "Carpool radar as an extension: friends driving somewhere offer their empty seats, friends heading the same way claim one. Rides leave the radar after 8 hours and travel over the peer network.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["social", "location"]
+}

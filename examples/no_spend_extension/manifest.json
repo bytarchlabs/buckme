@@ -1,0 +1,10 @@
+{
+  "id": "com.example.no-spend",
+  "name": "No-spend",
+  "version": "1.0.0",
+  "description": "No-spend streaks as an extension: streaks counted from the ledger, a two-week streak calendar and the spend zones that nudge the user when they walk into a place where they overspend.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions", "location"]
+}

@@ -1,15 +1,31 @@
-import 'dart:async';
+// Price compare, the crowdsourced price book rebuilt as an extension.
+//
+// This UI was formerly the app's built-in Price compare screen and now
+// lives only here, in interpreted Dart, wired to the real price book
+// through the host's `social` surface: prices are read with `hostPrices`,
+// shared with `hostSharePrice` and removed with `hostRemovePrice`. What an
+// extension records is broadcast to friends exactly like the host does.
+//
+// AppTheme is not bridged, so the app colors are inlined as constants.
 
 import 'package:flutter/material.dart';
 
-import 'package:buckme_savings/data/app_data.dart';
-import 'package:buckme_savings/models/price_entry.dart';
-import 'package:buckme_savings/services/friend_service.dart';
-import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/widgets/app_toast.dart';
+import 'ext_api.dart';
 
-/// Crowdsourced price book: what the user and friends paid for everyday
-/// items, grouped by item with the latest price per store, cheapest first.
+void main() {}
+
+Widget build(BuildContext context) => const PriceCompareScreen();
+
+// The app's theme colors (lib/theme/app_theme.dart), inlined. AppTheme is
+// not available to extensions.
+const Color kPrimary = Color(0xFF9333EA);
+const Color kAccent = Color(0xFFA855F7);
+const Color kBg = Color(0xFF000000);
+const Color kCard = Color(0xFF1A1025);
+const Color kTextDark = Color(0xFFF2F2F7);
+const Color kTextMuted = Color(0xFF98989D);
+const Color kSavings = Color(0xFF34C759);
+
 class PriceCompareScreen extends StatefulWidget {
   const PriceCompareScreen({super.key});
 
@@ -19,32 +35,30 @@ class PriceCompareScreen extends StatefulWidget {
 
 class _PriceCompareScreenState extends State<PriceCompareScreen> {
   final _searchCtrl = TextEditingController();
-  List<PriceEntry> _prices = [];
-  StreamSubscription<List<PriceEntry>>? _sub;
+  List<Map<String, dynamic>> _prices = [];
   String _query = '';
 
   @override
   void initState() {
     super.initState();
-    _prices = FriendService.instance.pricesNow;
-    _sub = FriendService.instance.priceUpdates.listen((list) {
-      if (mounted) setState(() => _prices = list);
-    });
+    _reload();
   }
 
   @override
   void dispose() {
-    _sub?.cancel();
     _searchCtrl.dispose();
     super.dispose();
   }
 
-  String get _myPeer =>
-      FriendService.instance.peerId ?? AppData.instance.peerId;
+  void _reload() {
+    try {
+      setState(() => _prices = hostPrices());
+    } catch (_) {}
+  }
 
   String _when(int ts) {
-    final diff = DateTime.now()
-        .difference(DateTime.fromMillisecondsSinceEpoch(ts));
+    final diff =
+        DateTime.now().difference(DateTime.fromMillisecondsSinceEpoch(ts));
     if (diff.inMinutes < 1) return 'just now';
     if (diff.inHours < 1) return '${diff.inMinutes}m ago';
     if (diff.inDays < 1) return '${diff.inHours}h ago';
@@ -58,12 +72,11 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
     final size = TextEditingController();
     final note = TextEditingController();
     String? error;
-    final result = await showDialog<
-        ({String item, String store, double price, String size, String note})>(
+    final result = await showDialog<List<Object?>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: AppTheme.card,
+          backgroundColor: kCard,
           title: const Text('Add a price',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
@@ -74,7 +87,7 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
                 const Text(
                   'Share what you paid so you and your friends can compare '
                   'stores. The latest price per store wins.',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                  style: TextStyle(color: kTextMuted, fontSize: 12),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -131,8 +144,7 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(error!,
-                        style: const TextStyle(
-                            color: AppTheme.warning, fontSize: 12)),
+                        style: const TextStyle(color: kWarning, fontSize: 12)),
                   ),
               ],
             ),
@@ -146,8 +158,7 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
               onPressed: () {
                 final i = item.text.trim();
                 final s = store.text.trim();
-                final p = double.tryParse(
-                    price.text.trim().replaceAll(',', '.'));
+                final p = double.tryParse(price.text.trim().replaceAll(',', '.'));
                 if (i.isEmpty) {
                   setLocal(() => error = 'Name the item');
                   return;
@@ -160,13 +171,13 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
                   setLocal(() => error = 'Enter the price you paid');
                   return;
                 }
-                Navigator.pop(ctx, (
-                  item: i,
-                  store: s,
-                  price: p,
-                  size: size.text.trim(),
-                  note: note.text.trim(),
-                ));
+                Navigator.pop(ctx, <Object?>[
+                  i,
+                  s,
+                  p,
+                  size.text.trim(),
+                  note.text.trim(),
+                ]);
               },
               child: const Text('Add & share'),
             ),
@@ -180,61 +191,63 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
     size.dispose();
     note.dispose();
     if (result == null || !mounted) return;
-    final entry = PriceEntry(
-      id: '${DateTime.now().microsecondsSinceEpoch}-${result.item.hashCode}',
-      item: result.item,
-      store: result.store,
-      price: result.price,
-      size: result.size,
-      note: result.note,
-      createdBy: _myPeer,
-      createdByName: AppData.instance.userName,
-      updatedAt: DateTime.now().millisecondsSinceEpoch,
-    );
-    await FriendService.instance.sharePrice(entry);
-    if (!mounted) return;
-    setState(() => _prices = FriendService.instance.pricesNow);
-    AppToast.success(context, 'Price saved and shared');
-  }
-
-  Future<void> _delete(PriceEntry p) async {
-    final mine = p.createdBy == _myPeer;
-    if (mine) {
-      await FriendService.instance.removePrice(p.id);
-    } else {
-      await FriendService.instance.dismissPrice(p.id);
+    try {
+      await hostSharePrice(
+        item: result[0] as String,
+        store: result[1] as String,
+        price: result[2] as double,
+        size: result[3] as String,
+        note: result[4] as String,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      return;
     }
     if (!mounted) return;
-    setState(() => _prices = FriendService.instance.pricesNow);
-    AppToast.info(
-        context, mine ? 'Price removed' : 'Price hidden on this phone');
+    _reload();
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Price saved and shared')));
+  }
+
+  Future<void> _delete(Map<String, dynamic> p) async {
+    try {
+      await hostRemovePrice(p['id'] as String);
+    } catch (_) {}
+    if (!mounted) return;
+    _reload();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(p['mine'] == true
+            ? 'Price removed'
+            : 'Price hidden on this phone')));
   }
 
   /// Groups prices by item, keeping the newest price per store.
-  List<({String key, List<PriceEntry> entries})> _groups() {
+  List<Map<String, dynamic>> _groups() {
     final q = _query.trim().toLowerCase();
     final seen = <String>{};
-    final map = <String, List<PriceEntry>>{};
+    final map = <String, List<Map<String, dynamic>>>{};
     for (final p in _prices) {
-      if (q.isNotEmpty &&
-          !p.item.toLowerCase().contains(q) &&
-          !p.store.toLowerCase().contains(q)) {
-        continue;
-      }
+      final item = (p['item'] as String? ?? '').toLowerCase();
+      final store = (p['store'] as String? ?? '').toLowerCase();
+      if (q.isNotEmpty && !item.contains(q) && !store.contains(q)) continue;
       // _prices is newest first, so the first hit per store is the latest.
-      if (!seen.add('${p.groupKey}\u0000${p.storeKey}')) continue;
-      map.putIfAbsent(p.groupKey, () => []).add(p);
+      final key = '${p['groupKey']}\u0000${p['storeKey']}';
+      if (!seen.add(key)) continue;
+      map.putIfAbsent(p['groupKey'] as String, () => []).add(p);
     }
     final groups = map.entries.map((e) {
-      final entries = [...e.value]..sort((a, b) => a.price.compareTo(b.price));
-      return (key: e.key, entries: entries);
+      final entries = [...e.value]
+        ..sort((a, b) => (a['price'] as num).compareTo(b['price'] as num));
+      return {'key': e.key, 'entries': entries};
     }).toList();
     groups.sort((a, b) {
-      final aLatest = a.entries
-          .map((e) => e.updatedAt)
+      final aLatest = (a['entries'] as List<Map<String, dynamic>>)
+          .map((e) => e['updatedAt'] as int)
           .reduce((x, y) => x > y ? x : y);
-      final bLatest = b.entries
-          .map((e) => e.updatedAt)
+      final bLatest = (b['entries'] as List<Map<String, dynamic>>)
+          .map((e) => e['updatedAt'] as int)
           .reduce((x, y) => x > y ? x : y);
       return bLatest.compareTo(aLatest);
     });
@@ -245,7 +258,7 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
   Widget build(BuildContext context) {
     final groups = _groups();
     return Scaffold(
-      backgroundColor: AppTheme.bg,
+      backgroundColor: kBg,
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -255,19 +268,19 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
                 IconButton(
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.arrow_back_ios_new,
-                      color: AppTheme.textDark, size: 20),
+                      color: kTextDark, size: 20),
                 ),
                 const Expanded(
                   child: Text('Price compare',
                       style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
-                          color: AppTheme.textDark)),
+                          color: kTextDark)),
                 ),
                 FilledButton.icon(
                   onPressed: _addPrice,
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
+                    backgroundColor: kPrimary,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     minimumSize: const Size(0, 36),
@@ -282,21 +295,21 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
             const Text(
               'What you and your friends pay for everyday items. The latest '
               'price per store is kept, cheapest first.',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              style: TextStyle(color: kTextMuted, fontSize: 11),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _searchCtrl,
               onChanged: (v) => setState(() => _query = v),
-              style: const TextStyle(color: AppTheme.textDark, fontSize: 13),
+              style: const TextStyle(color: kTextDark, fontSize: 13),
               decoration: InputDecoration(
                 hintText: 'Search item or store',
                 hintStyle:
-                    const TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                    const TextStyle(color: kTextMuted, fontSize: 12),
                 prefixIcon: const Icon(Icons.search,
-                    size: 18, color: AppTheme.textMuted),
+                    size: 18, color: kTextMuted),
                 filled: true,
-                fillColor: AppTheme.card,
+                fillColor: kCard,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide: BorderSide.none,
@@ -316,7 +329,7 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
                       : 'No items match your search.',
                   textAlign: TextAlign.center,
                   style:
-                      const TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                      const TextStyle(color: kTextMuted, fontSize: 12),
                 ),
               )
             else
@@ -327,16 +340,18 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
     );
   }
 
-  Widget _groupCard(({String key, List<PriceEntry> entries}) g) {
-    final entries = g.entries;
+  Widget _groupCard(Map<String, dynamic> g) {
+    final entries = g['entries'] as List<Map<String, dynamic>>;
     final best = entries.first;
     final worst = entries.last;
-    final saving = entries.length > 1 ? worst.price - best.price : 0.0;
+    final saving = entries.length > 1
+        ? (worst['price'] as num) - (best['price'] as num)
+        : 0.0;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppTheme.card,
+        color: kCard,
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(
@@ -344,18 +359,17 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
         children: [
           Row(
             children: [
-              const Icon(Icons.compare_arrows, color: AppTheme.accent, size: 17),
+              const Icon(Icons.compare_arrows, color: kAccent, size: 17),
               const SizedBox(width: 6),
               Expanded(
-                child: Text(best.item,
+                child: Text(best['item'] as String? ?? '',
                     style: const TextStyle(
-                        color: AppTheme.textDark,
+                        color: kTextDark,
                         fontSize: 14,
                         fontWeight: FontWeight.bold)),
               ),
               Text('${entries.length} store${entries.length == 1 ? '' : 's'}',
-                  style: const TextStyle(
-                      color: AppTheme.textMuted, fontSize: 10)),
+                  style: const TextStyle(color: kTextMuted, fontSize: 10)),
             ],
           ),
           const SizedBox(height: 6),
@@ -371,67 +385,66 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
                         Row(
                           children: [
                             Flexible(
-                              child: Text(p.store,
+                              child: Text(p['store'] as String? ?? '',
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(
-                                      color: AppTheme.textDark,
+                                      color: kTextDark,
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w600)),
                             ),
-                            if (p.size.isNotEmpty)
+                            if ((p['size'] as String? ?? '').isNotEmpty)
                               Padding(
                                 padding: const EdgeInsets.only(left: 6),
-                                child: Text(p.size,
+                                child: Text(p['size'] as String,
                                     style: const TextStyle(
-                                        color: AppTheme.textMuted,
+                                        color: kTextMuted,
                                         fontSize: 10)),
                               ),
-                            if (entries.length > 1 && p.id == best.id)
+                            if (entries.length > 1 && p['id'] == best['id'])
                               Container(
                                 margin: const EdgeInsets.only(left: 6),
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 5, vertical: 1),
                                 decoration: BoxDecoration(
-                                  color: AppTheme.savings
-                                      .withValues(alpha: 0.15),
+                                  color: kSavings.withValues(alpha: 0.15),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: const Text('Best',
                                     style: TextStyle(
-                                        color: AppTheme.savings,
+                                        color: kSavings,
                                         fontSize: 9,
                                         fontWeight: FontWeight.bold)),
                               ),
                           ],
                         ),
                         Text(
-                          '${p.createdBy == _myPeer ? 'You' : p.createdByName}'
-                          ' · ${_when(p.updatedAt)}'
-                          '${p.note.isEmpty ? '' : ' · ${p.note}'}',
+                          '${p['mine'] == true ? 'You' : p['createdByName']}'
+                          ' · ${_when(p['updatedAt'] as int)}'
+                          '${(p['note'] as String? ?? '').isEmpty ? '' : ' · ${p['note']}'}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                              color: AppTheme.textMuted, fontSize: 10),
+                              color: kTextMuted, fontSize: 10),
                         ),
                       ],
                     ),
                   ),
-                  Text('\$${p.price.toStringAsFixed(2)}',
+                  Text('\$${(p['price'] as num).toStringAsFixed(2)}',
                       style: TextStyle(
-                          color: entries.length > 1 && p.id == best.id
-                              ? AppTheme.savings
-                              : AppTheme.textDark,
+                          color: entries.length > 1 && p['id'] == best['id']
+                              ? kSavings
+                              : kTextDark,
                           fontWeight: FontWeight.bold,
                           fontSize: 14)),
                   IconButton(
-                    tooltip: p.createdBy == _myPeer ? 'Remove' : 'Hide',
+                    tooltip: p['mine'] == true ? 'Remove' : 'Hide',
                     visualDensity: VisualDensity.compact,
                     onPressed: () => _delete(p),
                     icon: Icon(
-                        p.createdBy == _myPeer
+                        p['mine'] == true
                             ? Icons.delete_outline
                             : Icons.visibility_off,
-                        color: AppTheme.textMuted,
+                        color: kTextMuted,
                         size: 16),
                   ),
                 ],
@@ -441,10 +454,9 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 2),
               child: Text(
-                'Cheapest at ${best.store} · saves '
-                '\$${saving.toStringAsFixed(2)} vs ${worst.store}',
-                style:
-                    const TextStyle(color: AppTheme.savings, fontSize: 11),
+                'Cheapest at ${best['store']} · saves '
+                '\$${saving.toStringAsFixed(2)} vs ${worst['store']}',
+                style: const TextStyle(color: kSavings, fontSize: 11),
               ),
             ),
         ],

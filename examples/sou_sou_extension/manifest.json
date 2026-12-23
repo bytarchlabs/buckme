@@ -1,0 +1,10 @@
+{
+  "id": "com.example.sou-sou",
+  "name": "Sou-sou",
+  "version": "1.0.0",
+  "description": "The sou-sou tracker as an extension: rotating savings clubs where each member contributes the same amount every round and one member takes the whole pot in turn. Tracked on this phone.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions"]
+}

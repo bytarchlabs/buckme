@@ -74,11 +74,11 @@ Two rings, both enforced in the host:
    state does not carry between extensions.
 
 Permissions (`lib/extensions/permissions.dart`): `network`, `notifications`,
-`storage`, `profile`, `transactions`, `navigation`. Declared in the
-manifest, shown at install, revocable per permission in the extension
-details sheet. A revoked permission is removed from the effective grants
-(persisted separately from the manifest), and the next host-API call fails
-with `ExtensionPermissionException`.
+`storage`, `profile`, `transactions`, `navigation`, `ai`, `social`, `feed`,
+`chat`, `location`. Declared in the manifest, shown at install, revocable
+per permission in the extension details sheet. A revoked permission is
+removed from the effective grants (persisted separately from the manifest),
+and the next host-API call fails with `ExtensionPermissionException`.
 
 What extensions can never reach: the app's private keys, the peer identity,
 tokens, the raw SQLite database, other extensions' storage. Extension

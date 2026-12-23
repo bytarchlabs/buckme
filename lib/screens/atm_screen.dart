@@ -21,6 +21,7 @@ import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/services/friend_service.dart';
+import 'package:buckme_savings/services/extension_launcher.dart';
 import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
@@ -2777,7 +2778,7 @@ class _AtmScreenState extends State<AtmScreen> {
   }
 
   Future<void> _openErrands() async {
-    await Navigator.pushNamed(context, '/errands');
+    await launchExtension(context, 'com.example.errands');
     _refreshErrands();
   }
 
@@ -3195,7 +3196,7 @@ class _AtmScreenState extends State<AtmScreen> {
   }
 
   Future<void> _openCarpool() async {
-    await Navigator.pushNamed(context, '/carpool');
+    await launchExtension(context, 'com.example.carpool');
     _refreshCarpools();
   }
 
@@ -3566,7 +3567,7 @@ class _AtmScreenState extends State<AtmScreen> {
       .toDouble();
 
   Future<void> _openNoSpend() async {
-    await Navigator.pushNamed(context, '/no-spend');
+    await launchExtension(context, 'com.example.no-spend');
     if (!mounted) return;
     setState(() => _spendZones = AppData.instance.spendZones);
   }

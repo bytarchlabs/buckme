@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/services/extension_launcher.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
@@ -91,7 +92,7 @@ class _GoalsPlusScreenState extends State<GoalsPlusScreen> {
 
           // --- sou-sou ---
           _sectionHeader('Sou-sou clubs', Icons.autorenew,
-              () => Navigator.pushNamed(context, '/sou-sou')),
+              () => launchExtension(context, 'com.example.sou-sou')),
           const SizedBox(height: 8),
           _souSouCard(data),
           const SizedBox(height: 24),
@@ -248,7 +249,7 @@ class _GoalsPlusScreenState extends State<GoalsPlusScreen> {
     final totalPot = active.fold<double>(0, (sum, s) => sum + s.pot);
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: () => Navigator.pushNamed(context, '/sou-sou'),
+      onTap: () => launchExtension(context, 'com.example.sou-sou'),
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(12)),

@@ -86,3 +86,122 @@ Future<void> hostLeaveGroup(String groupId) => throw UnimplementedError();
 // ---- location ----
 
 List<Map<String, dynamic>> hostNearbyFriends() => throw UnimplementedError();
+Future<Map<String, dynamic>?> hostLocationSnapshot() =>
+    throw UnimplementedError();
+double hostDistanceMeters(
+        {required double fromLat,
+        required double fromLng,
+        required double toLat,
+        required double toLng}) =>
+    throw UnimplementedError();
+
+// ---- errands ----
+
+List<Map<String, dynamic>> hostErrands() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostPostErrand(
+        {required String title,
+        String place = '',
+        double reward = 0,
+        String note = '',
+        double? lat,
+        double? lng}) =>
+    throw UnimplementedError();
+Future<bool> hostAcceptErrand(String id) => throw UnimplementedError();
+Future<bool> hostCompleteErrand(String id) => throw UnimplementedError();
+Future<bool> hostReopenErrand(String id) => throw UnimplementedError();
+Future<void> hostRemoveErrand(String id) => throw UnimplementedError();
+
+// ---- carpool ----
+
+List<Map<String, dynamic>> hostCarpools() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostOfferRide(
+        {required String fromLabel,
+        required String toLabel,
+        double? fromLat,
+        double? fromLng,
+        double? toLat,
+        double? toLng,
+        int? departAt,
+        int seats = 3,
+        String note = ''}) =>
+    throw UnimplementedError();
+Future<bool> hostClaimSeat(String id) => throw UnimplementedError();
+Future<bool> hostReleaseSeat(String id) => throw UnimplementedError();
+Future<void> hostRemoveCarpool(String id) => throw UnimplementedError();
+
+// ---- bulk pools ----
+
+List<Map<String, dynamic>> hostPools() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostCreatePool(
+        {required String title,
+        required double unitPrice,
+        required int targetQty,
+        String store = '',
+        String unit = 'unit',
+        double? soloPrice,
+        int? deadline,
+        String note = ''}) =>
+    throw UnimplementedError();
+Future<bool> hostJoinPool(String id, int qty) => throw UnimplementedError();
+Future<bool> hostLeavePool(String id) => throw UnimplementedError();
+Future<bool> hostClosePool(String id) => throw UnimplementedError();
+Future<void> hostRemovePool(String id) => throw UnimplementedError();
+
+// ---- price compare ----
+
+List<Map<String, dynamic>> hostPrices() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostSharePrice(
+        {required String item,
+        required String store,
+        required double price,
+        String size = '',
+        String note = ''}) =>
+    throw UnimplementedError();
+Future<void> hostRemovePrice(String id) => throw UnimplementedError();
+
+// ---- sou-sou ----
+
+List<Map<String, dynamic>> hostSouSous() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostCreateSouSou(
+        {required String name,
+        required double amount,
+        required List<String> members,
+        String period = 'weekly'}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostSetSouSouMemberPaid(
+        String id, String memberId, bool paid) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostMarkSouSouAllPaid(String id) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostRecordSouSouPayout(String id) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostSetSouSouArchived(String id, bool archived) =>
+    throw UnimplementedError();
+Future<void> hostDeleteSouSou(String id) => throw UnimplementedError();
+
+// ---- no-spend ----
+
+Map<String, dynamic> hostNoSpendStats() => throw UnimplementedError();
+List<Map<String, dynamic>> hostSpendZones() => throw UnimplementedError();
+bool get hostSpendZoneAlerts => throw UnimplementedError();
+Future<void> hostSetSpendZoneAlerts(bool on) => throw UnimplementedError();
+Future<Map<String, dynamic>> hostAddSpendZone(
+        {required String name,
+        required double lat,
+        required double lng,
+        double radius = 200,
+        String note = ''}) =>
+    throw UnimplementedError();
+Future<void> hostRemoveSpendZone(String id) => throw UnimplementedError();
+
+// ---- commute ----
+
+Map<String, dynamic> hostCommute() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostLogCommuteTrip(
+        {required String from,
+        required String to,
+        required double minutes,
+        required double cost}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostRemoveCommuteTrip(String id) =>
+    throw UnimplementedError();

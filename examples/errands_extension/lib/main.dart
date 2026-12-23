@@ -1,17 +1,33 @@
-import 'dart:async';
+// Errands, the errand-ping board rebuilt as an extension.
+//
+// This UI was formerly the app's built-in Errands screen and now lives only
+// here, in interpreted Dart, wired to the real ping list through the host's
+// `social` surface: pings are read with `hostErrands`, posted with
+// `hostPostErrand`, taken with `hostAcceptErrand`, finished with
+// `hostCompleteErrand` and released with `hostReopenErrand`. What an
+// extension posts is broadcast to friends exactly like the host does.
+//
+// AppTheme is not bridged, so the app colors are inlined as constants.
 
 import 'package:flutter/material.dart';
 
-import 'package:buckme_savings/data/app_data.dart';
-import 'package:buckme_savings/models/errand.dart';
-import 'package:buckme_savings/services/friend_service.dart';
-import 'package:buckme_savings/services/live_location_service.dart';
-import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/widgets/app_toast.dart';
+import 'ext_api.dart';
 
-/// Errand pings: friends ask each other for a small hand ("pick up bread",
-/// "drop a parcel") and whoever is free takes it. Pings can carry a location
-/// and expire after 24 hours.
+void main() {}
+
+Widget build(BuildContext context) => const ErrandsScreen();
+
+// The app's theme colors (lib/theme/app_theme.dart), inlined. AppTheme is
+// not available to extensions.
+const Color kPrimary = Color(0xFF9333EA);
+const Color kAccent = Color(0xFFA855F7);
+const Color kBg = Color(0xFF000000);
+const Color kCard = Color(0xFF1A1025);
+const Color kTextDark = Color(0xFFF2F2F7);
+const Color kTextMuted = Color(0xFF98989D);
+const Color kSavings = Color(0xFF34C759);
+const Color kWarning = Color(0xFFFF9500);
+
 class ErrandsScreen extends StatefulWidget {
   const ErrandsScreen({super.key});
 
@@ -20,26 +36,21 @@ class ErrandsScreen extends StatefulWidget {
 }
 
 class _ErrandsScreenState extends State<ErrandsScreen> {
-  List<Errand> _errands = [];
-  StreamSubscription<List<Errand>>? _sub;
+  List<Map<String, dynamic>> _errands = [];
 
   @override
   void initState() {
     super.initState();
-    _errands = FriendService.instance.errandsNow;
-    _sub = FriendService.instance.errandUpdates.listen((list) {
-      if (mounted) setState(() => _errands = list);
-    });
+    _reload();
   }
 
-  @override
-  void dispose() {
-    _sub?.cancel();
-    super.dispose();
+  void _reload() {
+    try {
+      setState(() => _errands = hostErrands());
+    } catch (_) {
+      // The host reloads the list after every action anyway.
+    }
   }
-
-  String get _myPeer =>
-      FriendService.instance.peerId ?? AppData.instance.peerId;
 
   Future<void> _postErrand() async {
     final title = TextEditingController();
@@ -48,12 +59,11 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
     final note = TextEditingController();
     var pinLocation = false;
     String? error;
-    final result = await showDialog<
-        ({String title, String place, double reward, String note, bool pin})>(
+    final result = await showDialog<List<Object?>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: AppTheme.card,
+          backgroundColor: kCard,
           title: const Text('Ask for a hand',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
@@ -64,7 +74,7 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
                 const Text(
                   'Ping your friends with a small errand. Whoever is free can '
                   'take it. Pings expire after 24 hours.',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                  style: TextStyle(color: kTextMuted, fontSize: 12),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -114,20 +124,18 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
                   contentPadding: EdgeInsets.zero,
                   dense: true,
                   controlAffinity: ListTileControlAffinity.leading,
-                  activeColor: AppTheme.accent,
+                  activeColor: kAccent,
                   value: pinLocation,
                   onChanged: (v) =>
                       setLocal(() => pinLocation = v ?? false),
                   title: const Text('Attach my current location',
-                      style: TextStyle(
-                          color: AppTheme.textDark, fontSize: 12.5)),
+                      style: TextStyle(color: kTextDark, fontSize: 12.5)),
                 ),
                 if (error != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(error!,
-                        style: const TextStyle(
-                            color: AppTheme.warning, fontSize: 12)),
+                        style: const TextStyle(color: kWarning, fontSize: 12)),
                   ),
               ],
             ),
@@ -153,13 +161,13 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
                     return;
                   }
                 }
-                Navigator.pop(ctx, (
-                  title: t,
-                  place: place.text.trim(),
-                  reward: r,
-                  note: note.text.trim(),
-                  pin: pinLocation,
-                ));
+                Navigator.pop(ctx, <Object?>[
+                  t,
+                  place.text.trim(),
+                  r,
+                  note.text.trim(),
+                  pinLocation,
+                ]);
               },
               child: const Text('Ping friends'),
             ),
@@ -172,74 +180,96 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
     reward.dispose();
     note.dispose();
     if (result == null || !mounted) return;
+    final pinned = result[4] as bool;
     double? lat;
     double? lng;
-    if (result.pin) {
-      final pos = LiveLocationService.instance.current ??
-          await LiveLocationService.instance.start();
-      lat = pos?.latitude;
-      lng = pos?.longitude;
+    if (pinned) {
+      try {
+        final pos = await hostLocationSnapshot();
+        lat = pos == null ? null : (pos['lat'] as num?)?.toDouble();
+        lng = pos == null ? null : (pos['lng'] as num?)?.toDouble();
+      } catch (_) {}
     }
-    await FriendService.instance.postErrand(
-      title: result.title,
-      place: result.place,
-      reward: result.reward,
-      note: result.note,
-      lat: lat,
-      lng: lng,
-    );
+    try {
+      await hostPostErrand(
+        title: result[0] as String,
+        place: result[1] as String,
+        reward: result[2] as double,
+        note: result[3] as String,
+        lat: lat,
+        lng: lng,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      return;
+    }
     if (!mounted) return;
-    setState(() => _errands = FriendService.instance.errandsNow);
-    AppToast.success(
-        context,
-        result.pin && lat == null
+    _reload();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(pinned && lat == null
             ? 'Errand pinged (location unavailable, no pin)'
-            : 'Errand pinged to your friends');
+            : 'Errand pinged to your friends')));
   }
 
-  Future<void> _accept(Errand e) async {
-    final ok = await FriendService.instance.acceptErrand(e.id);
+  Future<void> _accept(Map<String, dynamic> e) async {
+    var ok = false;
+    try {
+      ok = await hostAcceptErrand(e['id'] as String);
+    } catch (_) {}
     if (!mounted) return;
-    setState(() => _errands = FriendService.instance.errandsNow);
-    if (ok) AppToast.success(context, 'You\'re on it: ${e.title}');
+    _reload();
+    if (ok) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text("You're on it: ${e['title']}")));
+    }
   }
 
-  Future<void> _complete(Errand e) async {
-    final ok = await FriendService.instance.completeErrand(e.id);
+  Future<void> _complete(Map<String, dynamic> e) async {
+    var ok = false;
+    try {
+      ok = await hostCompleteErrand(e['id'] as String);
+    } catch (_) {}
     if (!mounted) return;
-    setState(() => _errands = FriendService.instance.errandsNow);
-    if (ok) AppToast.success(context, 'Marked done: ${e.title}');
+    _reload();
+    if (ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Marked done: ${e['title']}')));
+    }
   }
 
-  Future<void> _reopen(Errand e) async {
-    final ok = await FriendService.instance.reopenErrand(e.id);
+  Future<void> _reopen(Map<String, dynamic> e) async {
+    var ok = false;
+    try {
+      ok = await hostReopenErrand(e['id'] as String);
+    } catch (_) {}
     if (!mounted) return;
-    setState(() => _errands = FriendService.instance.errandsNow);
-    if (ok) AppToast.info(context, 'Released: ${e.title}');
+    _reload();
+    if (ok) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Released: ${e['title']}')));
+    }
   }
 
-  Future<void> _remove(Errand e) async {
-    await FriendService.instance.removeErrand(e.id);
+  Future<void> _remove(Map<String, dynamic> e) async {
+    try {
+      await hostRemoveErrand(e['id'] as String);
+    } catch (_) {}
     if (!mounted) return;
-    setState(() => _errands = FriendService.instance.errandsNow);
-    AppToast.info(context, 'Errand removed');
-  }
-
-  Future<void> _hide(Errand e) async {
-    await FriendService.instance.dismissErrand(e.id);
-    if (!mounted) return;
-    setState(() => _errands = FriendService.instance.errandsNow);
-    AppToast.info(context, 'Errand hidden on this phone');
+    _reload();
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Errand removed')));
   }
 
   @override
   Widget build(BuildContext context) {
-    final open = _errands.where((e) => e.status == ErrandStatus.open).toList();
+    final open = _errands.where((e) => e['status'] == 'open').toList();
     final accepted =
-        _errands.where((e) => e.status == ErrandStatus.accepted).toList();
-    final done = _errands.where((e) => e.status == ErrandStatus.done).toList();
+        _errands.where((e) => e['status'] == 'accepted').toList();
+    final done = _errands.where((e) => e['status'] == 'done').toList();
     return Scaffold(
-      backgroundColor: AppTheme.bg,
+      backgroundColor: kBg,
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -249,19 +279,19 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
                 IconButton(
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.arrow_back_ios_new,
-                      color: AppTheme.textDark, size: 20),
+                      color: kTextDark, size: 20),
                 ),
                 const Expanded(
                   child: Text('Errand pings',
                       style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
-                          color: AppTheme.textDark)),
+                          color: kTextDark)),
                 ),
                 FilledButton.icon(
                   onPressed: _postErrand,
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
+                    backgroundColor: kPrimary,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     minimumSize: const Size(0, 36),
@@ -277,7 +307,7 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
               'Small favors friends can do for each other: pick something up, '
               'drop a parcel, hold a spot. Whoever takes one shows up as the '
               'runner for everyone.',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              style: TextStyle(color: kTextMuted, fontSize: 11),
             ),
             const SizedBox(height: 14),
             if (_errands.isEmpty)
@@ -286,12 +316,12 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
                 child: Column(
                   children: [
                     const Icon(Icons.assignment_outlined,
-                        color: AppTheme.textMuted, size: 36),
+                        color: kTextMuted, size: 36),
                     const SizedBox(height: 8),
                     const Text(
                       'No errands right now. Need a hand? Ping your friends.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                      style: TextStyle(color: kTextMuted, fontSize: 12),
                     ),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
@@ -313,7 +343,7 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
     );
   }
 
-  Widget _group(String title, List<Errand> items) {
+  Widget _group(String title, List<Map<String, dynamic>> items) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -321,7 +351,7 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
           padding: const EdgeInsets.only(bottom: 6, top: 4),
           child: Text(title,
               style: const TextStyle(
-                  color: AppTheme.textMuted,
+                  color: kTextMuted,
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 0.6)),
@@ -332,29 +362,33 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
     );
   }
 
-  Widget _errandCard(Errand e) {
-    final mine = e.createdBy == _myPeer;
-    final runner = e.acceptedBy == _myPeer;
-    final statusColor = e.status == ErrandStatus.open
-        ? AppTheme.savings
-        : e.status == ErrandStatus.accepted
-            ? AppTheme.warning
-            : AppTheme.textMuted;
-    final statusLabel = e.status == ErrandStatus.open
+  Widget _errandCard(Map<String, dynamic> e) {
+    final mine = e['mine'] == true;
+    final runner = e['runner'] == true;
+    final status = e['status'] as String;
+    final statusColor = status == 'open'
+        ? kSavings
+        : status == 'accepted'
+            ? kWarning
+            : kTextMuted;
+    final statusLabel = status == 'open'
         ? 'Open'
-        : e.status == ErrandStatus.accepted
+        : status == 'accepted'
             ? 'On it'
             : 'Done';
-    final who = mine ? 'You' : e.createdByName;
-    final runnerName = runner ? 'You' : (e.acceptedByName ?? 'A friend');
+    final who = mine ? 'You' : (e['createdByName'] as String? ?? 'A friend');
+    final runnerName = runner
+        ? 'You'
+        : (e['acceptedByName'] as String? ?? 'A friend');
+    final reward = (e['reward'] as num?)?.toDouble() ?? 0.0;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppTheme.card,
+        color: kCard,
         borderRadius: BorderRadius.circular(14),
-        border: e.status == ErrandStatus.open
-            ? Border.all(color: AppTheme.savings.withValues(alpha: 0.35))
+        border: status == 'open'
+            ? Border.all(color: kSavings.withValues(alpha: 0.35))
             : null,
       ),
       child: Column(
@@ -363,9 +397,9 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
           Row(
             children: [
               Icon(
-                e.status == ErrandStatus.open
+                status == 'open'
                     ? Icons.assignment_outlined
-                    : e.status == ErrandStatus.accepted
+                    : status == 'accepted'
                         ? Icons.directions_run
                         : Icons.task_alt,
                 color: statusColor,
@@ -373,9 +407,9 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(e.title,
+                child: Text(e['title'] as String? ?? '',
                     style: const TextStyle(
-                        color: AppTheme.textDark,
+                        color: kTextDark,
                         fontWeight: FontWeight.bold,
                         fontSize: 14)),
               ),
@@ -396,32 +430,31 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            '${e.place.isEmpty ? 'Anywhere' : e.place} · asked by $who · '
-            '${e.leftLabel}',
-            style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+            '${(e['place'] as String? ?? '').isEmpty ? 'Anywhere' : e['place']} · asked by $who · ${e['leftLabel']}',
+            style: const TextStyle(color: kTextMuted, fontSize: 11),
           ),
-          if (e.reward > 0) ...[
+          if (reward > 0) ...[
             const SizedBox(height: 4),
-            Text('\$${e.reward.toStringAsFixed(2)} thank-you offered',
+            Text('\$${reward.toStringAsFixed(2)} thank-you offered',
                 style: const TextStyle(
-                    color: AppTheme.savings,
+                    color: kSavings,
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600)),
           ],
-          if (e.note.isNotEmpty) ...[
+          if ((e['note'] as String? ?? '').isNotEmpty) ...[
             const SizedBox(height: 5),
-            Text(e.note,
+            Text(e['note'] as String,
                 style: const TextStyle(
-                    color: AppTheme.textDark, fontSize: 12.5, height: 1.3)),
+                    color: kTextDark, fontSize: 12.5, height: 1.3)),
           ],
-          if (e.acceptedBy != null) ...[
+          if (e['acceptedByName'] != null) ...[
             const SizedBox(height: 5),
             Text(
-              e.status == ErrandStatus.done
-                  ? 'Done by ${runner ? 'you' : (e.acceptedByName ?? 'a friend')}'
+              status == 'done'
+                  ? 'Done by ${runner ? 'you' : (e['acceptedByName'] as String? ?? 'a friend')}'
                   : '$runnerName ${runner ? 'are' : 'is'} on it',
               style: const TextStyle(
-                  color: AppTheme.textDark,
+                  color: kTextDark,
                   fontSize: 12,
                   fontWeight: FontWeight.w600),
             ),
@@ -432,28 +465,23 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (e.status == ErrandStatus.open && !mine)
-                _chip('I\'ll do it', Icons.pan_tool_alt, AppTheme.savings,
+              if (status == 'open' && !mine)
+                _chip("I'll do it", Icons.pan_tool_alt, kSavings,
                     () => _accept(e)),
-              if (e.status == ErrandStatus.open && mine)
+              if (status == 'open' && mine)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 6),
                   child: Text('Waiting for a friend to take it',
-                      style:
-                          TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                      style: TextStyle(color: kTextMuted, fontSize: 11)),
                 ),
-              if (e.status == ErrandStatus.accepted && (mine || runner))
-                _chip('Mark done', Icons.check_circle, AppTheme.savings,
+              if (status == 'accepted' && (mine || runner))
+                _chip('Mark done', Icons.check_circle, kSavings,
                     () => _complete(e)),
-              if (e.status == ErrandStatus.accepted && runner)
-                _chip('Release', Icons.undo, AppTheme.warning,
-                    () => _reopen(e)),
+              if (status == 'accepted' && runner)
+                _chip('Release', Icons.undo, kWarning, () => _reopen(e)),
               if (mine)
-                _chip('Remove', Icons.delete_outline, AppTheme.warning,
+                _chip('Remove', Icons.delete_outline, kWarning,
                     () => _remove(e)),
-              if (!mine)
-                _chip('Hide', Icons.visibility_off, AppTheme.textMuted,
-                    () => _hide(e)),
             ],
           ),
         ],

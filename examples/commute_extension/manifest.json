@@ -1,0 +1,10 @@
+{
+  "id": "com.example.commute",
+  "name": "Commute cost",
+  "version": "1.0.0",
+  "description": "The commute cost tracker as an extension: log each trip's time and cost, then see what the daily grind really costs per trip and per week. Trip costs are written as normal expense transactions.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions"]
+}

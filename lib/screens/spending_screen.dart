@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/services/extension_launcher.dart';
 import 'package:buckme_savings/data/app_data.dart';
 
 const List<Map<String, dynamic>> _categories = [
@@ -84,7 +85,7 @@ class _SpendingScreenState extends State<SpendingScreen> {
           ),
           const SizedBox(height: 12),
           InkWell(
-            onTap: () => Navigator.pushNamed(context, '/commute'),
+            onTap: () => launchExtension(context, 'com.example.commute'),
             borderRadius: BorderRadius.circular(14),
             child: Container(
               padding: const EdgeInsets.all(14),

@@ -1,18 +1,37 @@
-import 'dart:async';
+// Carpool, the ride radar rebuilt as an extension.
+//
+// This UI was formerly the app's built-in Carpool screen and now lives only
+// here, in interpreted Dart, wired to the real radar through the host's
+// `social` surface: rides are read with `hostCarpools`, offered with
+// `hostOfferRide`, claimed with `hostClaimSeat` and released with
+// `hostReleaseSeat`. What an extension posts is broadcast to friends
+// exactly like the host does.
+//
+// Distances come from the host's `location` surface (latlong2 is not
+// bridged). AppTheme is not bridged, so the app colors are inlined.
 
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
-import 'package:latlong2/latlong.dart';
 
-import 'package:buckme_savings/data/app_data.dart';
-import 'package:buckme_savings/models/carpool.dart';
-import 'package:buckme_savings/services/friend_service.dart';
-import 'package:buckme_savings/services/live_location_service.dart';
-import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/widgets/app_toast.dart';
+import 'ext_api.dart';
 
-/// Carpool radar: friends driving somewhere offer their empty seats; friends
-/// heading the same way see who's leaving nearby and claim a seat.
+void main() {}
+
+Widget build(BuildContext context) => const CarpoolScreen();
+
+// The app's theme colors (lib/theme/app_theme.dart), inlined. AppTheme is
+// not available to extensions.
+const Color kPrimary = Color(0xFF9333EA);
+const Color kAccent = Color(0xFFA855F7);
+const Color kBg = Color(0xFF000000);
+const Color kCard = Color(0xFF1A1025);
+const Color kTextDark = Color(0xFFF2F2F7);
+const Color kTextMuted = Color(0xFF98989D);
+const Color kSavings = Color(0xFF34C759);
+const Color kWarning = Color(0xFFFF9500);
+
+double? _hereLat;
+double? _hereLng;
+
 class CarpoolScreen extends StatefulWidget {
   const CarpoolScreen({super.key});
 
@@ -21,42 +40,53 @@ class CarpoolScreen extends StatefulWidget {
 }
 
 class _CarpoolScreenState extends State<CarpoolScreen> {
-  List<CarpoolRide> _rides = [];
-  Position? _pos;
-  StreamSubscription<List<CarpoolRide>>? _sub;
-  StreamSubscription<Position>? _posSub;
+  List<Map<String, dynamic>> _rides = [];
 
   @override
   void initState() {
     super.initState();
-    _rides = FriendService.instance.carpoolsNow;
-    _pos = LiveLocationService.instance.current;
-    _sub = FriendService.instance.carpoolUpdates.listen((list) {
-      if (mounted) setState(() => _rides = list);
-    });
-    _posSub = LiveLocationService.instance.stream.listen((p) {
-      if (mounted) setState(() => _pos = p);
-    });
-    unawaited(LiveLocationService.instance.start());
+    _reload();
   }
 
-  @override
-  void dispose() {
-    _sub?.cancel();
-    _posSub?.cancel();
-    super.dispose();
+  Future<void> _reload() async {
+    try {
+      final pos = await hostLocationSnapshot();
+      _hereLat = pos == null ? null : (pos['lat'] as num?)?.toDouble();
+      _hereLng = pos == null ? null : (pos['lng'] as num?)?.toDouble();
+    } catch (_) {}
+    if (!mounted) return;
+    try {
+      setState(() => _rides = hostCarpools());
+    } catch (_) {}
   }
 
-  String get _myPeer =>
-      FriendService.instance.peerId ?? AppData.instance.peerId;
+  double? _distanceToPickup(Map<String, dynamic> r) {
+    if (_hereLat == null || _hereLng == null) return null;
+    final lat = (r['fromLat'] as num?)?.toDouble();
+    final lng = (r['fromLng'] as num?)?.toDouble();
+    if (lat == null || lng == null) return null;
+    return hostDistanceMeters(
+        fromLat: _hereLat!, fromLng: _hereLng!, toLat: lat, toLng: lng);
+  }
 
-  double? _distanceToPickup(CarpoolRide r) {
-    final p = _pos;
-    if (p == null || !r.hasFromPin) return null;
-    return const Distance()
-        .as(LengthUnit.Meter, LatLng(p.latitude, p.longitude),
-            LatLng(r.fromLat!, r.fromLng!))
-        .toDouble();
+  List<Map<String, dynamic>> _sorted() {
+    final list = List<Map<String, dynamic>>.from(_rides);
+    list.sort((a, b) {
+      final da = _distanceToPickup(a);
+      final db = _distanceToPickup(b);
+      if (da != null && db != null) {
+        final byDist = da.compareTo(db);
+        if (byDist != 0) return byDist;
+      } else if (da != null) {
+        return -1;
+      } else if (db != null) {
+        return 1;
+      }
+      final ta = (a['departAt'] as int?) ?? (a['createdAt'] as int) + 86400000;
+      final tb = (b['departAt'] as int?) ?? (b['createdAt'] as int) + 86400000;
+      return ta.compareTo(tb);
+    });
+    return list;
   }
 
   Future<void> _offerRide() async {
@@ -67,27 +97,14 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
     var pinPickup = true;
     var whenIndex = 0;
     String? error;
-    final whenOptions = <({String label, int? minutes})>[
-      (label: 'Now', minutes: 0),
-      (label: '30m', minutes: 30),
-      (label: '1h', minutes: 60),
-      (label: '2h', minutes: 120),
-      (label: 'Flexible', minutes: null),
-    ];
-    final result = await showDialog<
-        ({
-          String from,
-          String to,
-          int seats,
-          String note,
-          bool pin,
-          int? departInMinutes
-        })>(
+    const whenLabels = ['Now', '30m', '1h', '2h', 'Flexible'];
+    const whenMinutes = [0, 30, 60, 120, -1];
+    final result = await showDialog<List<Object?>>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           return AlertDialog(
-            backgroundColor: AppTheme.card,
+            backgroundColor: kCard,
             title: const Text('Offer a ride',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
             content: SingleChildScrollView(
@@ -98,7 +115,7 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
                   const Text(
                     'Post your empty seats so friends heading your way can '
                     'hop in. Rides stay on the radar for 8 hours.',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                    style: TextStyle(color: kTextMuted, fontSize: 12),
                   ),
                   const SizedBox(height: 10),
                   TextField(
@@ -120,24 +137,23 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
                   ),
                   const SizedBox(height: 6),
                   const Text('Leaving',
-                      style: TextStyle(
-                          color: AppTheme.textMuted, fontSize: 11)),
+                      style: TextStyle(color: kTextMuted, fontSize: 11)),
                   const SizedBox(height: 4),
                   Wrap(
                     spacing: 6,
                     runSpacing: 4,
                     children: [
-                      for (var i = 0; i < whenOptions.length; i++)
+                      for (var i = 0; i < whenLabels.length; i++)
                         ChoiceChip(
-                          label: Text(whenOptions[i].label,
+                          label: Text(whenLabels[i],
                               style: TextStyle(
                                   fontSize: 11,
                                   color: whenIndex == i
                                       ? Colors.white
-                                      : AppTheme.textDark)),
+                                      : kTextDark)),
                           selected: whenIndex == i,
-                          selectedColor: AppTheme.accent,
-                          backgroundColor: AppTheme.bg,
+                          selectedColor: kAccent,
+                          backgroundColor: kBg,
                           side: BorderSide.none,
                           visualDensity: VisualDensity.compact,
                           onSelected: (_) => setLocal(() => whenIndex = i),
@@ -172,20 +188,19 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
                     contentPadding: EdgeInsets.zero,
                     dense: true,
                     controlAffinity: ListTileControlAffinity.leading,
-                    activeColor: AppTheme.accent,
+                    activeColor: kAccent,
                     value: pinPickup,
                     onChanged: (v) =>
                         setLocal(() => pinPickup = v ?? false),
                     title: const Text('Pin pickup at my location',
-                        style: TextStyle(
-                            color: AppTheme.textDark, fontSize: 12.5)),
+                        style: TextStyle(color: kTextDark, fontSize: 12.5)),
                   ),
                   if (error != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Text(error!,
-                          style: const TextStyle(
-                              color: AppTheme.warning, fontSize: 12)),
+                          style:
+                              const TextStyle(color: kWarning, fontSize: 12)),
                     ),
                 ],
               ),
@@ -212,14 +227,14 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
                     setLocal(() => error = 'Seats should be 1 to 8');
                     return;
                   }
-                  Navigator.pop(ctx, (
-                    from: f,
-                    to: t,
-                    seats: s,
-                    note: note.text.trim(),
-                    pin: pinPickup,
-                    departInMinutes: whenOptions[whenIndex].minutes,
-                  ));
+                  Navigator.pop(ctx, <Object?>[
+                    f,
+                    t,
+                    s,
+                    note.text.trim(),
+                    pinPickup,
+                    whenMinutes[whenIndex],
+                  ]);
                 },
                 child: const Text('Put on radar'),
               ),
@@ -233,93 +248,85 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
     seats.dispose();
     note.dispose();
     if (result == null || !mounted) return;
+    final pinned = result[4] as bool;
     double? fromLat;
     double? fromLng;
-    if (result.pin) {
-      final pos = LiveLocationService.instance.current ??
-          await LiveLocationService.instance.start();
-      fromLat = pos?.latitude;
-      fromLng = pos?.longitude;
+    if (pinned) {
+      try {
+        final pos = await hostLocationSnapshot();
+        fromLat = pos == null ? null : (pos['lat'] as num?)?.toDouble();
+        fromLng = pos == null ? null : (pos['lng'] as num?)?.toDouble();
+      } catch (_) {}
     }
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final departAt = result.departInMinutes == null
+    final departInMinutes = result[5] as int;
+    final departAt = departInMinutes < 0
         ? null
-        : now + result.departInMinutes! * 60000;
-    await FriendService.instance.offerRide(
-      fromLabel: result.from,
-      fromLat: fromLat,
-      fromLng: fromLng,
-      toLabel: result.to,
-      departAt: departAt,
-      seats: result.seats,
-      note: result.note,
-    );
+        : DateTime.now().millisecondsSinceEpoch + departInMinutes * 60000;
+    try {
+      await hostOfferRide(
+        fromLabel: result[0] as String,
+        toLabel: result[1] as String,
+        fromLat: fromLat,
+        fromLng: fromLng,
+        seats: result[2] as int,
+        note: result[3] as String,
+        departAt: departAt,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))));
+      return;
+    }
     if (!mounted) return;
-    setState(() => _rides = FriendService.instance.carpoolsNow);
-    AppToast.success(
-        context,
-        result.pin && fromLat == null
+    await _reload();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(pinned && fromLat == null
             ? 'Ride on the radar (location unavailable, no pickup pin)'
-            : 'Ride on the radar · friends can see it');
+            : 'Ride on the radar · friends can see it')));
   }
 
-  Future<void> _claim(CarpoolRide r) async {
-    final ok = await FriendService.instance.claimSeat(r.id);
+  Future<void> _claim(Map<String, dynamic> r) async {
+    var ok = false;
+    try {
+      ok = await hostClaimSeat(r['id'] as String);
+    } catch (_) {}
     if (!mounted) return;
-    setState(() => _rides = FriendService.instance.carpoolsNow);
+    await _reload();
     if (ok) {
-      AppToast.success(context, 'Seat claimed with ${r.driverName}');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Seat claimed with ${r['driverName']}')));
     } else {
-      AppToast.warning(context, 'No seats left on that ride');
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No seats left on that ride')));
     }
   }
 
-  Future<void> _release(CarpoolRide r) async {
-    await FriendService.instance.releaseSeat(r.id);
+  Future<void> _release(Map<String, dynamic> r) async {
+    try {
+      await hostReleaseSeat(r['id'] as String);
+    } catch (_) {}
     if (!mounted) return;
-    setState(() => _rides = FriendService.instance.carpoolsNow);
-    AppToast.info(context, 'Seat released');
+    await _reload();
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Seat released')));
   }
 
-  Future<void> _cancel(CarpoolRide r) async {
-    await FriendService.instance.removeCarpool(r.id);
+  Future<void> _cancel(Map<String, dynamic> r) async {
+    try {
+      await hostRemoveCarpool(r['id'] as String);
+    } catch (_) {}
     if (!mounted) return;
-    setState(() => _rides = FriendService.instance.carpoolsNow);
-    AppToast.info(context, 'Ride cancelled');
-  }
-
-  Future<void> _hide(CarpoolRide r) async {
-    await FriendService.instance.dismissCarpool(r.id);
-    if (!mounted) return;
-    setState(() => _rides = FriendService.instance.carpoolsNow);
-    AppToast.info(context, 'Ride hidden on this phone');
-  }
-
-  List<CarpoolRide> _sorted() {
-    final list = List<CarpoolRide>.from(_rides);
-    list.sort((a, b) {
-      final da = _distanceToPickup(a);
-      final db = _distanceToPickup(b);
-      if (da != null && db != null) {
-        final byDist = da.compareTo(db);
-        if (byDist != 0) return byDist;
-      } else if (da != null) {
-        return -1;
-      } else if (db != null) {
-        return 1;
-      }
-      final ta = a.departAt ?? (a.createdAt + 86400000);
-      final tb = b.departAt ?? (b.createdAt + 86400000);
-      return ta.compareTo(tb);
-    });
-    return list;
+    await _reload();
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Ride cancelled')));
   }
 
   @override
   Widget build(BuildContext context) {
     final rides = _sorted();
     return Scaffold(
-      backgroundColor: AppTheme.bg,
+      backgroundColor: kBg,
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -329,19 +336,19 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
                 IconButton(
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.arrow_back_ios_new,
-                      color: AppTheme.textDark, size: 20),
+                      color: kTextDark, size: 20),
                 ),
                 const Expanded(
                   child: Text('Carpool radar',
                       style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
-                          color: AppTheme.textDark)),
+                          color: kTextDark)),
                 ),
                 FilledButton.icon(
                   onPressed: _offerRide,
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
+                    backgroundColor: kPrimary,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     minimumSize: const Size(0, 36),
@@ -357,7 +364,7 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
               'Friends driving your way post their empty seats. See who is '
               'leaving from nearby and claim a spot. Rides leave the radar '
               'after 8 hours.',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              style: TextStyle(color: kTextMuted, fontSize: 11),
             ),
             const SizedBox(height: 14),
             if (rides.isEmpty)
@@ -366,13 +373,13 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
                 child: Column(
                   children: [
                     const Icon(Icons.directions_car_outlined,
-                        color: AppTheme.textMuted, size: 36),
+                        color: kTextMuted, size: 36),
                     const SizedBox(height: 8),
                     const Text(
                       'No rides on the radar yet. Driving somewhere? Offer '
                       'your empty seats.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                      style: TextStyle(color: kTextMuted, fontSize: 12),
                     ),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
@@ -391,25 +398,32 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
     );
   }
 
-  Widget _rideCard(CarpoolRide r) {
-    final mine = r.driverPeer == _myPeer;
-    final rider = r.hasRider(_myPeer);
+  Widget _rideCard(Map<String, dynamic> r) {
+    final mine = r['mine'] == true;
+    final rider = r['rider'] == true;
     final dist = _distanceToPickup(r);
     final distLabel = dist == null
         ? ''
         : dist < 950
             ? '${dist.toStringAsFixed(0)} m from you'
             : '${(dist / 1000).toStringAsFixed(1)} km from you';
+    final riders = (r['riders'] as List?) ?? const [];
+    final riderNames = [
+      for (final x in riders)
+        (x as Map<String, dynamic>)['peerId'] == r['driverPeer']
+            ? 'You'
+            : (x['name'] as String? ?? 'Friend'),
+    ];
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppTheme.card,
+        color: kCard,
         borderRadius: BorderRadius.circular(14),
         border: rider
-            ? Border.all(color: AppTheme.savings.withValues(alpha: 0.5))
+            ? Border.all(color: kSavings.withValues(alpha: 0.5))
             : mine
-                ? Border.all(color: AppTheme.accent.withValues(alpha: 0.5))
+                ? Border.all(color: kAccent.withValues(alpha: 0.5))
                 : null,
       ),
       child: Column(
@@ -420,28 +434,27 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
               CircleAvatar(
                 radius: 15,
                 backgroundColor:
-                    (mine ? AppTheme.accent : AppTheme.primary)
-                        .withValues(alpha: 0.25),
+                    (mine ? kAccent : kPrimary).withValues(alpha: 0.25),
                 child: Icon(Icons.directions_car,
-                    color: mine ? AppTheme.accent : AppTheme.primary, size: 16),
+                    color: mine ? kAccent : kPrimary, size: 16),
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(mine ? 'Your ride' : r.driverName,
+                child: Text(mine ? 'Your ride' : (r['driverName'] as String? ?? ''),
                     style: const TextStyle(
-                        color: AppTheme.textDark,
+                        color: kTextDark,
                         fontWeight: FontWeight.bold,
                         fontSize: 13.5)),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
-                  color: AppTheme.savings.withValues(alpha: 0.14),
+                  color: kSavings.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: Text(r.departLabel,
+                child: Text(r['departLabel'] as String? ?? '',
                     style: const TextStyle(
-                        color: AppTheme.savings,
+                        color: kSavings,
                         fontSize: 10,
                         fontWeight: FontWeight.bold)),
               ),
@@ -451,39 +464,36 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.trip_origin,
-                  color: AppTheme.savings, size: 12),
+              const Icon(Icons.trip_origin, color: kSavings, size: 12),
               const SizedBox(width: 5),
               Expanded(
-                child: Text(r.fromLabel,
-                    style: const TextStyle(
-                        color: AppTheme.textDark, fontSize: 12.5)),
+                child: Text(r['fromLabel'] as String? ?? '',
+                    style: const TextStyle(color: kTextDark, fontSize: 12.5)),
               ),
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 4),
                 child: Icon(Icons.arrow_forward,
-                    color: AppTheme.textMuted, size: 12),
+                    color: kTextMuted, size: 12),
               ),
               Expanded(
-                child: Text(r.toLabel,
-                    style: const TextStyle(
-                        color: AppTheme.textDark, fontSize: 12.5)),
+                child: Text(r['toLabel'] as String? ?? '',
+                    style: const TextStyle(color: kTextDark, fontSize: 12.5)),
               ),
             ],
           ),
           const SizedBox(height: 5),
           Text(
-            '${r.seatsLeft} of ${r.seats} seat${r.seats == 1 ? '' : 's'} free'
-            '${r.taken > 0 ? ' · Riding: ${r.riders.map((x) => x.peerId == _myPeer ? 'You' : x.name).join(', ')}' : ''}'
+            '${r['seatsLeft']} of ${r['seats']} seat${r['seats'] == 1 ? '' : 's'} free'
+            '${(r['taken'] as int? ?? 0) > 0 ? ' · Riding: ${riderNames.join(', ')}' : ''}'
             '${distLabel.isEmpty ? '' : ' · $distLabel'}'
-            ' · ${r.leftLabel}',
-            style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+            ' · ${r['leftLabel']}',
+            style: const TextStyle(color: kTextMuted, fontSize: 11),
           ),
-          if (r.note.isNotEmpty) ...[
+          if ((r['note'] as String? ?? '').isNotEmpty) ...[
             const SizedBox(height: 4),
-            Text(r.note,
+            Text(r['note'] as String,
                 style: const TextStyle(
-                    color: AppTheme.textDark, fontSize: 12.5, height: 1.3)),
+                    color: kTextDark, fontSize: 12.5, height: 1.3)),
           ],
           const SizedBox(height: 8),
           Wrap(
@@ -492,26 +502,23 @@ class _CarpoolScreenState extends State<CarpoolScreen> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               if (mine)
-                _chip('Cancel ride', Icons.delete_outline, AppTheme.warning,
+                _chip('Cancel ride', Icons.delete_outline, kWarning,
                     () => _cancel(r)),
               if (!mine && rider)
-                _chip('Leave seat', Icons.event_seat, AppTheme.warning,
+                _chip('Leave seat', Icons.event_seat, kWarning,
                     () => _release(r)),
-              if (!mine && !rider && !r.isFull)
-                _chip('Claim seat', Icons.event_seat, AppTheme.savings,
+              if (!mine && !rider && r['isFull'] != true)
+                _chip('Claim seat', Icons.event_seat, kSavings,
                     () => _claim(r)),
-              if (!mine && !rider && r.isFull)
+              if (!mine && !rider && r['isFull'] == true)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 6),
                   child: Text('Full',
                       style: TextStyle(
-                          color: AppTheme.textMuted,
+                          color: kTextMuted,
                           fontSize: 11,
                           fontWeight: FontWeight.bold)),
                 ),
-              if (!mine)
-                _chip('Hide', Icons.visibility_off, AppTheme.textMuted,
-                    () => _hide(r)),
             ],
           ),
         ],

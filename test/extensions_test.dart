@@ -513,6 +513,212 @@ Widget build(BuildContext context) {
       expect(granted.communityPosts, returnsNormally);
       expect(granted.communityEvents, returnsNormally);
     });
+
+    test('errands without the grant throw, with it they read and write',
+        () async {
+      final api = buildApi({});
+      expect(() => api.errands(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.postErrand(title: 'x'),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.social});
+      expect(granted.errands, isEmpty);
+      final errand = await granted.postErrand(title: 'Pick up bread');
+      expect(errand['title'], 'Pick up bread');
+      expect(errand['mine'], true);
+      expect(errand['status'], 'open');
+      expect(granted.errands, hasLength(1));
+      expect(await granted.acceptErrand(errand['id'] as String), isTrue);
+      expect(granted.errands.single['status'], 'accepted');
+      expect(
+          await granted.completeErrand(errand['id'] as String), isTrue);
+      expect(granted.errands.single['status'], 'done');
+      expect(await granted.reopenErrand(errand['id'] as String), isTrue);
+      expect(granted.errands.single['status'], 'open');
+      await granted.removeErrand(errand['id'] as String);
+      expect(granted.errands, isEmpty);
+      expect(() => granted.postErrand(title: '  '),
+          throwsA(isA<ArgumentError>()));
+    });
+
+    test('carpools read and write with the social grant', () async {
+      final granted = buildApi({ExtensionPermission.social});
+      expect(granted.carpools, isEmpty);
+      final ride = await granted.offerRide(
+          fromLabel: 'Home', toLabel: 'Airport', seats: 2);
+      expect(ride['seats'], 2);
+      expect(ride['seatsLeft'], 2);
+      expect(ride['mine'], true);
+      expect(granted.carpools, hasLength(1));
+      expect(await granted.claimSeat(ride['id'] as String), isTrue);
+      expect(granted.carpools.single['seatsLeft'], 1);
+      expect(granted.carpools.single['rider'], true);
+      expect(await granted.releaseSeat(ride['id'] as String), isTrue);
+      expect(granted.carpools.single['rider'], false);
+      await granted.removeCarpool(ride['id'] as String);
+      expect(granted.carpools, isEmpty);
+      expect(() => granted.offerRide(fromLabel: 'Home', toLabel: ' '),
+          throwsA(isA<ArgumentError>()));
+      expect(
+          () => granted.offerRide(
+              fromLabel: 'a', toLabel: 'b', seats: 9),
+          throwsA(isA<ArgumentError>()));
+    });
+
+    test('pools read and write with the social grant', () async {
+      final granted = buildApi({ExtensionPermission.social});
+      expect(granted.pools, isEmpty);
+      final pool = await granted.createPool(
+          title: 'Rice', unitPrice: 10, targetQty: 20, soloPrice: 14);
+      expect(pool['targetQty'], 20);
+      expect(pool['myQty'], 0);
+      expect(pool['mine'], true);
+      expect(pool['savings'], 0);
+      expect(granted.pools, hasLength(1));
+      expect(await granted.joinPool(pool['id'] as String, 4), isTrue);
+      expect(granted.pools.single['myQty'], 4);
+      expect(granted.pools.single['totalQty'], 4);
+      expect((granted.pools.single['savings'] as num).toDouble(), 16);
+      expect(await granted.leavePool(pool['id'] as String), isTrue);
+      expect(granted.pools.single['myQty'], 0);
+      expect(await granted.closePool(pool['id'] as String), isTrue);
+      expect(granted.pools.single['closed'], true);
+      await granted.removePool(pool['id'] as String);
+      expect(granted.pools, isEmpty);
+      expect(() => granted.createPool(title: 'x', unitPrice: 0, targetQty: 5),
+          throwsA(isA<ArgumentError>()));
+      expect(
+          () => granted.joinPool('x', 0), throwsA(isA<ArgumentError>()));
+    });
+
+    test('prices read and write with the social grant', () async {
+      final granted = buildApi({ExtensionPermission.social});
+      expect(granted.prices, isEmpty);
+      final price = await granted.sharePrice(
+          item: 'Rice', store: 'Central market', price: 25);
+      expect(price['price'], 25);
+      expect(price['mine'], true);
+      expect(granted.prices, hasLength(1));
+      expect(granted.prices.single['groupKey'], 'rice');
+      await granted.removePrice(price['id'] as String);
+      expect(granted.prices, isEmpty);
+      expect(
+          () => granted.sharePrice(
+              item: ' ', store: 'x', price: 1),
+          throwsA(isA<ArgumentError>()));
+      expect(
+          () => granted.sharePrice(
+              item: 'x', store: 'y', price: 0),
+          throwsA(isA<ArgumentError>()));
+    });
+
+    test('sou-sous read and write with the transactions grant', () async {
+      final granted = buildApi({ExtensionPermission.transactions});
+      expect(granted.souSous, isEmpty);
+      final club = await granted.createSouSou(
+          name: 'Work', amount: 50, members: ['You', 'Maria']);
+      expect(club['pot'], 100);
+      expect(club['paidCount'], 0);
+      expect(club['nextRecipientName'], 'You');
+      expect(granted.souSous, hasLength(1));
+      final updated = await granted.setSouSouMemberPaid(
+          club['id'] as String,
+          ((club['members'] as List).first as Map<String, dynamic>)['id']
+              as String,
+          true);
+      expect(updated['paidCount'], 1);
+      // The payout needs every member paid in.
+      await expectLater(
+          granted.recordSouSouPayout(club['id'] as String), throwsStateError);
+      await granted.markSouSouAllPaid(club['id'] as String);
+      final paid =
+          await granted.recordSouSouPayout(club['id'] as String);
+      expect(paid['paidCount'], 0);
+      expect((paid['payouts'] as List), hasLength(1));
+      expect(paid['nextRecipientName'], 'Maria');
+      final closed =
+          await granted.setSouSouArchived(club['id'] as String, true);
+      expect(closed['archived'], true);
+      await granted.deleteSouSou(club['id'] as String);
+      expect(granted.souSous, isEmpty);
+      expect(
+          () => granted.createSouSou(
+              name: 'x', amount: 10, members: ['You']),
+          throwsA(isA<ArgumentError>()));
+    });
+
+    test('no-spend stats, zones and the alert toggle with the grant',
+        () async {
+      final granted = buildApi({ExtensionPermission.transactions});
+      final stats = granted.noSpendStats();
+      expect(stats['currentStreak'], 0);
+      expect(stats['hasLedger'], false);
+      expect(granted.spendZones, isEmpty);
+      expect(granted.spendZoneAlerts, isFalse);
+      await granted.setSpendZoneAlerts(true);
+      expect(granted.spendZoneAlerts, isTrue);
+      final zone = await granted.addSpendZone(
+          name: 'Mall', lat: 17.5, lng: -88.2, radius: 300);
+      expect(zone['name'], 'Mall');
+      expect(zone['radius'], 300);
+      expect(granted.spendZones, hasLength(1));
+      await granted.removeSpendZone(zone['id'] as String);
+      expect(granted.spendZones, isEmpty);
+      await granted.setSpendZoneAlerts(false);
+      expect(granted.spendZoneAlerts, isFalse);
+      expect(
+          () => granted.addSpendZone(name: ' ', lat: 1, lng: 1),
+          throwsA(isA<ArgumentError>()));
+      // Without the grant everything throws.
+      final api = buildApi({});
+      expect(() => api.noSpendStats(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.spendZones(),
+          throwsA(isA<ExtensionPermissionException>()));
+    });
+
+    test('commute reads, logs and deletes with the transactions grant',
+        () async {
+      final granted = buildApi({ExtensionPermission.transactions});
+      expect((granted.commute()['trips'] as List), isEmpty);
+      final summary = await granted.logCommuteTrip(
+          from: 'Home', to: 'Work', minutes: 30, cost: 5);
+      expect((summary['trips'] as List), hasLength(1));
+      expect(summary['totalCost'], 5);
+      expect(summary['totalMinutes'], 30);
+      // The trip cost lands in the ledger.
+      expect(
+          AppData.instance.transactions
+              .where((t) => t.title == 'Home → Work'),
+          isNotEmpty);
+      final again = await granted.logCommuteTrip(
+          from: 'Home', to: 'Work', minutes: 30, cost: 5);
+      expect(((again['trips'] as List).single)['count'], 2);
+      final trip = (again['trips'] as List).single;
+      final after = await granted.removeCommuteTrip(trip['id'] as String);
+      expect((after['trips'] as List), isEmpty);
+      expect(after['totalCost'], 0);
+      expect(
+          () => granted.logCommuteTrip(
+              from: ' ', to: 'x', minutes: 1, cost: 1),
+          throwsA(isA<ArgumentError>()));
+    });
+
+    test('location snapshot and distance with the location grant', () {
+      final api = buildApi({});
+      expect(() => api.locationSnapshot(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(
+          () => api.distanceMeters(
+              fromLat: 0, fromLng: 0, toLat: 1, toLng: 1),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.location});
+      // ~111 km for one degree of latitude.
+      final d = granted.distanceMeters(
+          fromLat: 17, fromLng: -88, toLat: 18, toLng: -88);
+      expect(d, greaterThan(100000));
+      expect(d, lessThan(115000));
+    });
   });
 
   group('manager', () {

@@ -141,6 +141,145 @@ Future<void> hostLeaveGroup(String groupId) =>
     buckmeHostCall($id, 'leaveGroup', groupId);
 List<Map<String, dynamic>> hostNearbyFriends() =>
     buckmeHostCall($id, 'nearbyFriends');
+Future<Map<String, dynamic>?> hostLocationSnapshot() =>
+    buckmeHostCall($id, 'locationSnapshot');
+double hostDistanceMeters(
+        {required double fromLat,
+        required double fromLng,
+        required double toLat,
+        required double toLng}) =>
+    buckmeHostCall($id, 'distanceMeters', fromLat, fromLng, toLat, toLng)
+        as double;
+
+// ---- errands ----
+
+List<Map<String, dynamic>> hostErrands() => buckmeHostCall($id, 'errands');
+Future<Map<String, dynamic>> hostPostErrand(
+        {required String title,
+        String place = '',
+        double reward = 0,
+        String note = '',
+        double? lat,
+        double? lng}) =>
+    buckmeHostCall($id, 'postErrand', title, place, reward, note, lat, lng);
+Future<bool> hostAcceptErrand(String id) =>
+    buckmeHostCall($id, 'acceptErrand', id);
+Future<bool> hostCompleteErrand(String id) =>
+    buckmeHostCall($id, 'completeErrand', id);
+Future<bool> hostReopenErrand(String id) =>
+    buckmeHostCall($id, 'reopenErrand', id);
+Future<void> hostRemoveErrand(String id) =>
+    buckmeHostCall($id, 'removeErrand', id);
+
+// ---- carpool ----
+
+List<Map<String, dynamic>> hostCarpools() => buckmeHostCall($id, 'carpools');
+Future<Map<String, dynamic>> hostOfferRide(
+        {required String fromLabel,
+        required String toLabel,
+        double? fromLat,
+        double? fromLng,
+        double? toLat,
+        double? toLng,
+        int? departAt,
+        int seats = 3,
+        String note = ''}) =>
+    buckmeHostCall($id, 'offerRide', fromLabel, toLabel, fromLat, fromLng,
+        toLat, toLng, departAt, seats, note);
+Future<bool> hostClaimSeat(String id) =>
+    buckmeHostCall($id, 'claimSeat', id);
+Future<bool> hostReleaseSeat(String id) =>
+    buckmeHostCall($id, 'releaseSeat', id);
+Future<void> hostRemoveCarpool(String id) =>
+    buckmeHostCall($id, 'removeCarpool', id);
+
+// ---- bulk pools ----
+
+List<Map<String, dynamic>> hostPools() => buckmeHostCall($id, 'pools');
+Future<Map<String, dynamic>> hostCreatePool(
+        {required String title,
+        required double unitPrice,
+        required int targetQty,
+        String store = '',
+        String unit = 'unit',
+        double? soloPrice,
+        int? deadline,
+        String note = ''}) =>
+    buckmeHostCall($id, 'createPool', title, unitPrice, targetQty, store,
+        unit, soloPrice, deadline, note);
+Future<bool> hostJoinPool(String id, int qty) =>
+    buckmeHostCall($id, 'joinPool', id, qty);
+Future<bool> hostLeavePool(String id) =>
+    buckmeHostCall($id, 'leavePool', id);
+Future<bool> hostClosePool(String id) =>
+    buckmeHostCall($id, 'closePool', id);
+Future<void> hostRemovePool(String id) =>
+    buckmeHostCall($id, 'removePool', id);
+
+// ---- price compare ----
+
+List<Map<String, dynamic>> hostPrices() => buckmeHostCall($id, 'prices');
+Future<Map<String, dynamic>> hostSharePrice(
+        {required String item,
+        required String store,
+        required double price,
+        String size = '',
+        String note = ''}) =>
+    buckmeHostCall($id, 'sharePrice', item, store, price, size, note);
+Future<void> hostRemovePrice(String id) =>
+    buckmeHostCall($id, 'removePrice', id);
+
+// ---- sou-sou ----
+
+List<Map<String, dynamic>> hostSouSous() => buckmeHostCall($id, 'souSous');
+Future<Map<String, dynamic>> hostCreateSouSou(
+        {required String name,
+        required double amount,
+        required List<String> members,
+        String period = 'weekly'}) =>
+    buckmeHostCall($id, 'createSouSou', name, amount, members, period);
+Future<Map<String, dynamic>> hostSetSouSouMemberPaid(
+        String id, String memberId, bool paid) =>
+    buckmeHostCall($id, 'setSouSouMemberPaid', id, memberId, paid);
+Future<Map<String, dynamic>> hostMarkSouSouAllPaid(String id) =>
+    buckmeHostCall($id, 'markSouSouAllPaid', id);
+Future<Map<String, dynamic>> hostRecordSouSouPayout(String id) =>
+    buckmeHostCall($id, 'recordSouSouPayout', id);
+Future<Map<String, dynamic>> hostSetSouSouArchived(String id, bool archived) =>
+    buckmeHostCall($id, 'setSouSouArchived', id, archived);
+Future<void> hostDeleteSouSou(String id) =>
+    buckmeHostCall($id, 'deleteSouSou', id);
+
+// ---- no-spend ----
+
+Map<String, dynamic> hostNoSpendStats() =>
+    buckmeHostCall($id, 'noSpendStats');
+List<Map<String, dynamic>> hostSpendZones() =>
+    buckmeHostCall($id, 'spendZones');
+bool get hostSpendZoneAlerts => buckmeHostCall($id, 'spendZoneAlerts');
+Future<void> hostSetSpendZoneAlerts(bool on) =>
+    buckmeHostCall($id, 'setSpendZoneAlerts', on);
+Future<Map<String, dynamic>> hostAddSpendZone(
+        {required String name,
+        required double lat,
+        required double lng,
+        double radius = 200,
+        String note = ''}) =>
+    buckmeHostCall($id, 'addSpendZone', name, lat, lng, radius, note);
+Future<void> hostRemoveSpendZone(String id) =>
+    buckmeHostCall($id, 'removeSpendZone', id);
+
+// ---- commute ----
+
+Map<String, dynamic> hostCommute() => buckmeHostCall($id, 'commute');
+Future<Map<String, dynamic>> hostLogCommuteTrip(
+        {required String from,
+        required String to,
+        required double minutes,
+        required double cost}) =>
+    buckmeHostCall($id, 'logCommuteTrip', from, to, minutes, cost);
+Future<Map<String, dynamic>> hostRemoveCommuteTrip(String id) =>
+    buckmeHostCall($id, 'removeCommuteTrip', id);
 ''';
 }
 
@@ -487,6 +626,286 @@ class ExtensionRuntime {
         }();
       case 'nearbyFriends':
         return api.nearbyFriends();
+      case 'locationSnapshot':
+        return () async => api.locationSnapshot();
+      case 'distanceMeters':
+        return api.distanceMeters(
+          fromLat:
+              (D4.getRequiredArg<Object>(positional, 2, 'fromLat',
+                      'hostDistanceMeters') as num)
+                  .toDouble(),
+          fromLng:
+              (D4.getRequiredArg<Object>(positional, 3, 'fromLng',
+                      'hostDistanceMeters') as num)
+                  .toDouble(),
+          toLat: (D4.getRequiredArg<Object>(
+                  positional, 4, 'toLat', 'hostDistanceMeters') as num)
+              .toDouble(),
+          toLng: (D4.getRequiredArg<Object>(
+                  positional, 5, 'toLng', 'hostDistanceMeters') as num)
+              .toDouble();
+      case 'errands':
+        return api.errands();
+      case 'postErrand':
+        final title = D4.getRequiredArg<String>(
+            positional, 2, 'title', 'hostPostErrand');
+        final place = positional.length > 3 && positional[3] is String
+            ? positional[3] as String
+            : '';
+        final reward = positional.length > 4 && positional[4] is num
+            ? (positional[4] as num).toDouble()
+            : 0.0;
+        final note = positional.length > 5 && positional[5] is String
+            ? positional[5] as String
+            : '';
+        final lat = positional.length > 6 && positional[6] is num
+            ? (positional[6] as num).toDouble()
+            : null;
+        final lng = positional.length > 7 && positional[7] is num
+            ? (positional[7] as num).toDouble()
+            : null;
+        return () async => api.postErrand(
+            title: title,
+            place: place,
+            reward: reward,
+            note: note,
+            lat: lat,
+            lng: lng);
+      case 'acceptErrand':
+        return () async => api.acceptErrand(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostAcceptErrand'));
+      case 'completeErrand':
+        return () async => api.completeErrand(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostCompleteErrand'));
+      case 'reopenErrand':
+        return () async => api.reopenErrand(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostReopenErrand'));
+      case 'removeErrand':
+        return () async {
+          await api.removeErrand(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemoveErrand'));
+          return null;
+        }();
+      case 'carpools':
+        return api.carpools();
+      case 'offerRide':
+        final fromLabel = D4.getRequiredArg<String>(
+            positional, 2, 'fromLabel', 'hostOfferRide');
+        final toLabel = D4.getRequiredArg<String>(
+            positional, 3, 'toLabel', 'hostOfferRide');
+        final fromLat = positional.length > 4 && positional[4] is num
+            ? (positional[4] as num).toDouble()
+            : null;
+        final fromLng = positional.length > 5 && positional[5] is num
+            ? (positional[5] as num).toDouble()
+            : null;
+        final toLat = positional.length > 6 && positional[6] is num
+            ? (positional[6] as num).toDouble()
+            : null;
+        final toLng = positional.length > 7 && positional[7] is num
+            ? (positional[7] as num).toDouble()
+            : null;
+        final departAt = positional.length > 8 && positional[8] is num
+            ? (positional[8] as num).toInt()
+            : null;
+        final seats = positional.length > 9 && positional[9] is num
+            ? (positional[9] as num).toInt()
+            : 3;
+        final note = positional.length > 10 && positional[10] is String
+            ? positional[10] as String
+            : '';
+        return () async => api.offerRide(
+            fromLabel: fromLabel,
+            toLabel: toLabel,
+            fromLat: fromLat,
+            fromLng: fromLng,
+            toLat: toLat,
+            toLng: toLng,
+            departAt: departAt,
+            seats: seats,
+            note: note);
+      case 'claimSeat':
+        return () async => api.claimSeat(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostClaimSeat'));
+      case 'releaseSeat':
+        return () async => api.releaseSeat(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostReleaseSeat'));
+      case 'removeCarpool':
+        return () async {
+          await api.removeCarpool(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemoveCarpool'));
+          return null;
+        }();
+      case 'pools':
+        return api.pools();
+      case 'createPool':
+        final title = D4.getRequiredArg<String>(
+            positional, 2, 'title', 'hostCreatePool');
+        final unitPrice = positional.length > 3 && positional[3] is num
+            ? (positional[3] as num).toDouble()
+            : 0.0;
+        final targetQty = positional.length > 4 && positional[4] is num
+            ? (positional[4] as num).toInt()
+            : 0;
+        final store = positional.length > 5 && positional[5] is String
+            ? positional[5] as String
+            : '';
+        final unit = positional.length > 6 && positional[6] is String
+            ? positional[6] as String
+            : 'unit';
+        final soloPrice = positional.length > 7 && positional[7] is num
+            ? (positional[7] as num).toDouble()
+            : null;
+        final deadline = positional.length > 8 && positional[8] is num
+            ? (positional[8] as num).toInt()
+            : null;
+        final note = positional.length > 9 && positional[9] is String
+            ? positional[9] as String
+            : '';
+        return () async => api.createPool(
+            title: title,
+            unitPrice: unitPrice,
+            targetQty: targetQty,
+            store: store,
+            unit: unit,
+            soloPrice: soloPrice,
+            deadline: deadline,
+            note: note);
+      case 'joinPool':
+        return () async => api.joinPool(
+            D4.getRequiredArg<String>(positional, 2, 'id', 'hostJoinPool'),
+            positional.length > 3 && positional[3] is num
+                ? (positional[3] as num).toInt()
+                : 0);
+      case 'leavePool':
+        return () async => api.leavePool(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostLeavePool'));
+      case 'closePool':
+        return () async => api.closePool(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostClosePool'));
+      case 'removePool':
+        return () async {
+          await api.removePool(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemovePool'));
+          return null;
+        }();
+      case 'prices':
+        return api.prices();
+      case 'sharePrice':
+        final item = D4.getRequiredArg<String>(
+            positional, 2, 'item', 'hostSharePrice');
+        final store = D4.getRequiredArg<String>(
+            positional, 3, 'store', 'hostSharePrice');
+        final price = positional.length > 4 && positional[4] is num
+            ? (positional[4] as num).toDouble()
+            : 0.0;
+        final size = positional.length > 5 && positional[5] is String
+            ? positional[5] as String
+            : '';
+        final note = positional.length > 6 && positional[6] is String
+            ? positional[6] as String
+            : '';
+        return () async =>
+            api.sharePrice(item: item, store: store, price: price, size: size, note: note);
+      case 'removePrice':
+        return () async {
+          await api.removePrice(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemovePrice'));
+          return null;
+        }();
+      case 'souSous':
+        return api.souSous();
+      case 'createSouSou':
+        final name = D4.getRequiredArg<String>(
+            positional, 2, 'name', 'hostCreateSouSou');
+        final amount = positional.length > 3 && positional[3] is num
+            ? (positional[3] as num).toDouble()
+            : 0.0;
+        final members = positional.length > 4 && positional[4] is List
+            ? (positional[4] as List).whereType<String>().toList()
+            : <String>[];
+        final period = positional.length > 5 && positional[5] is String
+            ? positional[5] as String
+            : 'weekly';
+        return () async =>
+            api.createSouSou(name: name, amount: amount, members: members, period: period);
+      case 'setSouSouMemberPaid':
+        return () async => api.setSouSouMemberPaid(
+            D4.getRequiredArg<String>(positional, 2, 'id',
+                'hostSetSouSouMemberPaid'),
+            D4.getRequiredArg<String>(positional, 3, 'memberId',
+                'hostSetSouSouMemberPaid'),
+            positional.length > 4 && positional[4] == true);
+      case 'markSouSouAllPaid':
+        return () async => api.markSouSouAllPaid(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostMarkSouSouAllPaid'));
+      case 'recordSouSouPayout':
+        return () async => api.recordSouSouPayout(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostRecordSouSouPayout'));
+      case 'setSouSouArchived':
+        return () async => api.setSouSouArchived(
+            D4.getRequiredArg<String>(positional, 2, 'id',
+                'hostSetSouSouArchived'),
+            positional.length > 3 && positional[3] == true);
+      case 'deleteSouSou':
+        return () async {
+          await api.deleteSouSou(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostDeleteSouSou'));
+          return null;
+        }();
+      case 'noSpendStats':
+        return api.noSpendStats();
+      case 'spendZones':
+        return api.spendZones();
+      case 'spendZoneAlerts':
+        return api.spendZoneAlerts;
+      case 'setSpendZoneAlerts':
+        return () async {
+          await api.setSpendZoneAlerts(
+              positional.length > 2 && positional[2] == true);
+          return null;
+        }();
+      case 'addSpendZone':
+        final name = D4.getRequiredArg<String>(
+            positional, 2, 'name', 'hostAddSpendZone');
+        final lat = positional.length > 3 && positional[3] is num
+            ? (positional[3] as num).toDouble()
+            : 0.0;
+        final lng = positional.length > 4 && positional[4] is num
+            ? (positional[4] as num).toDouble()
+            : 0.0;
+        final radius = positional.length > 5 && positional[5] is num
+            ? (positional[5] as num).toDouble()
+            : 200.0;
+        final note = positional.length > 6 && positional[6] is String
+            ? positional[6] as String
+            : '';
+        return () async => api.addSpendZone(
+            name: name, lat: lat, lng: lng, radius: radius, note: note);
+      case 'removeSpendZone':
+        return () async {
+          await api.removeSpendZone(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemoveSpendZone'));
+          return null;
+        }();
+      case 'commute':
+        return api.commute();
+      case 'logCommuteTrip':
+        final from = D4.getRequiredArg<String>(
+            positional, 2, 'from', 'hostLogCommuteTrip');
+        final to = D4.getRequiredArg<String>(
+            positional, 3, 'to', 'hostLogCommuteTrip');
+        final minutes = positional.length > 4 && positional[4] is num
+            ? (positional[4] as num).toDouble()
+            : 0.0;
+        final cost = positional.length > 5 && positional[5] is num
+            ? (positional[5] as num).toDouble()
+            : 0.0;
+        return () async =>
+            api.logCommuteTrip(from: from, to: to, minutes: minutes, cost: cost);
+      case 'removeCommuteTrip':
+        return () async => api.removeCommuteTrip(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostRemoveCommuteTrip'));
       default:
         throw StateError('Unknown host API operation "$op"');
     }
