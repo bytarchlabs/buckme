@@ -146,6 +146,7 @@ class _PriceCompareScreenState extends State<PriceCompareScreen> {
                     child: Text(error!,
                         style:
                             const TextStyle(color: kTextMuted, fontSize: 12)),
+                  ),
               ],
             ),
           ),
