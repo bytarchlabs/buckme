@@ -48,6 +48,7 @@ import 'package:buckme_savings/screens/extension_screen.dart';
 import 'package:buckme_savings/screens/marketplace_screen.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
 import 'package:buckme_savings/services/extension_update_service.dart';
+import 'package:buckme_savings/services/extension_defaults_service.dart';
 import 'package:buckme_savings/screens/receipt_split_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
 import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
@@ -143,6 +144,9 @@ Future<void> main() async {
   // Install extension updates in the background (immediately when stale,
   // then every 6 hours while the app runs).
   unawaited(ExtensionUpdateService.instance.start());
+  // Install the catalog's default extensions once, before the user opens
+  // the marketplace.
+  unawaited(ExtensionDefaultsService.instance.installDefaultsIfNeeded());
   // Warm the extension interpreter off the first frame.
   unawaited(ExtensionRuntime.instance.warmup());
   runApp(const BuckMeApp());

@@ -413,6 +413,7 @@ class CatalogEntry {
     required this.tag,
     required this.manifestUrl,
     this.installs = 0,
+    this.installByDefault = false,
   });
 
   final String id;
@@ -427,6 +428,11 @@ class CatalogEntry {
   final String tag;
   final String manifestUrl;
   final int installs;
+
+  /// True when the catalog marks this extension to be installed
+  /// automatically on first run (see `installByDefault` in index.json).
+  /// The user's explicit uninstall opts it out for good.
+  final bool installByDefault;
 
   static CatalogEntry? parse(Map<String, dynamic> json) {
     final id = (json['id'] ?? '').toString().trim();
@@ -456,6 +462,7 @@ class CatalogEntry {
       tag: tag,
       manifestUrl: manifestUrl,
       installs: json['installs'] is num ? (json['installs'] as num).toInt() : 0,
+      installByDefault: json['installByDefault'] == true,
     );
   }
 }

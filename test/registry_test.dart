@@ -210,6 +210,32 @@ void main() {
       expect(entries.first.official, isTrue);
       expect(entries.first.rating, 5);
       expect(entries.first.category, 'weather');
+      // No installByDefault field: not a default.
+      expect(entries.first.installByDefault, isFalse);
+    });
+    test('installByDefault is read from the catalog entry', () async {
+      const index = '''
+{
+  "format": 1,
+  "categories": [],
+  "extensions": [
+    {"id": "com.example.messages", "name": "Messages", "version": "1.0.0",
+     "repo": "a/b", "tag": "com.example.messages@1.0.0",
+     "manifestUrl": "https://example.com/m.json",
+     "installByDefault": true},
+    {"id": "com.example.optional", "name": "Optional", "version": "1.0.0",
+     "repo": "a/b", "tag": "com.example.optional@1.0.0",
+     "manifestUrl": "https://example.com/o.json",
+     "installByDefault": false}
+  ]
+}
+''';
+      final client = StubClient({ExtensionRegistry.officialIndexUrl: index});
+      final (entries, _) =
+          await ExtensionRegistry.instance.fetchCatalog(client: client);
+      expect(entries, hasLength(2));
+      expect(entries[0].installByDefault, isTrue);
+      expect(entries[1].installByDefault, isFalse);
     });
     test('an incomplete entry is skipped', () async {
       const index = '''
