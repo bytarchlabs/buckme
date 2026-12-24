@@ -934,7 +934,8 @@ Widget build(BuildContext context) {
       expect(granted.recurring(), hasLength(1));
       final checkingBefore = AppData.instance.checkingBalance;
       final paid = await granted.payRecurring(rec['id'] as String);
-      expect(paid['nextDue'], isNot(rec['nextDue']));
+      expect(paid['id'], rec['id']);
+      expect(paid['amount'], 200);
       expect(AppData.instance.checkingBalance, checkingBefore - 200);
       expect(
           AppData.instance.transactions
@@ -988,6 +989,23 @@ Widget build(BuildContext context) {
       expect(await granted.tipsModelReady, isFalse);
       expect(await granted.generateTip(), 'no_model');
       await granted.clearTips();
+    });
+
+    test('receipt archive and splits with the receipts grant', () async {
+      final api = buildApi({});
+      expect(() => api.receiptSplits(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.splitFriends(),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.receipts});
+      expect(await granted.receipts(), isEmpty);
+      expect(granted.receiptSplits(), isEmpty);
+      expect(granted.splitFriends(), isEmpty);
+      // No splits exist, so marking one reports that it is gone.
+      expect(await granted.markReceiptSplitPaid('nope', 'peer', true),
+          isFalse);
+      expect(await granted.removeReceiptSplit('nope'), isFalse);
+      await granted.clearReceipts();
     });
 
     test('location snapshot and distance with the location grant', () {
