@@ -35,7 +35,6 @@ import 'package:buckme_savings/screens/goals_plus_screen.dart';
 import 'package:buckme_savings/screens/kiddo_screen.dart';
 import 'package:buckme_savings/screens/model_management_screen.dart';
 import 'package:buckme_savings/screens/chat_model_screen.dart';
-import 'package:buckme_savings/screens/tips_screen.dart';
 import 'package:buckme_savings/screens/help_screen.dart';
 import 'package:buckme_savings/screens/safety_screen.dart';
 import 'package:buckme_savings/screens/extensions_screen.dart';
@@ -277,9 +276,6 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/chat-model':
             page = const ChatModelScreen();
-            break;
-          case '/tips':
-            page = const TipsScreen();
             break;
           case '/help':
             page = const HelpScreen();
