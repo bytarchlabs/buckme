@@ -420,7 +420,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               title: 'Ask BuckMe',
               subtitle: 'Chat about your savings data',
               trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-              onTap: () => launchExtension(context, 'com.example.ask-buck'),
+              onTap: () => launchExtension(context, 'com.example.ask_buck'),
             ),
             _Tile(
               icon: Icons.lightbulb_outline,

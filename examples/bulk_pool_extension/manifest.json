@@ -1,5 +1,5 @@
 {
-  "id": "com.example.bulk-pool",
+  "id": "com.example.bulk_pool",
   "name": "Bulk pools",
   "version": "1.0.0",
   "description": "Bulk-buy pooling as an extension: friends go in together on a bulk order until the target quantity is reached, then the creator marks it ordered. Pools travel over the peer network and expire after at most 48 hours.",

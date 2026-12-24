@@ -298,7 +298,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     icon: Icons.event_available_outlined,
                     color: AppTheme.accent,
                     onTap: () =>
-                        launchExtension(context, 'com.example.no-spend'),
+                        launchExtension(context, 'com.example.no_spend'),
                   ),
                 ],
               ),

@@ -27,4 +27,4 @@ before the switch show up here unchanged.
 
 ## Publish
 
-Tag `com.example.sou-sou@1.0.0` in `bytarchlabs/buckme-extensions`.
+Tag `com.example.sou_sou@1.0.0` in `bytarchlabs/buckme-extensions`.

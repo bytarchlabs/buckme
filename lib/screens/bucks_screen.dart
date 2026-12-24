@@ -108,7 +108,7 @@ class BucksScreen extends StatelessWidget {
             _GoalsCard(onTap: () => Navigator.pushNamed(context, '/goals-plus')),
             const _SectionHeader('AI & friends'),
             _AiCard(
-                onTap: () => launchExtension(context, 'com.example.ask-buck')),
+                onTap: () => launchExtension(context, 'com.example.ask_buck')),
             const SizedBox(height: 10),
             _FriendsCard(onTap: () => Navigator.pushNamed(context, '/friends')),
             const _SectionHeader('Together'),
@@ -141,7 +141,7 @@ class BucksScreen extends StatelessWidget {
               color: AppTheme.accent,
               title: 'Bulk-buy pools',
               subtitle: 'Go in together on bulk prices',
-              onTap: () => launchExtension(context, 'com.example.bulk-pool'),
+              onTap: () => launchExtension(context, 'com.example.bulk_pool'),
             ),
             const SizedBox(height: 10),
             _ToolCard(
@@ -149,7 +149,7 @@ class BucksScreen extends StatelessWidget {
               color: AppTheme.savings,
               title: 'No-spend streaks & zones',
               subtitle: 'Track no-spend days, get spend-zone nudges',
-              onTap: () => launchExtension(context, 'com.example.no-spend'),
+              onTap: () => launchExtension(context, 'com.example.no_spend'),
             ),
             const SizedBox(height: 10),
             _ToolCard(
@@ -165,7 +165,7 @@ class BucksScreen extends StatelessWidget {
               color: AppTheme.accent,
               title: 'What friends pay',
               subtitle: 'Add prices and compare stores together',
-              onTap: () => launchExtension(context, 'com.example.price-compare'),
+              onTap: () => launchExtension(context, 'com.example.price_compare'),
             ),
             if (data.kiddoMode) ...[
               const SizedBox(height: 10),

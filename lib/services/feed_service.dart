@@ -376,7 +376,7 @@ class FeedService {
         place: 'No-spend streak',
         badge: '${n}d',
         route: '/extension',
-        routeArgs: 'com.example.no-spend',
+        routeArgs: 'com.example.no_spend',
         mine: true,
       ));
     }
@@ -431,7 +431,7 @@ class FeedService {
         amount: p.price,
         badge: _money(p.price),
         route: '/extension',
-        routeArgs: 'com.example.price-compare',
+        routeArgs: 'com.example.price_compare',
         mine: author.mine,
       ));
     }
@@ -578,7 +578,7 @@ class FeedService {
             ? 'Ordered'
             : '${_money(pool.unitPrice)}/${pool.unit}',
         route: '/extension',
-        routeArgs: 'com.example.bulk-pool',
+        routeArgs: 'com.example.bulk_pool',
         mine: author.mine,
       ));
     }
@@ -635,7 +635,7 @@ class FeedService {
           amount: payout.amount,
           badge: _money(payout.amount),
           route: '/extension',
-          routeArgs: 'com.example.sou-sou',
+          routeArgs: 'com.example.sou_sou',
           mine: true,
         ));
       }

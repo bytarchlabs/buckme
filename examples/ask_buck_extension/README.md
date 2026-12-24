@@ -31,4 +31,4 @@ button.
 
 ## Publish
 
-Tag `com.example.ask-buck@1.0.0` in `bytarchlabs/buckme-extensions`.
+Tag `com.example.ask_buck@1.0.0` in `bytarchlabs/buckme-extensions`.

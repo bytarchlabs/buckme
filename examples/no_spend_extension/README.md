@@ -31,4 +31,4 @@ themselves stay with the host service.
 
 ## Publish
 
-Tag `com.example.no-spend@1.0.0` in `bytarchlabs/buckme-extensions`.
+Tag `com.example.no_spend@1.0.0` in `bytarchlabs/buckme-extensions`.

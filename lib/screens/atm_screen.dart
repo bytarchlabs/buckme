@@ -3567,7 +3567,7 @@ class _AtmScreenState extends State<AtmScreen> {
       .toDouble();
 
   Future<void> _openNoSpend() async {
-    await launchExtension(context, 'com.example.no-spend');
+    await launchExtension(context, 'com.example.no_spend');
     if (!mounted) return;
     setState(() => _spendZones = AppData.instance.spendZones);
   }

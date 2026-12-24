@@ -92,7 +92,7 @@ class _GoalsPlusScreenState extends State<GoalsPlusScreen> {
 
           // --- sou-sou ---
           _sectionHeader('Sou-sou clubs', Icons.autorenew,
-              () => launchExtension(context, 'com.example.sou-sou')),
+              () => launchExtension(context, 'com.example.sou_sou')),
           const SizedBox(height: 8),
           _souSouCard(data),
           const SizedBox(height: 24),
@@ -249,7 +249,7 @@ class _GoalsPlusScreenState extends State<GoalsPlusScreen> {
     final totalPot = active.fold<double>(0, (sum, s) => sum + s.pot);
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: () => launchExtension(context, 'com.example.sou-sou'),
+      onTap: () => launchExtension(context, 'com.example.sou_sou'),
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(12)),

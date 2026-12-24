@@ -29,4 +29,4 @@ friends exactly like any other price.
 
 ## Publish
 
-Tag `com.example.price-compare@1.0.0` in `bytarchlabs/buckme-extensions`.
+Tag `com.example.price_compare@1.0.0` in `bytarchlabs/buckme-extensions`.

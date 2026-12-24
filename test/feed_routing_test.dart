@@ -137,12 +137,12 @@ void main() {
         moments.firstWhere((m) => m.id == 'carpool-r-1').routeArgs,
         'com.example.carpool');
     expect(moments.firstWhere((m) => m.id == 'pool-p-1').routeArgs,
-        'com.example.bulk-pool');
+        'com.example.bulk_pool');
     expect(moments.firstWhere((m) => m.id == 'price-pr-1').routeArgs,
-        'com.example.price-compare');
+        'com.example.price_compare');
     expect(
         moments.firstWhere((m) => m.id == 'sousou-ss-1-0').routeArgs,
-        'com.example.sou-sou');
+        'com.example.sou_sou');
     for (final m in moments) {
       if (m.id.startsWith('errand-') ||
           m.id.startsWith('carpool-') ||
@@ -171,6 +171,6 @@ void main() {
     final moments = FeedService.build();
     final moment = moments.firstWhere((m) => m.id == 'no-spend');
     expect(moment.route, '/extension');
-    expect(moment.routeArgs, 'com.example.no-spend');
+    expect(moment.routeArgs, 'com.example.no_spend');
   });
 }

@@ -28,4 +28,4 @@ exactly like any other pool.
 
 ## Publish
 
-Tag `com.example.bulk-pool@1.0.0` in `bytarchlabs/buckme-extensions`.
+Tag `com.example.bulk_pool@1.0.0` in `bytarchlabs/buckme-extensions`.

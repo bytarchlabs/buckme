@@ -1,5 +1,5 @@
 {
-  "id": "com.example.ask-buck",
+  "id": "com.example.ask_buck",
   "name": "Ask BuckMe",
   "version": "1.0.0",
   "description": "The AI savings coach as an extension: a text chat with your local BuckMe model about your spending and savings. Answers never leave the phone.",
