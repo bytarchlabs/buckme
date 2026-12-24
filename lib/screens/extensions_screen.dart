@@ -5,10 +5,9 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:file_picker/file_picker.dart';
 
 import 'package:buckme_savings/extensions/manager.dart';
-import 'package:buckme_savings/extensions/manifest.dart';
-import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/registry.dart';
 import 'package:buckme_savings/services/extension_defaults_service.dart';
+import 'package:buckme_savings/screens/extension_detail_screen.dart';
 import 'package:buckme_savings/screens/marketplace_screen.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
@@ -224,129 +223,18 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
     await _reload();
   }
 
-  void _details(InstalledExtension ext) {
-    final grants = ExtensionManager.instance.grantsForSync(ext.manifest.id);
-    final revoked = ext.manifest.permissions
-        .where((p) => !grants.allows(p))
-        .toSet();
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppTheme.card,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(ext.manifest.name,
-                  style: const TextStyle(
-                      color: AppTheme.textDark,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800)),
-              const SizedBox(height: 2),
-              Text('v${ext.manifest.version} · ${ext.manifest.publisher}',
-                  style:
-                      const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-              if (ext.manifest.description.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(ext.manifest.description,
-                    style: const TextStyle(
-                        color: AppTheme.textDark, fontSize: 12.5)),
-              ],
-              if (ext.manifest.contributions.items.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                const Text('Adds to the app',
-                    style: TextStyle(
-                        color: AppTheme.textDark,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                for (final c in ext.manifest.contributions.items)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.widgets_outlined,
-                            color: AppTheme.accent, size: 15),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                              '${c.slot}: ${kContributionSlots[c.slot] ?? ''}',
-                              style: const TextStyle(
-                                  color: AppTheme.textDark, fontSize: 12)),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-              const SizedBox(height: 12),
-              const Text('Permissions',
-                  style: TextStyle(
-                      color: AppTheme.textDark,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w700)),
-              const SizedBox(height: 4),
-              if (ext.manifest.permissions.isEmpty)
-                const Text('None',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 12))
-              else
-                for (final p in ext.manifest.permissions)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
-                      children: [
-                        Icon(
-                          revoked.contains(p)
-                              ? Icons.block_rounded
-                              : Icons.verified_user_outlined,
-                          color: revoked.contains(p)
-                              ? Colors.redAccent
-                              : AppTheme.savings,
-                          size: 15,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                            child: Text(
-                                revoked.contains(p)
-                                    ? '${p.explanation} (revoked)'
-                                : p.explanation,
-                                style: TextStyle(
-                                    color: revoked.contains(p)
-                                        ? AppTheme.textMuted
-                                        : AppTheme.textDark,
-                                    fontSize: 12))),
-                        TextButton(
-                          onPressed: () async {
-                            if (revoked.contains(p)) {
-                              await ExtensionManager.instance
-                                  .restorePermission(ext.manifest.id, p);
-                            } else {
-                              await ExtensionManager.instance
-                                  .revokePermission(ext.manifest.id, p);
-                            }
-                            if (ctx.mounted) Navigator.pop(ctx);
-                            await _reload();
-                          },
-                          child: Text(revoked.contains(p) ? 'Restore' : 'Revoke',
-                              style: TextStyle(
-                                  fontSize: 11.5,
-                                  color: revoked.contains(p)
-                                      ? AppTheme.savings
-                                      : Colors.redAccent)),
-                        ),
-                      ],
-                    ),
-                  ),
-              const SizedBox(height: 8),
-              Text('id: ${ext.manifest.id}',
-                  style: const TextStyle(
-                      color: AppTheme.textMuted, fontSize: 10.5)),
-            ],
-          ),
+  Future<void> _details(InstalledExtension ext) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => ExtensionDetailScreen(
+          manifest: ext.manifest,
+          installedVersion: ext.manifest.version,
+          onOpen: ext.enabled ? () => _open(ext) : null,
         ),
       ),
     );
+    await _reload();
   }
 
   @override

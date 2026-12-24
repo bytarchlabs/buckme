@@ -240,6 +240,32 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     await _refresh();
   }
 
+  /// Opens the full detail page for [listing] (what it is, its permissions,
+  /// what it adds to the app, and the install/update action).
+  Future<void> _openDetails(RegistryListing listing) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => ExtensionDetailScreen(
+          manifest: listing.manifest,
+          installedVersion: _installedVersion(listing),
+          updateAvailable: _updateFor(listing) != null,
+          installing: _installing,
+          official: _catalog
+              .any((e) => e.id == listing.manifest.id && e.official),
+          rating: _catalog
+              .where((e) => e.id == listing.manifest.id)
+              .map((e) => e.rating)
+              .firstOrNull,
+          onInstall: () => _install(listing),
+          onOpen: () => _openInstalled(listing),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _refresh();
+  }
+
   /// Whether an installed extension has a newer release available.
   String? _updateFor(RegistryListing listing) {
     final installed = ExtensionManager.instance.byId(listing.manifest.id);
@@ -439,6 +465,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                             installing: _installing,
                             onInstall: () => _install(listing),
                             onOpen: () => _openInstalled(listing),
+                            onDetails: () => _openDetails(listing),
                             official: _catalog.any((e) =>
                                 e.id == listing.manifest.id && e.official),
                             rating: _catalog
@@ -533,6 +560,7 @@ class _ListingCard extends StatelessWidget {
     this.installedVersion,
     this.onInstall,
     this.onOpen,
+    this.onDetails,
     this.official = false,
     this.rating,
   });
@@ -548,6 +576,9 @@ class _ListingCard extends StatelessWidget {
   final bool installing;
   final VoidCallback? onInstall;
   final VoidCallback? onOpen;
+
+  /// Opens the detail page (tapping the card's text area).
+  final VoidCallback? onDetails;
 
   /// Whether the curated catalog marks this extension official, and its
   /// 1-5 editorial rating (null = unrated).
@@ -571,7 +602,10 @@ class _ListingCard extends StatelessWidget {
                 color: AppTheme.primary, size: 26),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
+              child: GestureDetector(
+                onTap: onDetails,
+                behavior: HitTestBehavior.opaque,
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
@@ -654,6 +688,7 @@ class _ListingCard extends StatelessWidget {
                     ],
                   ),
                 ],
+              ),
               ),
             ),
             const SizedBox(width: 8),
