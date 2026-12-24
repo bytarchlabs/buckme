@@ -239,3 +239,42 @@ Future<Map<String, dynamic>> hostLogCommuteTrip(
     throw UnimplementedError();
 Future<Map<String, dynamic>> hostRemoveCommuteTrip(String id) =>
     throw UnimplementedError();
+Map<String, double> get hostBudgets => throw UnimplementedError();
+Future<void> hostSetBudget(String category, double limit) =>
+    throw UnimplementedError();
+List<Map<String, dynamic>> hostRecurring() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostAddRecurring(
+        {required String title,
+        required double amount,
+        String category = 'bills',
+        int intervalDays = 30}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostPayRecurring(String id) =>
+    throw UnimplementedError();
+Future<void> hostRemoveRecurring(String id) => throw UnimplementedError();
+List<Map<String, dynamic>> hostChallenges() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostAddChallenge(
+        {required String title,
+        required double target,
+        String kind = 'custom'}) =>
+    throw UnimplementedError();
+Future<void> hostRemoveChallenge(String id) => throw UnimplementedError();
+List<Map<String, dynamic>> hostWishlist() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostAddWish(
+        {required String title, double price = 0, String note = ''}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostToggleWishBought(String id) =>
+    throw UnimplementedError();
+Future<void> hostRemoveWish(String id) => throw UnimplementedError();
+List<Map<String, dynamic>> hostPledges() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostAddPledge(
+        {required String name, required double pledged}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostGivePledge(String id, double amount) =>
+    throw UnimplementedError();
+Future<void> hostRemovePledge(String id) => throw UnimplementedError();
+Map<String, dynamic> hostRoundUp() => throw UnimplementedError();
+Future<void> hostSetRoundUpEnabled(bool on) => throw UnimplementedError();
+Future<void> hostSetRoundUpStep(double step) => throw UnimplementedError();
+Future<double> hostSweepRoundUpPot() => throw UnimplementedError();
+Map<String, dynamic> hostSavingsProgress() => throw UnimplementedError();

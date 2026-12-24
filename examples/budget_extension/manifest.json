@@ -1,0 +1,10 @@
+{
+  "id": "com.example.budget",
+  "name": "Budget",
+  "version": "1.0.0",
+  "description": "Budgets and recurring expenses as an extension: monthly category limits with progress, and recurring bills with due dates that you mark paid or remove.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions"]
+}

@@ -323,6 +323,54 @@ Future<Map<String, dynamic>> hostLogCommuteTrip(
     buckmeHostCall($id, 'logCommuteTrip', from, to, minutes, cost);
 Future<Map<String, dynamic>> hostRemoveCommuteTrip(String id) =>
     buckmeHostCall($id, 'removeCommuteTrip', id);
+Map<String, double> get hostBudgets => buckmeHostCall($id, 'budgets');
+Future<void> hostSetBudget(String category, double limit) =>
+    buckmeHostCall($id, 'setBudget', category, limit);
+List<Map<String, dynamic>> hostRecurring() => buckmeHostCall($id, 'recurring');
+Future<Map<String, dynamic>> hostAddRecurring(
+        {required String title,
+        required double amount,
+        String category = 'bills',
+        int intervalDays = 30}) =>
+    buckmeHostCall($id, 'addRecurring', title, amount, category, intervalDays);
+Future<Map<String, dynamic>> hostPayRecurring(String id) =>
+    buckmeHostCall($id, 'payRecurring', id);
+Future<void> hostRemoveRecurring(String id) =>
+    buckmeHostCall($id, 'removeRecurring', id);
+List<Map<String, dynamic>> hostChallenges() =>
+    buckmeHostCall($id, 'challenges');
+Future<Map<String, dynamic>> hostAddChallenge(
+        {required String title,
+        required double target,
+        String kind = 'custom'}) =>
+    buckmeHostCall($id, 'addChallenge', title, target, kind);
+Future<void> hostRemoveChallenge(String id) =>
+    buckmeHostCall($id, 'removeChallenge', id);
+List<Map<String, dynamic>> hostWishlist() => buckmeHostCall($id, 'wishlist');
+Future<Map<String, dynamic>> hostAddWish(
+        {required String title, double price = 0, String note = ''}) =>
+    buckmeHostCall($id, 'addWish', title, price, note);
+Future<Map<String, dynamic>> hostToggleWishBought(String id) =>
+    buckmeHostCall($id, 'toggleWishBought', id);
+Future<void> hostRemoveWish(String id) =>
+    buckmeHostCall($id, 'removeWish', id);
+List<Map<String, dynamic>> hostPledges() => buckmeHostCall($id, 'pledges');
+Future<Map<String, dynamic>> hostAddPledge(
+        {required String name, required double pledged}) =>
+    buckmeHostCall($id, 'addPledge', name, pledged);
+Future<Map<String, dynamic>> hostGivePledge(String id, double amount) =>
+    buckmeHostCall($id, 'givePledge', id, amount);
+Future<void> hostRemovePledge(String id) =>
+    buckmeHostCall($id, 'removePledge', id);
+Map<String, dynamic> hostRoundUp() => buckmeHostCall($id, 'roundUp');
+Future<void> hostSetRoundUpEnabled(bool on) =>
+    buckmeHostCall($id, 'setRoundUpEnabled', on);
+Future<void> hostSetRoundUpStep(double step) =>
+    buckmeHostCall($id, 'setRoundUpStep', step);
+Future<double> hostSweepRoundUpPot() =>
+    buckmeHostCall($id, 'sweepRoundUpPot');
+Map<String, dynamic> hostSavingsProgress() =>
+    buckmeHostCall($id, 'savingsProgress');
 ''';
 }
 
@@ -1044,6 +1092,126 @@ class ExtensionRuntime {
       case 'removeCommuteTrip':
         return () async => api.removeCommuteTrip(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostRemoveCommuteTrip'));
+      case 'budgets':
+        return api.budgets;
+      case 'setBudget':
+        return () async {
+          await api.setBudget(
+              D4.getRequiredArg<String>(positional, 2, 'category', 'hostSetBudget'),
+              positional.length > 3 && positional[3] is num
+                  ? (positional[3] as num).toDouble()
+                  : 0.0);
+          return null;
+        }();
+      case 'recurring':
+        return api.recurring();
+      case 'addRecurring':
+        final title = D4.getRequiredArg<String>(
+            positional, 2, 'title', 'hostAddRecurring');
+        final amount = positional.length > 3 && positional[3] is num
+            ? (positional[3] as num).toDouble()
+            : 0.0;
+        final category = positional.length > 4 && positional[4] is String
+            ? positional[4] as String
+            : 'bills';
+        final intervalDays = positional.length > 5 && positional[5] is num
+            ? (positional[5] as num).toInt()
+            : 30;
+        return () async => api.addRecurring(
+            title: title,
+            amount: amount,
+            category: category,
+            intervalDays: intervalDays);
+      case 'payRecurring':
+        return () async => api.payRecurring(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostPayRecurring'));
+      case 'removeRecurring':
+        return () async {
+          await api.removeRecurring(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemoveRecurring'));
+          return null;
+        }();
+      case 'challenges':
+        return api.challenges();
+      case 'addChallenge':
+        final title = D4.getRequiredArg<String>(
+            positional, 2, 'title', 'hostAddChallenge');
+        final target = positional.length > 3 && positional[3] is num
+            ? (positional[3] as num).toDouble()
+            : 0.0;
+        final kind = positional.length > 4 && positional[4] is String
+            ? positional[4] as String
+            : 'custom';
+        return () async =>
+            api.addChallenge(title: title, target: target, kind: kind);
+      case 'removeChallenge':
+        return () async {
+          await api.removeChallenge(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemoveChallenge'));
+          return null;
+        }();
+      case 'wishlist':
+        return api.wishlist();
+      case 'addWish':
+        final title = D4.getRequiredArg<String>(
+            positional, 2, 'title', 'hostAddWish');
+        final price = positional.length > 3 && positional[3] is num
+            ? (positional[3] as num).toDouble()
+            : 0.0;
+        final note = positional.length > 4 && positional[4] is String
+            ? positional[4] as String
+            : '';
+        return () async =>
+            api.addWish(title: title, price: price, note: note);
+      case 'toggleWishBought':
+        return () async => api.toggleWishBought(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostToggleWishBought'));
+      case 'removeWish':
+        return () async {
+          await api.removeWish(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemoveWish'));
+          return null;
+        }();
+      case 'pledges':
+        return api.pledges();
+      case 'addPledge':
+        return () async => api.addPledge(
+            name: D4.getRequiredArg<String>(
+                positional, 2, 'name', 'hostAddPledge'),
+            pledged: positional.length > 3 && positional[3] is num
+                ? (positional[3] as num).toDouble()
+                : 0.0);
+      case 'givePledge':
+        return () async => api.givePledge(
+            D4.getRequiredArg<String>(positional, 2, 'id', 'hostGivePledge'),
+            positional.length > 3 && positional[3] is num
+                ? (positional[3] as num).toDouble()
+                : 0.0);
+      case 'removePledge':
+        return () async {
+          await api.removePledge(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemovePledge'));
+          return null;
+        }();
+      case 'roundUp':
+        return api.roundUp();
+      case 'setRoundUpEnabled':
+        return () async {
+          await api.setRoundUpEnabled(
+              positional.length > 2 && positional[2] == true);
+          return null;
+        }();
+      case 'setRoundUpStep':
+        return () async {
+          await api.setRoundUpStep(positional.length > 2 && positional[2] is num
+              ? (positional[2] as num).toDouble()
+              : 0.0);
+          return null;
+        }();
+      case 'sweepRoundUpPot':
+        return () async => api.sweepRoundUpPot();
+      case 'savingsProgress':
+        return api.savingsProgress;
       default:
         throw StateError('Unknown host API operation "$op"');
     }

@@ -912,6 +912,66 @@ Widget build(BuildContext context) {
           throwsA(isA<ArgumentError>()));
     });
 
+    test('money-planning extras read and write with the grant', () async {
+      final api = buildApi({});
+      expect(() => api.budgets,
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.recurring(),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.transactions});
+
+      // Budgets
+      expect(granted.budgets, isEmpty);
+      await granted.setBudget('food', 100);
+      expect(granted.budgets['food'], 100);
+      await granted.setBudget('food', 0);
+      expect(granted.budgets, isEmpty);
+
+      // Recurring: add, pay (ledger + checking), remove
+      expect(granted.recurring(), isEmpty);
+      final rec = await granted.addRecurring(
+          title: 'Rent', amount: 200, category: 'bills', intervalDays: 30);
+      expect(granted.recurring(), hasLength(1));
+      final checkingBefore = AppData.instance.checkingBalance;
+      final paid = await granted.payRecurring(rec['id'] as String);
+      expect(paid['nextDue'], isNot(rec['nextDue']));
+      expect(AppData.instance.checkingBalance, checkingBefore - 200);
+      expect(
+          AppData.instance.transactions
+              .where((t) => t.title == 'Rent'),
+          isNotEmpty);
+      await granted.removeRecurring(rec['id'] as String);
+      expect(granted.recurring(), isEmpty);
+
+      // Challenges, wishlist, pledges
+      final challenge = await granted.addChallenge(
+          title: '52 weeks', target: 1378, kind: 'weekly52');
+      expect(challenge['weekNumber'], isA<int>());
+      await granted.removeChallenge(challenge['id'] as String);
+      expect(granted.challenges(), isEmpty);
+
+      final wish = await granted.addWish(title: 'Bike', price: 300);
+      expect(wish['bought'], false);
+      expect((await granted.toggleWishBought(wish['id'] as String))['bought'],
+          true);
+      await granted.removeWish(wish['id'] as String);
+      expect(granted.wishlist(), isEmpty);
+
+      final pledge = await granted.addPledge(name: 'Ana', pledged: 100);
+      final given = await granted.givePledge(pledge['id'] as String, 25);
+      expect(given['given'], 25);
+      await granted.removePledge(pledge['id'] as String);
+      expect(granted.pledges(), isEmpty);
+
+      // Round-ups and the streak summary
+      expect(granted.roundUp()['enabled'], isA<bool>());
+      await granted.setRoundUpEnabled(true);
+      await granted.setRoundUpStep(1.0);
+      expect(granted.roundUp()['step'], 1.0);
+      expect(await granted.sweepRoundUpPot(), isA<double>());
+      expect(granted.savingsProgress['streakDays'], isA<int>());
+    });
+
     test('location snapshot and distance with the location grant', () {
       final api = buildApi({});
       expect(() => api.locationSnapshot(),

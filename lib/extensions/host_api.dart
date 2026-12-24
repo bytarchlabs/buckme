@@ -22,6 +22,7 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/services/navigator_key.dart';
 import 'package:buckme_savings/models/errand.dart';
+import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/feed.dart';
 import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/no_spend.dart';
@@ -1841,6 +1842,384 @@ class ExtensionHostApi {
           remaining.fold<double>(0.0, (s, t) => s + t.minutes * t.count),
     );
     return commute();
+  }
+
+  // ---- budgets, recurring, goals extras, round-ups ----
+  //
+  // The money-planning data behind the Spending/Budget/Goals screens.
+  // Round-ups move spare change between the wallet and savings, so those
+  // calls count as money movement and are part of this surface too. Only
+  // with the `transactions` permission.
+
+  /// Monthly category budget caps: category key -> limit.
+  Map<String, double> get budgets {
+    grants.require(ExtensionPermission.transactions);
+    return Map<String, double>.from(AppData.instance.budgets);
+  }
+
+  /// Sets (or with a 0/negative limit, clears) one category's cap.
+  Future<void> setBudget(String category, double limit) async {
+    grants.require(ExtensionPermission.transactions);
+    final key = category.trim();
+    if (key.isEmpty) throw ArgumentError('category must not be empty');
+    final updated = Map<String, double>.from(AppData.instance.budgets);
+    if (limit <= 0) {
+      updated.remove(key);
+    } else {
+      updated[key] = limit;
+    }
+    await AppData.instance.setBudgets(updated);
+  }
+
+  /// Recurring expenses, soonest due first: `id`, `title`, `amount`,
+  /// `category`, `intervalDays`, `nextDue` (ISO date).
+  List<Map<String, dynamic>> recurring() {
+    grants.require(ExtensionPermission.transactions);
+    final list = [...AppData.instance.recurring]
+      ..sort((a, b) => a.nextDue.compareTo(b.nextDue));
+    return [
+      for (final r in list)
+        {
+          'id': r.id,
+          'title': r.title,
+          'amount': r.amount,
+          'category': r.category,
+          'intervalDays': r.intervalDays,
+          'nextDue': r.nextDue,
+        }
+    ];
+  }
+
+  /// Adds a recurring expense and returns its map (same shape as
+  /// [recurring]).
+  Future<Map<String, dynamic>> addRecurring({
+    required String title,
+    required double amount,
+    String category = 'bills',
+    int intervalDays = 30,
+  }) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = title.trim();
+    if (clean.isEmpty) throw ArgumentError('title must not be empty');
+    if (amount <= 0) throw ArgumentError('amount must be positive');
+    final days = intervalDays < 1 ? 30 : intervalDays;
+    final next = DateTime.now().add(Duration(days: days));
+    final nextIso =
+        '${next.year}-${next.month.toString().padLeft(2, '0')}-${next.day.toString().padLeft(2, '0')}';
+    final item = RecurringItem(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      title: clean,
+      amount: amount,
+      category: category.trim().isEmpty ? 'bills' : category.trim(),
+      intervalDays: days,
+      nextDue: nextIso,
+    );
+    await AppData.instance
+        .setRecurring([...AppData.instance.recurring, item]);
+    return {
+      'id': item.id,
+      'title': item.title,
+      'amount': item.amount,
+      'category': item.category,
+      'intervalDays': item.intervalDays,
+      'nextDue': item.nextDue,
+    };
+  }
+
+  /// Marks a recurring expense paid: writes the expense to the ledger, takes
+  /// it from checking and moves its due date one interval forward. Returns
+  /// the updated item.
+  Future<Map<String, dynamic>> payRecurring(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = id.trim();
+    RecurringItem? item;
+    for (final r in AppData.instance.recurring) {
+      if (r.id == clean) item = r;
+    }
+    if (item == null) throw ArgumentError('no such recurring expense');
+    final now = DateTime.now();
+    await AppData.instance.addTransaction(Tx(
+      title: item.title,
+      amount: item.amount,
+      date: '${now.month}/${now.day}',
+      positive: false,
+      category: item.category,
+    ));
+    await AppData.instance.setCheckingBalance(
+        AppData.instance.checkingBalance - item.amount,
+        title: 'Paid: ${item.title}');
+    final next = DateTime.now().add(Duration(days: item.intervalDays));
+    final nextIso =
+        '${next.year}-${next.month.toString().padLeft(2, '0')}-${next.day.toString().padLeft(2, '0')}';
+    final updated = RecurringItem(
+      id: item.id,
+      title: item.title,
+      amount: item.amount,
+      category: item.category,
+      intervalDays: item.intervalDays,
+      nextDue: nextIso,
+    );
+    await AppData.instance.setRecurring(AppData.instance.recurring
+        .map((x) => x.id == item!.id ? updated : x)
+        .toList());
+    return {
+      'id': updated.id,
+      'title': updated.title,
+      'amount': updated.amount,
+      'category': updated.category,
+      'intervalDays': updated.intervalDays,
+      'nextDue': updated.nextDue,
+    };
+  }
+
+  /// Removes a recurring expense.
+  Future<void> removeRecurring(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = id.trim();
+    await AppData.instance.setRecurring(
+        AppData.instance.recurring.where((x) => x.id != clean).toList());
+  }
+
+  /// Saving challenges: `id`, `kind`, `title`, `target`, `startIso`,
+  /// `active`, `weekNumber`, `expectedSaved` (what the goal expects by now).
+  List<Map<String, dynamic>> challenges() {
+    grants.require(ExtensionPermission.transactions);
+    return [
+      for (final c in AppData.instance.challenges)
+        {
+          'id': c.id,
+          'kind': c.kind,
+          'title': c.title,
+          'target': c.target,
+          'startIso': c.startIso,
+          'active': c.active,
+          'weekNumber': c.weekNumber,
+          'expectedSaved': c.expectedSaved(),
+        }
+    ];
+  }
+
+  /// Starts a saving challenge. [kind] is `weekly52`, `nospend` or `custom`.
+  /// Returns the created challenge (same shape as [challenges]).
+  Future<Map<String, dynamic>> addChallenge({
+    required String title,
+    required double target,
+    String kind = 'custom',
+  }) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = title.trim();
+    if (clean.isEmpty) throw ArgumentError('title must not be empty');
+    if (target <= 0) throw ArgumentError('target must be positive');
+    final challenge = Challenge(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      kind: kind.trim().isEmpty ? 'custom' : kind.trim(),
+      title: clean,
+      target: target,
+      startIso: DateTime.now().toIso8601String(),
+    );
+    await AppData.instance
+        .setChallenges([challenge, ...AppData.instance.challenges]);
+    return {
+      'id': challenge.id,
+      'kind': challenge.kind,
+      'title': challenge.title,
+      'target': challenge.target,
+      'startIso': challenge.startIso,
+      'active': challenge.active,
+      'weekNumber': challenge.weekNumber,
+      'expectedSaved': challenge.expectedSaved(),
+    };
+  }
+
+  /// Removes a challenge.
+  Future<void> removeChallenge(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = id.trim();
+    await AppData.instance.setChallenges(
+        AppData.instance.challenges.where((x) => x.id != clean).toList());
+  }
+
+  /// Wishlist items: `id`, `title`, `price`, `note`, `bought`.
+  List<Map<String, dynamic>> wishlist() {
+    grants.require(ExtensionPermission.transactions);
+    return [
+      for (final w in AppData.instance.wishlist)
+        {
+          'id': w.id,
+          'title': w.title,
+          'price': w.price,
+          'note': w.note,
+          'bought': w.bought,
+        }
+    ];
+  }
+
+  /// Adds a wishlist item. Returns it (same shape as [wishlist]).
+  Future<Map<String, dynamic>> addWish({
+    required String title,
+    double price = 0,
+    String note = '',
+  }) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = title.trim();
+    if (clean.isEmpty) throw ArgumentError('title must not be empty');
+    final item = WishItem(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      title: clean,
+      price: price < 0 ? 0 : price,
+      note: note.trim(),
+    );
+    await AppData.instance
+        .setWishlist([item, ...AppData.instance.wishlist]);
+    return {
+      'id': item.id,
+      'title': item.title,
+      'price': item.price,
+      'note': item.note,
+      'bought': item.bought,
+    };
+  }
+
+  /// Flips a wishlist item's bought flag. Returns the updated item.
+  Future<Map<String, dynamic>> toggleWishBought(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = id.trim();
+    WishItem? updated;
+    final list = AppData.instance.wishlist.map((w) {
+      if (w.id != clean) return w;
+      updated = w.copyWith(bought: !w.bought);
+      return updated!;
+    }).toList();
+    if (updated == null) throw ArgumentError('no such wishlist item');
+    await AppData.instance.setWishlist(list);
+    return {
+      'id': updated!.id,
+      'title': updated!.title,
+      'price': updated!.price,
+      'note': updated!.note,
+      'bought': updated!.bought,
+    };
+  }
+
+  /// Removes a wishlist item.
+  Future<void> removeWish(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = id.trim();
+    await AppData.instance
+        .setWishlist(AppData.instance.wishlist.where((w) => w.id != clean).toList());
+  }
+
+  /// Family pledges: `id`, `name`, `pledged`, `given`.
+  List<Map<String, dynamic>> pledges() {
+    grants.require(ExtensionPermission.transactions);
+    return [
+      for (final p in AppData.instance.pledges)
+        {
+          'id': p.id,
+          'name': p.name,
+          'pledged': p.pledged,
+          'given': p.given,
+        }
+    ];
+  }
+
+  /// Adds a family pledge. Returns it (same shape as [pledges]).
+  Future<Map<String, dynamic>> addPledge({
+    required String name,
+    required double pledged,
+  }) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = name.trim();
+    if (clean.isEmpty) throw ArgumentError('name must not be empty');
+    if (pledged < 0) throw ArgumentError('pledged must not be negative');
+    final pledge = Pledge(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      name: clean,
+      pledged: pledged,
+      given: 0,
+    );
+    await AppData.instance
+        .setPledges([...AppData.instance.pledges, pledge]);
+    return {
+      'id': pledge.id,
+      'name': pledge.name,
+      'pledged': pledge.pledged,
+      'given': pledge.given,
+    };
+  }
+
+  /// Records a contribution to a pledge: it is added to `given` and to
+  /// Family Savings as a normal deposit.
+  Future<Map<String, dynamic>> givePledge(String id, double amount) async {
+    grants.require(ExtensionPermission.transactions);
+    if (amount <= 0) throw ArgumentError('amount must be positive');
+    final clean = id.trim();
+    Pledge? updated;
+    final list = AppData.instance.pledges.map((x) {
+      if (x.id != clean) return x;
+      updated = Pledge(
+          id: x.id, name: x.name, pledged: x.pledged, given: x.given + amount);
+      return updated!;
+    }).toList();
+    if (updated == null) throw ArgumentError('no such pledge');
+    await AppData.instance.setPledges(list);
+    await AppData.instance.setSavingsBalance(
+        AppData.instance.savingsBalance + amount,
+        title: '${updated!.name} contribution');
+    return {
+      'id': updated!.id,
+      'name': updated!.name,
+      'pledged': updated!.pledged,
+      'given': updated!.given,
+    };
+  }
+
+  /// Removes a pledge.
+  Future<void> removePledge(String id) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = id.trim();
+    await AppData.instance
+        .setPledges(AppData.instance.pledges.where((p) => p.id != clean).toList());
+  }
+
+  /// Round-up savings state: `enabled`, `step`, `pot`, `total` (all time).
+  Map<String, dynamic> roundUp() {
+    grants.require(ExtensionPermission.transactions);
+    return {
+      'enabled': AppData.instance.roundUpEnabled,
+      'step': AppData.instance.roundUpStep,
+      'pot': AppData.instance.roundUpPot,
+      'total': AppData.instance.roundUpTotal,
+    };
+  }
+
+  /// Turns round-up savings on or off.
+  Future<void> setRoundUpEnabled(bool on) async {
+    grants.require(ExtensionPermission.transactions);
+    await AppData.instance.setRoundUpEnabled(on);
+  }
+
+  /// Sets the rounding step (the app uses 0.50 or 1.00).
+  Future<void> setRoundUpStep(double step) async {
+    grants.require(ExtensionPermission.transactions);
+    if (step <= 0 || step > 10) throw ArgumentError('step must be 0-10');
+    await AppData.instance.setRoundUpStep(step);
+  }
+
+  /// Moves the accumulated round-up pot into Family Savings. Returns the
+  /// amount swept.
+  Future<double> sweepRoundUpPot() async {
+    grants.require(ExtensionPermission.transactions);
+    return await AppData.instance.sweepRoundUpPot();
+  }
+
+  /// The saving streak in days and the total amount ever saved.
+  Map<String, dynamic> get savingsProgress {
+    grants.require(ExtensionPermission.transactions);
+    return {
+      'streakDays': AppData.instance.streakDays,
+      'totalSaved': AppData.instance.totalSaved,
+    };
   }
 
   // ---- navigation ----
