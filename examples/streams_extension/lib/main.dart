@@ -91,10 +91,10 @@ class StreamsScreen extends StatefulWidget {
 class _StreamsScreenState extends State<StreamsScreen> {
   Library _library = Library.empty();
   final TextEditingController _search = TextEditingController();
-  List<Title> _results = [];
+  List<MediaTitle> _results = [];
   bool _busy = false;
   String? _error;
-  Title? _openTitle;
+  MediaTitle? _openTitle;
 
   @override
   void initState() {
@@ -134,7 +134,7 @@ class _StreamsScreenState extends State<StreamsScreen> {
       _error = null;
       _results = [];
     });
-    final out = <Title>[];
+    final out = <MediaTitle>[];
     final errors = <String>[];
     for (final p in kProviders) {
       try {
@@ -241,10 +241,11 @@ class _StreamsScreenState extends State<StreamsScreen> {
                   style:
                       const TextStyle(color: kTextMuted, fontSize: 11)),
               trailing: const Icon(Icons.chevron_right, color: kTextMuted),
-              onTap: () => setState(() => _openTitle = Title(
+              onTap: () => setState(() => _openTitle = MediaTitle(
                     name: e['name'] as String? ?? '',
                     url: e['url'] as String? ?? '',
                     providerId: e['providerId'] as String? ?? '',
+                    providerName: e['provider'] as String? ?? '',
                   )),
             ),
           const SizedBox(height: 16),
@@ -293,7 +294,7 @@ class _StreamsScreenState extends State<StreamsScreen> {
     );
   }
 
-  Widget _titleCard(Title t) {
+  Widget _titleCard(MediaTitle t) {
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       decoration: BoxDecoration(
@@ -326,7 +327,7 @@ class TitleScreen extends StatefulWidget {
     required this.onBack,
   });
 
-  final Title title;
+  final MediaTitle title;
   final Library library;
   final void Function(Map<String, dynamic> entry) onToggleLibrary;
   final void Function(String url, int seconds) onResumeChanged;

@@ -8,8 +8,8 @@
 import 'ext_api.dart';
 
 /// One search result: where it came from and how to open it.
-class Title {
-  const Title({
+class MediaTitle {
+  const MediaTitle({
     required this.name,
     required this.url,
     required this.providerId,
@@ -58,9 +58,9 @@ abstract class Provider {
   String get name;
   String get description;
 
-  Future<List<Title>> search(String query);
-  Future<TitleDetails> load(Title title);
-  Future<StreamLinks?> loadLinks(Title title, Entry entry);
+  Future<List<MediaTitle>> search(String query);
+  Future<TitleDetails> load(MediaTitle title);
+  Future<StreamLinks?> loadLinks(MediaTitle title, Entry entry);
 }
 
 // ---- archive.org (public-domain films) ----
@@ -76,7 +76,7 @@ class ArchiveOrgProvider extends Provider {
   static const String _base = 'https://archive.org';
 
   @override
-  Future<List<Title>> search(String query) async {
+  Future<List<MediaTitle>> search(String query) async {
     final q = Uri.encodeQueryComponent(query);
     final raw = await hostFetch(
         '$_base/advancedsearch.php?q=$q+AND+mediatype%3A(movies)&fl%5B%5D=identifier'
@@ -90,7 +90,7 @@ class ArchiveOrgProvider extends Provider {
     return [
       for (final d in docs)
         if (d is Map<String, dynamic> && (d['identifier'] ?? '').toString().isNotEmpty)
-          Title(
+          MediaTitle(
             name: (d['title'] ?? d['identifier']).toString(),
             url: '$id:${d['identifier']}',
             providerId: id,
@@ -100,7 +100,7 @@ class ArchiveOrgProvider extends Provider {
   }
 
   @override
-  Future<TitleDetails> load(Title title) async {
+  Future<TitleDetails> load(MediaTitle title) async {
     final identifier = title.url.split(':').last;
     final raw = await hostFetch('$_base/metadata/$identifier');
     final decoded = hostJsonDecode(raw);
@@ -139,7 +139,7 @@ class ArchiveOrgProvider extends Provider {
   }
 
   @override
-  Future<StreamLinks?> loadLinks(Title title, Entry entry) async {
+  Future<StreamLinks?> loadLinks(MediaTitle title, Entry entry) async {
     if (entry.data.isEmpty) return null;
     return StreamLinks(videoUrl: entry.data);
   }
