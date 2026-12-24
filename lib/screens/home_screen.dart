@@ -11,15 +11,15 @@ import 'package:buckme_savings/screens/atm_screen.dart';
 import 'package:buckme_savings/screens/bucks_screen.dart';
 import 'package:buckme_savings/screens/extensions_screen.dart';
 import 'package:buckme_savings/screens/extension_screen.dart';
-import 'package:buckme_savings/screens/feed_screen.dart';
 import 'package:buckme_savings/screens/friends_screen.dart';
 import 'package:buckme_savings/screens/profile_screen.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/user_avatar.dart';
 
-/// App shell: an Instagram-style tab host with the home feed first, then the
-/// map hub, the Bucks money hub in the center, friends and the profile.
+/// App shell: the tab host with the map hub, the Bucks money hub, friends,
+/// extensions and the profile. The Feed is an extension now: when one
+/// contributes a nav item it becomes a tab here like any other.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -28,23 +28,22 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  static const int _feedTab = 0;
-  static const int _mapTab = 1;
-  static const int _bucksTab = 2;
-  static const int _extensionsTab = 3;
-  static const int _friendsTab = 4;
-  static const int _profileTab = 5;
+  static const int _mapTab = 0;
+  static const int _bucksTab = 1;
+  static const int _extensionsTab = 2;
+  static const int _friendsTab = 3;
+  static const int _profileTab = 4;
 
-  int _index = _feedTab;
+  int _index = _mapTab;
   final Map<int, Widget> _pages = {};
   final List<StreamSubscription<dynamic>> _subs = [];
   int _friendsBadge = 0;
 
-  /// Extension ids contributing a nav item, in install order. The base six
+  /// Extension ids contributing a nav item, in install order. The base
   /// tabs keep their indexes; contributions are appended after them.
   List<String> _navExtensionIds = [];
 
-  static const int _baseTabCount = 6;
+  static const int _baseTabCount = 5;
 
   @override
   void initState() {
@@ -70,7 +69,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (ids.join('|') == _navExtensionIds.join('|')) return;
     setState(() {
       _navExtensionIds = ids;
-      if (_index >= _baseTabCount + ids.length) _index = _feedTab;
+      if (_index >= _baseTabCount + ids.length) _index = _mapTab;
       _pages.removeWhere((key, _) => key >= _baseTabCount + ids.length);
     });
   }
@@ -109,8 +108,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     return _pages.putIfAbsent(index, () {
       switch (index) {
-        case _mapTab:
-          return const AtmScreen(embedded: true);
         case _bucksTab:
           return const BucksScreen();
         case _friendsTab:
@@ -122,12 +119,9 @@ class _HomeScreenState extends State<HomeScreen> {
             onOpenBucks: () => _select(_bucksTab),
             onOpenFriends: () => _select(_friendsTab),
           );
-        case _feedTab:
+        case _mapTab:
         default:
-          return FeedScreen(
-            onOpenFriends: () => _select(_friendsTab),
-            onOpenBucks: () => _select(_bucksTab),
-          );
+          return const AtmScreen(embedded: true);
       }
     });
   }
@@ -166,13 +160,6 @@ class _HomeScreenState extends State<HomeScreen> {
           height: 60,
           child: Row(
             children: [
-              _navItem(
-                tab: _feedTab,
-                tooltip: 'Home',
-                icon: _index == _feedTab
-                    ? Icons.home_rounded
-                    : Icons.home_outlined,
-              ),
               _navItem(
                 tab: _mapTab,
                 tooltip: 'Map',

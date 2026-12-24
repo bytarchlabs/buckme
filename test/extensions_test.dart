@@ -552,6 +552,32 @@ Widget build(BuildContext context) {
       await expectLater(api.publishPost(''), throwsArgumentError);
     });
 
+    test('feed story groups, cheers and viewers', () async {
+      final api = buildApi({ExtensionPermission.feed});
+      expect(api.feedStoryGroups(), isEmpty);
+      // A moment that exists on this phone can be cheered and un-cheered.
+      final moments = api.feedMoments();
+      if (moments.isNotEmpty) {
+        final id = moments.first['id'] as String;
+        expect(api.isMomentCheered(id), isFalse);
+        expect(await api.toggleCheer(id), isTrue);
+        expect(api.isMomentCheered(id), isTrue);
+        expect(await api.toggleCheer(id), isFalse);
+        expect(api.isMomentCheered(id), isFalse);
+      }
+      // Every moment map carries the full card fields.
+      for (final m in moments) {
+        expect(m, contains('kindLabel'));
+        expect(m, contains('ageLabel'));
+        expect(m, contains('route'));
+        expect(m, contains('isMoney'));
+      }
+      expect(() => api.toggleCheer(' '), throwsArgumentError);
+      // Opening a viewer without the navigation grant throws.
+      expect(() => api.openStoryViewer('me'),
+          throwsA(isA<ExtensionPermissionException>()));
+    });
+
     test('chat without the grant throws', () {
       final api = buildApi({});
       expect(() => api.friends(),

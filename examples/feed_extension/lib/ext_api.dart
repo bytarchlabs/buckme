@@ -1,0 +1,224 @@
+// Host API for BuckMe extensions.
+//
+// The real implementations are provided by the host at runtime (they are
+// registered as native functions under this library URI); this stub exists
+// so the extension's Dart file can be analyzed and edited standalone. It is
+// never the code that runs.
+
+// ---- core ----
+
+Future<void> hostStorageSet(String key, String value) =>
+    throw UnimplementedError();
+Future<String> hostStorageGet(String key) => throw UnimplementedError();
+Future<String> hostFetch(String url) => throw UnimplementedError();
+Future<void> hostNotify({required String title, required String body}) =>
+    throw UnimplementedError();
+String get hostUserName => throw UnimplementedError();
+String get hostUserHandle => throw UnimplementedError();
+double get hostCheckingBalance => throw UnimplementedError();
+double get hostSavingsBalance => throw UnimplementedError();
+List<Map<String, dynamic>> hostRecentTransactions({int limit = 20}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostAddTransaction(
+        {required String title,
+        required double amount,
+        String category = 'other'}) =>
+    throw UnimplementedError();
+void hostLog(String message) => throw UnimplementedError();
+String hostJsonEncode(Object value) => throw UnimplementedError();
+dynamic hostJsonDecode(String source) => throw UnimplementedError();
+
+// ---- ai ----
+
+Future<String> hostAiChat(String prompt) => throw UnimplementedError();
+
+// ---- social (community board) ----
+
+List<Map<String, dynamic>> hostCommunityPosts() => throw UnimplementedError();
+List<Map<String, dynamic>> hostCommunityEvents() =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostPostCommunityPost(String text,
+        {bool announcement = false}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostPostCommunityEvent(
+        {required String title,
+        required int startAt,
+        String place = '',
+        String note = ''}) =>
+    throw UnimplementedError();
+Future<void> hostRemoveCommunityPost(String id) => throw UnimplementedError();
+Future<void> hostRemoveCommunityEvent(String id) =>
+    throw UnimplementedError();
+
+// ---- feed (public posts and stories) ----
+
+List<Map<String, dynamic>> hostFeedMoments() => throw UnimplementedError();
+Map<String, List<Map<String, dynamic>>> hostFeedStoryGroups() =>
+    throw UnimplementedError();
+bool hostIsMomentCheered(String momentId) => throw UnimplementedError();
+int hostMomentCheerCount(String momentId) => throw UnimplementedError();
+Future<bool> hostToggleCheer(String momentId) => throw UnimplementedError();
+List<Map<String, dynamic>> hostPosts() => throw UnimplementedError();
+Future<int> hostPublishPost(String text, {String? photo}) =>
+    throw UnimplementedError();
+Future<void> hostDeletePost(String id) => throw UnimplementedError();
+List<Map<String, dynamic>> hostStories() => throw UnimplementedError();
+Future<int> hostPublishStory(
+        {required String placeName,
+        required String address,
+        required double lat,
+        required double lng,
+        required String caption,
+        String? photo}) =>
+    throw UnimplementedError();
+Future<void> hostDeleteStory(String id) => throw UnimplementedError();
+
+// ---- chat (friends, direct messages, groups) ----
+
+List<Map<String, dynamic>> hostFriends() => throw UnimplementedError();
+Future<bool> hostAddFriend(String peerId, {String? name}) =>
+    throw UnimplementedError();
+Future<void> hostRemoveFriend(String peerId) => throw UnimplementedError();
+Future<bool> hostNudge(String peerId) => throw UnimplementedError();
+List<Map<String, dynamic>> hostConversations() => throw UnimplementedError();
+List<Map<String, dynamic>> hostMessages(String peerId) =>
+    throw UnimplementedError();
+List<Map<String, dynamic>> hostGroupMessages(String groupId) =>
+    throw UnimplementedError();
+Future<bool> hostSendMessage(String peerId, String text) =>
+    throw UnimplementedError();
+List<Map<String, dynamic>> hostGroups() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostCreateGroup(String name,
+        {List<String> members = const [], String description = ''}) =>
+    throw UnimplementedError();
+Future<bool> hostSendGroupMessage(String groupId, String text) =>
+    throw UnimplementedError();
+Future<void> hostLeaveGroup(String groupId) => throw UnimplementedError();
+
+// ---- location ----
+
+List<Map<String, dynamic>> hostNearbyFriends() => throw UnimplementedError();
+Future<bool> hostNavigate(String route) => throw UnimplementedError();
+Future<bool> hostOpenChat({String peerId = '', String groupId = ''}) =>
+    throw UnimplementedError();
+Future<bool> hostOpenStoryViewer(String groupKey) => throw UnimplementedError();
+Future<bool> hostOpenPostViewer(String postId) => throw UnimplementedError();
+Future<Map<String, dynamic>?> hostLocationSnapshot() =>
+    throw UnimplementedError();
+double hostDistanceMeters(
+        {required double fromLat,
+        required double fromLng,
+        required double toLat,
+        required double toLng}) =>
+    throw UnimplementedError();
+
+// ---- errands ----
+
+List<Map<String, dynamic>> hostErrands() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostPostErrand(
+        {required String title,
+        String place = '',
+        double reward = 0,
+        String note = '',
+        double? lat,
+        double? lng}) =>
+    throw UnimplementedError();
+Future<bool> hostAcceptErrand(String id) => throw UnimplementedError();
+Future<bool> hostCompleteErrand(String id) => throw UnimplementedError();
+Future<bool> hostReopenErrand(String id) => throw UnimplementedError();
+Future<void> hostRemoveErrand(String id) => throw UnimplementedError();
+
+// ---- carpool ----
+
+List<Map<String, dynamic>> hostCarpools() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostOfferRide(
+        {required String fromLabel,
+        required String toLabel,
+        double? fromLat,
+        double? fromLng,
+        double? toLat,
+        double? toLng,
+        int? departAt,
+        int seats = 3,
+        String note = ''}) =>
+    throw UnimplementedError();
+Future<bool> hostClaimSeat(String id) => throw UnimplementedError();
+Future<bool> hostReleaseSeat(String id) => throw UnimplementedError();
+Future<void> hostRemoveCarpool(String id) => throw UnimplementedError();
+
+// ---- bulk pools ----
+
+List<Map<String, dynamic>> hostPools() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostCreatePool(
+        {required String title,
+        required double unitPrice,
+        required int targetQty,
+        String store = '',
+        String unit = 'unit',
+        double? soloPrice,
+        int? deadline,
+        String note = ''}) =>
+    throw UnimplementedError();
+Future<bool> hostJoinPool(String id, int qty) => throw UnimplementedError();
+Future<bool> hostLeavePool(String id) => throw UnimplementedError();
+Future<bool> hostClosePool(String id) => throw UnimplementedError();
+Future<void> hostRemovePool(String id) => throw UnimplementedError();
+
+// ---- price compare ----
+
+List<Map<String, dynamic>> hostPrices() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostSharePrice(
+        {required String item,
+        required String store,
+        required double price,
+        String size = '',
+        String note = ''}) =>
+    throw UnimplementedError();
+Future<void> hostRemovePrice(String id) => throw UnimplementedError();
+
+// ---- sou-sou ----
+
+List<Map<String, dynamic>> hostSouSous() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostCreateSouSou(
+        {required String name,
+        required double amount,
+        required List<String> members,
+        String period = 'weekly'}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostSetSouSouMemberPaid(
+        String id, String memberId, bool paid) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostMarkSouSouAllPaid(String id) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostRecordSouSouPayout(String id) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostSetSouSouArchived(String id, bool archived) =>
+    throw UnimplementedError();
+Future<void> hostDeleteSouSou(String id) => throw UnimplementedError();
+
+// ---- no-spend ----
+
+Map<String, dynamic> hostNoSpendStats() => throw UnimplementedError();
+List<Map<String, dynamic>> hostSpendZones() => throw UnimplementedError();
+bool get hostSpendZoneAlerts => throw UnimplementedError();
+Future<void> hostSetSpendZoneAlerts(bool on) => throw UnimplementedError();
+Future<Map<String, dynamic>> hostAddSpendZone(
+        {required String name,
+        required double lat,
+        required double lng,
+        double radius = 200,
+        String note = ''}) =>
+    throw UnimplementedError();
+Future<void> hostRemoveSpendZone(String id) => throw UnimplementedError();
+
+// ---- commute ----
+
+Map<String, dynamic> hostCommute() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostLogCommuteTrip(
+        {required String from,
+        required String to,
+        required double minutes,
+        required double cost}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostRemoveCommuteTrip(String id) =>
+    throw UnimplementedError();

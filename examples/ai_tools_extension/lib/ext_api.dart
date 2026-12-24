@@ -53,6 +53,11 @@ Future<void> hostRemoveCommunityEvent(String id) =>
 // ---- feed (public posts and stories) ----
 
 List<Map<String, dynamic>> hostFeedMoments() => throw UnimplementedError();
+Map<String, List<Map<String, dynamic>>> hostFeedStoryGroups() =>
+    throw UnimplementedError();
+bool hostIsMomentCheered(String momentId) => throw UnimplementedError();
+int hostMomentCheerCount(String momentId) => throw UnimplementedError();
+Future<bool> hostToggleCheer(String momentId) => throw UnimplementedError();
 List<Map<String, dynamic>> hostPosts() => throw UnimplementedError();
 Future<int> hostPublishPost(String text, {String? photo}) =>
     throw UnimplementedError();
@@ -96,6 +101,8 @@ List<Map<String, dynamic>> hostNearbyFriends() => throw UnimplementedError();
 Future<bool> hostNavigate(String route) => throw UnimplementedError();
 Future<bool> hostOpenChat({String peerId = '', String groupId = ''}) =>
     throw UnimplementedError();
+Future<bool> hostOpenStoryViewer(String groupKey) => throw UnimplementedError();
+Future<bool> hostOpenPostViewer(String postId) => throw UnimplementedError();
 Future<Map<String, dynamic>?> hostLocationSnapshot() =>
     throw UnimplementedError();
 double hostDistanceMeters(

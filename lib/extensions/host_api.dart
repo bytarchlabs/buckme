@@ -21,6 +21,7 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/services/navigator_key.dart';
 import 'package:buckme_savings/models/errand.dart';
+import 'package:buckme_savings/models/feed.dart';
 import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/no_spend.dart';
 import 'package:buckme_savings/models/price_entry.dart';
@@ -345,9 +346,12 @@ class ExtensionHostApi {
 
   /// The visible public feed, newest first: moments from the user's own
   /// transactions, posts and stories, exactly what the Feed screen shows.
-  /// Each map carries `id`, `kind` (story | post | saving | goal | ...),
-  /// `title`, `body`, `authorName`, `authorHandle`, `amount`, `createdAt`
-  /// (ms since epoch) and `mine`.
+  /// Each map carries `id`, `kind` (story | post | saving | goal | streak |
+  /// no_spend | deal | price | errand | carpool | pool | split | sou_sou |
+  /// meetup | community | help), `kindLabel`, `title`, `body`,
+  /// `authorName`, `authorHandle`, `authorLabel`, `place`, `amount`,
+  /// `badge`, `image`, `mine`, `ageLabel`, `isMoney`, `route` and
+  /// `routeArgs` (the host route the card opens), `postId` and `storyId`.
   List<Map<String, dynamic>> feedMoments() {
     grants.require(ExtensionPermission.feed);
     return [
@@ -355,16 +359,110 @@ class ExtensionHostApi {
         {
           'id': m.id,
           'kind': m.kind.name,
+          'kindLabel': _feedKindLabel(m.kind),
           'title': m.title,
           'body': m.body,
           'authorName': m.authorName,
           'authorHandle': m.authorHandle,
+          'authorLabel': m.authorLabel,
+          'place': m.place,
           'amount': m.amount,
-          'createdAt': m.createdAt,
+          'badge': m.badge,
+          'image': m.imageBase64,
           'mine': m.mine,
+          'ageLabel': m.ageLabel,
+          'isMoney': m.isMoney,
+          'route': m.route,
+          'routeArgs': m.routeArgs is String ? m.routeArgs : null,
+          'postId': m.postId,
+          'storyId': m.storyId,
         }
     ];
   }
+
+  /// The story tray groups, in display order ("me" first): key -> the
+  /// stories in that group, oldest first. Each story carries `id`,
+  /// `author`, `placeName`, `address`, `caption`, `image`, `timestamp`,
+  /// `mine`, `public` and the coordinates when known.
+  Map<String, List<Map<String, dynamic>>> feedStoryGroups() {
+    grants.require(ExtensionPermission.feed);
+    return {
+      for (final entry in FeedService.storyGroups().entries)
+        entry.key: [
+          for (final s in entry.value)
+            {
+              'id': s.id,
+              'author': s.author,
+              'placeName': s.placeName,
+              'address': s.address,
+              'caption': s.caption,
+              'image': s.imageBase64,
+              'timestamp': s.timestamp,
+              'mine': s.mine,
+              'public': s.isPublic,
+              'lat': s.hasCoords ? s.lat : null,
+              'lng': s.hasCoords ? s.lng : null,
+            }
+        ]
+    };
+  }
+
+  /// Whether the user cheered [momentId] on this phone.
+  bool isMomentCheered(String momentId) {
+    grants.require(ExtensionPermission.feed);
+    return AppData.instance.isCheered(momentId.trim());
+  }
+
+  /// How many cheers [momentId] received from friends.
+  int momentCheerCount(String momentId) {
+    grants.require(ExtensionPermission.feed);
+    return FriendService.instance.cheerCountFor(momentId.trim());
+  }
+
+  /// Toggles this user's cheer on a moment. Returns true when it is now
+  /// cheered. A cheer on a friend's moment is sent to them.
+  Future<bool> toggleCheer(String momentId) async {
+    grants.require(ExtensionPermission.feed);
+    final id = momentId.trim();
+    if (id.isEmpty) throw ArgumentError('momentId must not be empty');
+    final nowCheered = await AppData.instance.toggleCheer(id);
+    if (nowCheered) {
+      FeedMoment? moment;
+      for (final m in FeedService.build()) {
+        if (m.id == id) {
+          moment = m;
+          break;
+        }
+      }
+      if (moment != null && !moment.mine && moment.authorPeerId.isNotEmpty) {
+        await FriendService.instance.cheer(
+          peerId: moment.authorPeerId,
+          momentId: id,
+          title: moment.title,
+        );
+      }
+    }
+    return nowCheered;
+  }
+
+  static String _feedKindLabel(FeedKind kind) => switch (kind) {
+        FeedKind.story => 'Story',
+        FeedKind.post => 'Post',
+        FeedKind.saving => 'Savings',
+        FeedKind.goal => 'Savings goal',
+        FeedKind.streak => 'Saving streak',
+        FeedKind.noSpend => 'No-spend',
+        FeedKind.deal => 'Deal',
+        FeedKind.price => 'Price',
+        FeedKind.errand => 'Errand',
+        FeedKind.carpool => 'Carpool',
+        FeedKind.pool => 'Bulk pool',
+        FeedKind.split => 'Split',
+        FeedKind.souSou => 'Sou-sou',
+        FeedKind.meetup => 'Meetup',
+        FeedKind.community => 'Community',
+        FeedKind.help => 'Help',
+      };
 
   /// The public posts (24h lifetime), newest first. `image` is a base64
   /// JPEG when the post has one. Only with the `feed` permission.
@@ -1633,6 +1731,29 @@ class ExtensionHostApi {
     final nav = appNavigatorKey.currentState;
     if (!navigableRoutes.containsKey(clean) || nav == null) return false;
     await nav.pushNamed(clean);
+    return true;
+  }
+
+  /// Opens the full story viewer for one story group key ("me" or a friend's
+  /// peer id), the same viewer the Feed opens.
+  Future<bool> openStoryViewer(String groupKey) async {
+    grants.require(ExtensionPermission.navigation);
+    final key = groupKey.trim();
+    final nav = appNavigatorKey.currentState;
+    if (key.isEmpty || nav == null) return false;
+    await nav.pushNamed('/story-viewer', arguments: key);
+    return true;
+  }
+
+  /// Opens the full post viewer for a public post by its id.
+  Future<bool> openPostViewer(String postId) async {
+    grants.require(ExtensionPermission.navigation);
+    final id = postId.trim();
+    final nav = appNavigatorKey.currentState;
+    if (id.isEmpty || nav == null) return false;
+    final moment = FeedService.findById(id);
+    if (moment == null) return false;
+    await nav.pushNamed('/post-viewer', arguments: moment);
     return true;
   }
 

@@ -107,6 +107,14 @@ Future<void> hostRemoveCommunityEvent(String id) =>
     buckmeHostCall($id, 'removeCommunityEvent', id);
 List<Map<String, dynamic>> hostFeedMoments() =>
     buckmeHostCall($id, 'feedMoments');
+Map<String, List<Map<String, dynamic>>> hostFeedStoryGroups() =>
+    buckmeHostCall($id, 'feedStoryGroups');
+bool hostIsMomentCheered(String momentId) =>
+    buckmeHostCall($id, 'isMomentCheered', momentId);
+int hostMomentCheerCount(String momentId) =>
+    buckmeHostCall($id, 'momentCheerCount', momentId);
+Future<bool> hostToggleCheer(String momentId) =>
+    buckmeHostCall($id, 'toggleCheer', momentId);
 List<Map<String, dynamic>> hostPosts() => buckmeHostCall($id, 'posts');
 Future<int> hostPublishPost(String text, {String? photo}) =>
     buckmeHostCall($id, 'publishPost', text, photo);
@@ -152,6 +160,10 @@ Future<bool> hostNavigate(String route) =>
     buckmeHostCall($id, 'navigate', route);
 Future<bool> hostOpenChat({String peerId = '', String groupId = ''}) =>
     buckmeHostCall($id, 'openChat', peerId, groupId);
+Future<bool> hostOpenStoryViewer(String groupKey) =>
+    buckmeHostCall($id, 'openStoryViewer', groupKey);
+Future<bool> hostOpenPostViewer(String postId) =>
+    buckmeHostCall($id, 'openPostViewer', postId);
 Future<Map<String, dynamic>?> hostLocationSnapshot() =>
     buckmeHostCall($id, 'locationSnapshot');
 double hostDistanceMeters(
@@ -545,6 +557,17 @@ class ExtensionRuntime {
         }();
       case 'feedMoments':
         return api.feedMoments();
+      case 'feedStoryGroups':
+        return api.feedStoryGroups();
+      case 'isMomentCheered':
+        return api.isMomentCheered(D4.getRequiredArg<String>(
+            positional, 2, 'momentId', 'hostIsMomentCheered'));
+      case 'momentCheerCount':
+        return api.momentCheerCount(D4.getRequiredArg<String>(
+            positional, 2, 'momentId', 'hostMomentCheerCount'));
+      case 'toggleCheer':
+        return () async => api.toggleCheer(D4.getRequiredArg<String>(
+            positional, 2, 'momentId', 'hostToggleCheer'));
       case 'posts':
         return api.posts();
       case 'publishPost':
@@ -662,6 +685,12 @@ class ExtensionRuntime {
             ? positional[3] as String
             : '';
         return () async => api.openChat(peerId: peerId, groupId: groupId);
+      case 'openStoryViewer':
+        return () async => api.openStoryViewer(D4.getRequiredArg<String>(
+            positional, 2, 'groupKey', 'hostOpenStoryViewer'));
+      case 'openPostViewer':
+        return () async => api.openPostViewer(D4.getRequiredArg<String>(
+            positional, 2, 'postId', 'hostOpenPostViewer'));
       case 'locationSnapshot':
         return () async => api.locationSnapshot();
       case 'distanceMeters':
