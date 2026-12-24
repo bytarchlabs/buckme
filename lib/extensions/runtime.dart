@@ -524,12 +524,6 @@ class ExtensionRuntime {
 
   bool _warmedUp = false;
 
-  /// True when the last [build] produced an extension root that is itself a
-  /// full screen (a `Scaffold`): the host then drops its own app bar so the
-  /// extension's chrome is the only one. Reset on every build, and false on
-  /// error or for extensions that render just a body.
-  bool lastBuildOwnsChrome = false;
-
   /// Moves the interpreter's one-time warm-up (analyzer front-end, bridge
   /// registration) off the first extension frame. Call once at startup.
   Future<void> warmup() async {
@@ -589,7 +583,6 @@ class ExtensionRuntime {
         positionalArgs: [context],
       );
       final widget = D4.unwrapAs<Widget>(raw, visitor: interpreter.visitor);
-      lastBuildOwnsChrome = widget is Scaffold;
       return widget;
     } on BundleImportException catch (e) {
       throw ExtensionLoadException(e.message);

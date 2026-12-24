@@ -22,14 +22,37 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
   String? _error;
   Widget? _extensionWidget;
   String _title = 'Extension';
-  // The extension draws its own full screen (app bar included), so the host
-  // must not add a second one on top.
+  // The extension draws its own app bar, so the host must not add a second
+  // one on top. Decided from the rendered tree (the extension root is often a
+  // StatefulWidget whose Scaffold lives deeper), not from the root's type.
   bool _extensionOwnsChrome = false;
+  final GlobalKey _extensionKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  /// Looks at the extension's rendered subtree for an AppBar.
+  void _detectOwnChrome() {
+    if (!mounted) return;
+    final ctx = _extensionKey.currentContext;
+    if (ctx == null) return;
+    var found = false;
+    void visit(Element e) {
+      if (found) return;
+      if (e.widget is AppBar) {
+        found = true;
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    ctx.visitChildElements(visit);
+    if (found != _extensionOwnsChrome) {
+      setState(() => _extensionOwnsChrome = found);
+    }
   }
 
   Future<void> _load() async {
@@ -62,9 +85,9 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
       if (!mounted) return;
       setState(() {
         _extensionWidget = widget;
-        _extensionOwnsChrome = ExtensionRuntime.instance.lastBuildOwnsChrome;
         _loading = false;
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _detectOwnChrome());
     } on ExtensionLoadException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -104,7 +127,10 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
             ? const Center(child: CircularProgressIndicator())
             : _error != null
                 ? _errorCard()
-                : _extensionWidget ?? const SizedBox.shrink(),
+                : KeyedSubtree(
+                    key: _extensionKey,
+                    child: _extensionWidget ?? const SizedBox.shrink(),
+                  ),
       ),
     );
   }
