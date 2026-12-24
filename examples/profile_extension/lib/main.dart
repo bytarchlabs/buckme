@@ -273,6 +273,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
           children: [
             Row(
               children: [
+                IconButton(
+                  onPressed: () => Navigator.maybePop(context),
+                  tooltip: 'Back',
+                  icon: const Icon(Icons.arrow_back_ios_new,
+                      color: kTextDark, size: 20),
+                ),
                 Expanded(
                   child: Text(
                     handle.isEmpty ? name : '@$handle',

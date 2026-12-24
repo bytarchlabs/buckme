@@ -316,25 +316,30 @@ Widget _inject(Widget widget, BuildContext context) {
   }
   if (widget is SizedBox) {
     final c = widget.child;
-    return c == null ? widget : SizedBox(
-      width: widget.width,
-      height: widget.height,
-      child: _inject(c, context),
-    );
+    return c == null
+        ? widget
+        : SizedBox(
+            width: widget.width,
+            height: widget.height,
+            child: _inject(c, context),
+          );
   }
   if (widget is Container) {
     final c = widget.child;
-    return c == null ? widget : Container(
-      key: widget.key,
-      alignment: widget.alignment,
-      padding: widget.padding,
-      color: widget.color,
-      decoration: widget.decoration,
-      width: widget.width,
-      height: widget.height,
-      margin: widget.margin,
-      child: _inject(c, context),
-    );
+    // Container has no width/height getters: they live in its constraints.
+    final constraints = widget.constraints;
+    return c == null
+        ? widget
+        : Container(
+            key: widget.key,
+            alignment: widget.alignment,
+            padding: widget.padding,
+            color: widget.color,
+            decoration: widget.decoration,
+            constraints: constraints,
+            margin: widget.margin,
+            child: _inject(c, context),
+          );
   }
   if (widget is SafeArea) {
     return SafeArea(

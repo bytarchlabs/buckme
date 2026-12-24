@@ -276,11 +276,6 @@ class _ErrandsScreenState extends State<ErrandsScreen> {
           children: [
             Row(
               children: [
-                IconButton(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.arrow_back_ios_new,
-                      color: kTextDark, size: 20),
-                ),
                 const Expanded(
                   child: Text('Errand pings',
                       style: TextStyle(
