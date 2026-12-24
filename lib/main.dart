@@ -40,7 +40,6 @@ import 'package:buckme_savings/screens/kiddo_screen.dart';
 import 'package:buckme_savings/screens/model_management_screen.dart';
 import 'package:buckme_savings/screens/chat_model_screen.dart';
 import 'package:buckme_savings/screens/tips_screen.dart';
-import 'package:buckme_savings/screens/friends_screen.dart';
 import 'package:buckme_savings/screens/help_screen.dart';
 import 'package:buckme_savings/screens/safety_screen.dart';
 import 'package:buckme_savings/screens/extensions_screen.dart';
@@ -297,15 +296,6 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/tips':
             page = const TipsScreen();
-            break;
-          case '/friends':
-            page = FriendsScreen(
-              invite: settings.arguments
-                      is ({String peerId, String name, String handle})
-                  ? settings.arguments
-                      as ({String peerId, String name, String handle})
-                  : null,
-            );
             break;
           case '/help':
             page = const HelpScreen();

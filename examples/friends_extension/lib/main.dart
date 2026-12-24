@@ -205,7 +205,7 @@ class _FriendsScreenState extends State<FriendsScreen> {
                 borderRadius: BorderRadius.circular(10),
               ),
               child: SelectableText(_inviteLink,
-                  style: const TextStyle(color: kAccent, fontSize: 12)),
+                  style: const TextStyle(color: kPrimary, fontSize: 12)),
             ),
             const SizedBox(height: 8),
             const Text(
