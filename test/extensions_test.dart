@@ -650,6 +650,9 @@ Widget build(BuildContext context) {
 
     test('no-spend stats, zones and the alert toggle with the grant',
         () async {
+      final data = AppData();
+      // The alert toggle defaults to on; the test asserts the off path.
+      await data.setSpendZoneAlerts(false);
       final granted = buildApi({ExtensionPermission.transactions});
       final stats = granted.noSpendStats();
       expect(stats['currentStreak'], 0);
@@ -687,10 +690,10 @@ Widget build(BuildContext context) {
       expect((summary['trips'] as List), hasLength(1));
       expect(summary['totalCost'], 5);
       expect(summary['totalMinutes'], 30);
-      // The trip cost lands in the ledger.
+      // The trip cost lands in the ledger (title "Commute: Home → Work").
       expect(
           AppData.instance.transactions
-              .where((t) => t.title == 'Home → Work'),
+              .where((t) => t.title == 'Commute: Home → Work'),
           isNotEmpty);
       final again = await granted.logCommuteTrip(
           from: 'Home', to: 'Work', minutes: 30, cost: 5);
