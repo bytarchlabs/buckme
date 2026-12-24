@@ -214,10 +214,12 @@ class _WithBackButton extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => _inject(child, context);
+  Widget build(BuildContext context) =>
+      _inject(child, context) ?? const SizedBox.shrink();
 }
 
-Widget _inject(Widget widget, BuildContext context) {
+Widget? _inject(Widget? widget, BuildContext context) {
+  if (widget == null) return null;
   if (widget is AppBar) {
     final canPop = Navigator.canPop(context);
     final leading = widget.leading;
@@ -353,7 +355,9 @@ Widget _inject(Widget widget, BuildContext context) {
     );
   }
   if (widget is KeyedSubtree) {
-    return KeyedSubtree(key: widget.key, child: _inject(widget.child, context));
+    return KeyedSubtree(
+        key: widget.key,
+        child: _inject(widget.child, context) ?? widget.child);
   }
   return widget;
 }
