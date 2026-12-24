@@ -15,6 +15,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart' show BoxFit, Image, Widget;
 import 'package:http/http.dart' as http;
 
 import 'package:buckme_savings/data/app_data.dart';
@@ -443,6 +444,29 @@ class ExtensionHostApi {
       }
     }
     return nowCheered;
+  }
+
+  /// Builds a displayable image widget from a base64-encoded JPEG (a story
+  /// or post photo, as returned in `image` by [feedMoments] / [posts] /
+  /// [stories]). The interpreter cannot construct Image.memory itself, so
+  /// the host builds it and hands it back as a widget. Only with `feed`.
+  Widget storyImage(String base64, {double? width, double? height}) {
+    grants.require(ExtensionPermission.feed);
+    Uint8List bytes;
+    try {
+      bytes = base64Decode(base64);
+    } catch (_) {
+      throw ArgumentError('image must be base64');
+    }
+    if (bytes.isEmpty) throw ArgumentError('image must not be empty');
+    return Image.memory(
+      bytes,
+      width: width,
+      height: height,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+    );
   }
 
   static String _feedKindLabel(FeedKind kind) => switch (kind) {

@@ -115,6 +115,8 @@ int hostMomentCheerCount(String momentId) =>
     buckmeHostCall($id, 'momentCheerCount', momentId);
 Future<bool> hostToggleCheer(String momentId) =>
     buckmeHostCall($id, 'toggleCheer', momentId);
+Widget hostStoryImage(String base64, {double? width, double? height}) =>
+    buckmeHostCall($id, 'storyImage', base64, width, height);
 List<Map<String, dynamic>> hostPosts() => buckmeHostCall($id, 'posts');
 Future<int> hostPublishPost(String text, {String? photo}) =>
     buckmeHostCall($id, 'publishPost', text, photo);
@@ -568,6 +570,16 @@ class ExtensionRuntime {
       case 'toggleCheer':
         return () async => api.toggleCheer(D4.getRequiredArg<String>(
             positional, 2, 'momentId', 'hostToggleCheer'));
+      case 'storyImage':
+        final base64 = D4.getRequiredArg<String>(
+            positional, 2, 'base64', 'hostStoryImage');
+        final width = positional.length > 3 && positional[3] is num
+            ? (positional[3] as num).toDouble()
+            : null;
+        final height = positional.length > 4 && positional[4] is num
+            ? (positional[4] as num).toDouble()
+            : null;
+        return api.storyImage(base64, width: width, height: height);
       case 'posts':
         return api.posts();
       case 'publishPost':

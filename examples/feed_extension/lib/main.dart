@@ -198,6 +198,7 @@ class _FeedScreenState extends State<FeedScreen> {
           final label = key == 'me'
               ? 'Your story'
               : (last?['author'] as String? ?? 'Friend');
+          final image = last?['image'] as String? ?? '';
           return GestureDetector(
             onTap: () => _openStoryGroup(key),
             behavior: HitTestBehavior.opaque,
@@ -209,13 +210,15 @@ class _FeedScreenState extends State<FeedScreen> {
                   Container(
                     width: 62,
                     height: 62,
+                    clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: kCard,
                       border: Border.all(color: kPrimary, width: 2),
                     ),
-                    child: const Icon(Icons.person,
-                        color: kTextMuted, size: 26),
+                    child: image.isEmpty
+                        ? const Icon(Icons.person, color: kTextMuted, size: 26)
+                        : hostStoryImage(image, width: 62, height: 62),
                   ),
                   const SizedBox(height: 5),
                   Text(
@@ -585,6 +588,15 @@ class _FeedScreenState extends State<FeedScreen> {
   }
 
   Widget _banner(Map<String, dynamic> m, String kind) {
+    final image = m['image'] as String? ?? '';
+    final isPost = kind == 'post';
+    if (image.isNotEmpty && (kind == 'story' || isPost)) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(0),
+        child: hostStoryImage(image,
+            width: double.infinity, height: isPost ? 270 : 230),
+      );
+    }
     final colors = _gradient(kind);
     final badge = m['badge'] as String? ?? '';
     final title = m['title'] as String? ?? '';

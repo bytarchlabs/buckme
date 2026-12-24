@@ -58,6 +58,8 @@ Map<String, List<Map<String, dynamic>>> hostFeedStoryGroups() =>
 bool hostIsMomentCheered(String momentId) => throw UnimplementedError();
 int hostMomentCheerCount(String momentId) => throw UnimplementedError();
 Future<bool> hostToggleCheer(String momentId) => throw UnimplementedError();
+Widget hostStoryImage(String base64, {double? width, double? height}) =>
+    throw UnimplementedError();
 List<Map<String, dynamic>> hostPosts() => throw UnimplementedError();
 Future<int> hostPublishPost(String text, {String? photo}) =>
     throw UnimplementedError();

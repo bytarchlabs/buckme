@@ -578,6 +578,20 @@ Widget build(BuildContext context) {
           throwsA(isA<ExtensionPermissionException>()));
     });
 
+    test('storyImage builds a widget from base64 and rejects garbage', () {
+      final api = buildApi({ExtensionPermission.feed});
+      // 1x1 transparent PNG.
+      const pixel =
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAA'
+          'AADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+      expect(api.storyImage(pixel), isA<Widget>());
+      expect(() => api.storyImage('not base64!'), throwsA(isA<ArgumentError>()));
+      expect(() => api.storyImage(''), throwsA(isA<ArgumentError>()));
+      final ungranted = buildApi({});
+      expect(() => ungranted.storyImage(pixel),
+          throwsA(isA<ExtensionPermissionException>()));
+    });
+
     test('chat without the grant throws', () {
       final api = buildApi({});
       expect(() => api.friends(),
