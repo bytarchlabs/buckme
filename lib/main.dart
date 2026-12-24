@@ -21,7 +21,6 @@ import 'package:buckme_savings/screens/story_viewer_screen.dart';
 import 'package:buckme_savings/screens/post_viewer_screen.dart';
 import 'package:buckme_savings/screens/chat_screen.dart';
 import 'package:buckme_savings/screens/buck_yourself_screen.dart';
-import 'package:buckme_savings/screens/transactions_screen.dart';
 import 'package:buckme_savings/screens/atm_screen.dart';
 import 'package:buckme_savings/screens/settings_screen.dart';
 import 'package:buckme_savings/screens/scan_receipt_screen.dart';
@@ -225,9 +224,6 @@ class BuckMeApp extends StatelessWidget {
           }
           case '/buck-yourself':
             page = const BuckYourselfScreen();
-            break;
-          case '/transactions':
-            page = const TransactionsScreen();
             break;
           case '/atm':
             page = AtmScreen(
