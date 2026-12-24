@@ -642,9 +642,9 @@ class ExtensionHostApi {
     await _player(id).setVolume(volume);
   }
 
-  /// Loads a subtitle file (.vtt, .srt, .ttml) from [url] into [id] and shows
-  /// it. An empty url removes the subtitles. Text tracks embedded in the
-  /// stream are chosen by the player itself; this is for side-loaded files.
+  /// Loads a subtitle file (.vtt or .srt) from [url] into [id] and shows it.
+  /// An empty url removes the subtitles. Text tracks embedded in the stream
+  /// are chosen by the player itself; this is for side-loaded files.
   Future<void> videoSetSubtitles(String id, String url) async {
     grants.require(ExtensionPermission.media);
     final c = _player(id);
@@ -656,16 +656,12 @@ class ExtensionHostApi {
     if (!clean.startsWith('https://') && !clean.startsWith('http://')) {
       throw ArgumentError('url must be http(s)');
     }
-    await c.setClosedCaptionFile(SubRipCaptionFile.fromBytes(
-        await _fetchSubtitleBytes(clean),
-        fileExtension: _subtitleExtension(clean)));
-  }
-
-  static String _subtitleExtension(String url) {
-    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
-    if (path.endsWith('.vtt')) return 'vtt';
-    if (path.endsWith('.ttml') || path.endsWith('.xml')) return 'ttml';
-    return 'srt';
+    final bytes = await _fetchSubtitleBytes(clean);
+    final text = utf8.decode(bytes, allowMalformed: true);
+    final isVtt = (Uri.tryParse(clean)?.path.toLowerCase() ?? '').endsWith('.vtt') ||
+        text.trimLeft().startsWith('WEBVTT');
+    await c.setClosedCaptionFile(Future.value(
+        isVtt ? WebVTTCaptionFile(text) : SubRipCaptionFile(text)));
   }
 
   Future<Uint8List> _fetchSubtitleBytes(String url) async {
@@ -3185,9 +3181,6 @@ class ExtensionLog {
 /// An empty caption file: used to switch subtitles off.
 class _EmptyCaptionFile extends ClosedCaptionFile {
   const _EmptyCaptionFile();
-
-  @override
-  String get language => '';
 
   @override
   List<Caption> get captions => const [];
