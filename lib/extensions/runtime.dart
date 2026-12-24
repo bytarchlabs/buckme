@@ -882,7 +882,7 @@ class ExtensionRuntime {
       case 'nearbyFriends':
         return api.nearbyFriends();
       case 'navigate':
-        return () async => api.navigate(D4.getRequiredArg<String>(
+        return api.navigate(D4.getRequiredArg<String>(
             positional, 2, 'route', 'hostNavigate'));
       case 'openChat':
         final peerId = positional.length > 2 && positional[2] is String
