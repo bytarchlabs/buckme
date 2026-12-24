@@ -214,6 +214,9 @@ class EdgeChatService {
   llama.LlamaEngine? _engine;
   llama.ChatSession? _session;
   String? _loadedModelPath;
+  // Where each model's usable file actually is, when it is not the standard
+  // models-dir path (e.g. a DownloadManager file that could not be moved).
+  final Map<String, String> _resolvedPaths = {};
   String? _sessionSystem;
   Future<void> _engineQueue = Future.value();
 
@@ -350,19 +353,39 @@ class EdgeChatService {
   }
 
   /// Moves a file the system DownloadManager wrote into our models directory,
-  /// so [isInstalled] and the loader find it at one place.
-  Future<void> _moveIntoModelsDir(ChatModelOption m, String sourcePath) async {
+  /// so [isInstalled] and the loader find it at one place. Returns the path
+  /// of the usable file: the moved one, or the original when the move fails.
+  Future<String?> _moveIntoModelsDir(ChatModelOption m, String sourcePath) async {
     final target = await _pathOf(m);
-    if (sourcePath == target) return;
+    if (sourcePath == target) return target;
     final source = File(sourcePath);
-    if (!await source.exists()) return;
+    if (!await source.exists()) return null;
     final tmp = File('$target.download');
-    if (await tmp.exists()) await tmp.delete();
-    await source.copy(tmp.path);
-    await tmp.rename(target);
     try {
-      await source.delete();
-    } catch (_) {}
+      if (await tmp.exists()) await tmp.delete();
+      await source.copy(tmp.path);
+      await tmp.rename(target);
+      try {
+        await source.delete();
+      } catch (_) {}
+      return target;
+    } catch (_) {
+      // Copying can fail (disk space, permissions). The original file is
+      // still a valid model, so use it where it is instead of pretending it
+      // is not installed and downloading it again.
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      return sourcePath;
+    }
+  }
+
+  /// The path of [m]'s usable file: the models-dir path, or wherever an
+  /// adopted download ended up when it could not be moved.
+  Future<String> _resolvedPathOf(ChatModelOption m) async {
+    final cached = _resolvedPaths[m.id];
+    if (cached != null) return cached;
+    return _pathOf(m);
   }
 
   /// True when a model file for [m] is actually present on disk. A finished
@@ -378,9 +401,12 @@ class EdgeChatService {
         if (!await extFile.exists()) return false;
         // Only adopt complete files: a real model is many MB.
         if (await extFile.length() <= 1024 * 1024) return false;
-        await _moveIntoModelsDir(m, ext);
+        final usable = await _moveIntoModelsDir(m, ext);
+        if (usable == null) return false;
+        if (usable != await _pathOf(m)) _resolvedPaths[m.id] = usable;
+        return (await File(usable).length()) > 1024 * 1024;
       }
-      if (!await f.exists()) return false;
+      _resolvedPaths.remove(m.id);
       final len = await f.length();
       // Guard against a half-written file: a real model is many MB.
       return len > 1024 * 1024;
@@ -572,8 +598,9 @@ class EdgeChatService {
   Future<bool> uninstall(ChatModelOption m) async {
     try {
       if (_loadedModelPath == m.fileName) await _resetRuntime();
-      final f = File(await _pathOf(m));
+      final f = File(await _resolvedPathOf(m));
       if (await f.exists()) await f.delete();
+      _resolvedPaths.remove(m.id);
       if (_selectedId == m.id) await clearSelection();
       return true;
     } catch (e) {
@@ -747,7 +774,7 @@ class EdgeChatService {
     final existing = _engine;
     if (existing != null && _loadedModelPath == m.fileName) return existing;
     await _resetRuntime();
-    final path = await _pathOf(m);
+    final path = await _resolvedPathOf(m);
     final engine = llama.LlamaEngine(llama.LlamaBackend());
     try {
       await engine.setModel(

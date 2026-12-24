@@ -34,7 +34,10 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
-  /// Looks at the extension's rendered subtree for an AppBar.
+  /// Looks at the extension's rendered subtree for a Scaffold: an extension
+  /// that builds one owns the whole page (its own header, which is often a
+  /// plain Container rather than an AppBar), so the host bar would duplicate
+  /// it.
   void _detectOwnChrome() {
     if (!mounted) return;
     final ctx = _extensionKey.currentContext;
@@ -42,7 +45,7 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
     var found = false;
     void visit(Element e) {
       if (found) return;
-      if (e.widget is AppBar) {
+      if (e.widget is Scaffold) {
         found = true;
         return;
       }
@@ -106,32 +109,32 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
   @override
   Widget build(BuildContext context) {
     final showHostBar = !_extensionOwnsChrome || _loading || _error != null;
+    final extension = _loading
+        ? const Center(child: CircularProgressIndicator())
+        : _error != null
+            ? _errorCard()
+            : KeyedSubtree(
+                key: _extensionKey,
+                child: _extensionWidget ?? const SizedBox.shrink(),
+              );
+    // No host Scaffold when the extension brings its own: a second
+    // Scaffold (even without an app bar) can draw over the extension's own
+    // layout, e.g. with its own resize/padding behaviour.
+    if (!showHostBar) return extension;
     return Scaffold(
       backgroundColor: AppTheme.bg,
-      appBar: showHostBar
-          ? AppBar(
-              backgroundColor: AppTheme.bg,
-              elevation: 0,
-              scrolledUnderElevation: 0,
-              foregroundColor: AppTheme.textDark,
-              title: Text(_title,
-                  style: const TextStyle(
-                      color: AppTheme.textDark,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800)),
-            )
-          : null,
-      body: SafeArea(
-        top: !showHostBar,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _error != null
-                ? _errorCard()
-                : KeyedSubtree(
-                    key: _extensionKey,
-                    child: _extensionWidget ?? const SizedBox.shrink(),
-                  ),
+      appBar: AppBar(
+        backgroundColor: AppTheme.bg,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        foregroundColor: AppTheme.textDark,
+        title: Text(_title,
+            style: const TextStyle(
+                color: AppTheme.textDark,
+                fontSize: 17,
+                fontWeight: FontWeight.w800)),
       ),
+      body: SafeArea(top: false, child: extension),
     );
   }
 
