@@ -5,7 +5,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/services/extension_launcher.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
@@ -90,11 +89,6 @@ class _GoalsPlusScreenState extends State<GoalsPlusScreen> {
             ...data.pledges.map((p) => _pledgeTile(p, data)),
           const SizedBox(height: 16),
 
-          // --- sou-sou ---
-          _sectionHeader('Sou-sou clubs', Icons.autorenew,
-              () => launchExtension(context, 'com.example.sou_sou')),
-          const SizedBox(height: 8),
-          _souSouCard(data),
           const SizedBox(height: 24),
         ],
       ),
@@ -240,51 +234,6 @@ class _GoalsPlusScreenState extends State<GoalsPlusScreen> {
             ],
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _souSouCard(AppData data) {
-    final active = data.souSous.where((s) => !s.archived).toList();
-    final totalPot = active.fold<double>(0, (sum, s) => sum + s.pot);
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: () => launchExtension(context, 'com.example.sou_sou'),
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(12)),
-        child: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: AppTheme.savings.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Icon(Icons.autorenew, color: AppTheme.savings, size: 22),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('Sou-sou tracker',
-                      style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14)),
-                  const SizedBox(height: 2),
-                  Text(
-                    active.isEmpty
-                        ? 'Rotate a savings pot with friends or family'
-                        : '${active.length} active club${active.length == 1 ? '' : 's'} · '
-                            '\$${_fmt(totalPot)} pots per round',
-                    style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-                  ),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, color: AppTheme.textMuted, size: 20),
-          ],
-        ),
       ),
     );
   }

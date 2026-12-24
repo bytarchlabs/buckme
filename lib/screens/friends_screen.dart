@@ -373,7 +373,6 @@ class _FriendsScreenState extends State<FriendsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final unreadTotal = AppData.instance.unreadMessages.length;
     return Scaffold(
       backgroundColor: AppTheme.bg,
       body: SafeArea(
@@ -396,20 +395,6 @@ class _FriendsScreenState extends State<FriendsScreen> {
                         fontWeight: FontWeight.bold,
                         color: AppTheme.textDark)),
                 const Spacer(),
-                IconButton(
-                  tooltip: 'Messages',
-                  onPressed: () async {
-                    await Navigator.pushNamed(context, '/messages');
-                    if (mounted) setState(() {});
-                  },
-                  icon: Badge(
-                    isLabelVisible: unreadTotal > 0,
-                    label: Text('$unreadTotal'),
-                    backgroundColor: AppTheme.primary,
-                    child: const Icon(Icons.forum_outlined,
-                        color: AppTheme.textMuted, size: 20),
-                  ),
-                ),
                 IconButton(
                   tooltip: 'Show my QR code',
                   onPressed: _showQr,

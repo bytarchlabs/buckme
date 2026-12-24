@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/services/extension_launcher.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
@@ -415,13 +414,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             const SizedBox(height: 8),
             _Section(title: 'AI features'),
-            _Tile(
-              icon: Icons.chat_bubble_outline,
-              title: 'Ask BuckMe',
-              subtitle: 'Chat about your savings data',
-              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-              onTap: () => launchExtension(context, 'com.example.ask_buck'),
-            ),
             _Tile(
               icon: Icons.lightbulb_outline,
               title: 'AI tips',

@@ -140,7 +140,9 @@ class _HomeScreenState extends State<HomeScreen> {
       body: IndexedStack(
         index: _index,
         children: List.generate(_baseTabCount + _navExtensionIds.length, (i) {
-          if (i != _index && !_pages.containsKey(i)) {
+          if (i != _index &&
+              i < _baseTabCount &&
+              !_pages.containsKey(i)) {
             return const SizedBox.shrink();
           }
           return _pageFor(i);

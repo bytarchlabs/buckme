@@ -19,7 +19,6 @@ import 'package:buckme_savings/screens/onboarding_screen.dart';
 import 'package:buckme_savings/screens/home_screen.dart';
 import 'package:buckme_savings/screens/story_viewer_screen.dart';
 import 'package:buckme_savings/screens/post_viewer_screen.dart';
-import 'package:buckme_savings/screens/messages_screen.dart';
 import 'package:buckme_savings/screens/chat_screen.dart';
 import 'package:buckme_savings/screens/checking_screen.dart';
 import 'package:buckme_savings/screens/savings_screen.dart';
@@ -202,9 +201,6 @@ class BuckMeApp extends StatelessWidget {
             );
             break;
           }
-          case '/messages':
-            page = const MessagesScreen();
-            break;
           case '/chat': {
             final args = settings.arguments;
             final argMap = args is Map

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/services/extension_launcher.dart';
 import 'package:buckme_savings/data/app_data.dart';
 
 const List<Map<String, dynamic>> _categories = [
@@ -78,23 +77,6 @@ class _SpendingScreenState extends State<SpendingScreen> {
                   Icon(Icons.account_balance_wallet_outlined, color: AppTheme.primary),
                   SizedBox(width: 12),
                   Expanded(child: Text('Budgets & recurring', style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14))),
-                  Icon(Icons.chevron_right, color: AppTheme.textMuted),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          InkWell(
-            onTap: () => launchExtension(context, 'com.example.commute'),
-            borderRadius: BorderRadius.circular(14),
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(14)),
-              child: const Row(
-                children: [
-                  Icon(Icons.directions_car_outlined, color: AppTheme.warning),
-                  SizedBox(width: 12),
-                  Expanded(child: Text('Commute cost tracker', style: TextStyle(color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14))),
                   Icon(Icons.chevron_right, color: AppTheme.textMuted),
                 ],
               ),

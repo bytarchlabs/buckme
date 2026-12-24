@@ -21,7 +21,6 @@ import 'package:buckme_savings/models/spend_zone.dart';
 import 'package:buckme_savings/models/trail.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/services/friend_service.dart';
-import 'package:buckme_savings/services/extension_launcher.dart';
 import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
@@ -2777,11 +2776,6 @@ class _AtmScreenState extends State<AtmScreen> {
     AppToast.info(context, 'Errand hidden on this phone');
   }
 
-  Future<void> _openErrands() async {
-    await launchExtension(context, 'com.example.errands');
-    _refreshErrands();
-  }
-
   void _showErrand(Errand e) {
     final mine = e.createdBy == _myPeer;
     final runner = e.acceptedBy == _myPeer;
@@ -2981,13 +2975,6 @@ class _AtmScreenState extends State<AtmScreen> {
                     color: AppTheme.textDark,
                     fontWeight: FontWeight.bold,
                     fontSize: 14)),
-          ),
-          TextButton.icon(
-            onPressed: _openErrands,
-            icon: const Icon(Icons.open_in_new, size: 14,
-                color: AppTheme.savings),
-            label: const Text('Open',
-                style: TextStyle(color: AppTheme.savings, fontSize: 12)),
           ),
         ],
       ),
@@ -3195,11 +3182,6 @@ class _AtmScreenState extends State<AtmScreen> {
     AppToast.info(context, 'Ride hidden on this phone');
   }
 
-  Future<void> _openCarpool() async {
-    await launchExtension(context, 'com.example.carpool');
-    _refreshCarpools();
-  }
-
   void _showCarpool(CarpoolRide c) {
     final mine = c.driverPeer == _myPeer;
     final rider = c.hasRider(_myPeer);
@@ -3398,13 +3380,6 @@ class _AtmScreenState extends State<AtmScreen> {
                     fontWeight: FontWeight.bold,
                     fontSize: 14)),
           ),
-          TextButton.icon(
-            onPressed: _openCarpool,
-            icon:
-                const Icon(Icons.open_in_new, size: 14, color: AppTheme.primary),
-            label: const Text('Open',
-                style: TextStyle(color: AppTheme.primary, fontSize: 12)),
-          ),
         ],
       ),
       const Text(
@@ -3565,12 +3540,6 @@ class _AtmScreenState extends State<AtmScreen> {
   double _spendZoneDistance(SpendZone z) => const Distance()
       .as(LengthUnit.Meter, _userLatLng, LatLng(z.lat, z.lng))
       .toDouble();
-
-  Future<void> _openNoSpend() async {
-    await launchExtension(context, 'com.example.no_spend');
-    if (!mounted) return;
-    setState(() => _spendZones = AppData.instance.spendZones);
-  }
 
   void _beginPlacingSpendZone() {
     setState(() {
@@ -3836,11 +3805,6 @@ class _AtmScreenState extends State<AtmScreen> {
                     color: AppTheme.textDark,
                     fontWeight: FontWeight.bold,
                     fontSize: 14)),
-          ),
-          TextButton(
-            onPressed: _openNoSpend,
-            child: const Text('Streaks',
-                style: TextStyle(color: AppTheme.savings, fontSize: 12)),
           ),
           TextButton.icon(
             onPressed: _beginPlacingSpendZone,

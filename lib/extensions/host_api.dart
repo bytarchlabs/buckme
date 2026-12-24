@@ -1571,7 +1571,6 @@ class ExtensionHostApi {
 
   /// Host routes an extension may open, with what they show.
   static const Map<String, String> navigableRoutes = {
-    '/messages': 'Your message threads',
     '/friends': 'Friends over the peer network',
     '/extensions': 'Installed extensions',
     '/marketplace': 'The extension marketplace',

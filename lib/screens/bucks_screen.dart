@@ -99,9 +99,6 @@ class BucksScreen extends StatelessWidget {
             // One entry point for everything on the map: ATMs, bus terminals,
             // notes and stories.
             _MapCard(onTap: () => Navigator.pushNamed(context, '/atm')),
-            const SizedBox(height: 10),
-            _CommuteCard(
-                onTap: () => launchExtension(context, 'com.example.commute')),
             const _SectionHeader('Money'),
             _InsightsCard(onTap: () => Navigator.pushNamed(context, '/insights')),
             const SizedBox(height: 10),
@@ -109,9 +106,6 @@ class BucksScreen extends StatelessWidget {
             const SizedBox(height: 10),
             _GoalsCard(onTap: () => Navigator.pushNamed(context, '/goals-plus')),
             const _SectionHeader('AI & friends'),
-            _AiCard(
-                onTap: () => launchExtension(context, 'com.example.ask_buck')),
-            const SizedBox(height: 10),
             _FriendsCard(onTap: () => Navigator.pushNamed(context, '/friends')),
             const _SectionHeader('Together'),
             _ToolCard(
@@ -123,51 +117,11 @@ class BucksScreen extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             _ToolCard(
-              icon: Icons.assignment_outlined,
-              color: AppTheme.savings,
-              title: 'Errand pings',
-              subtitle: 'Ask friends for a small hand',
-              onTap: () => launchExtension(context, 'com.example.errands'),
-            ),
-            const SizedBox(height: 10),
-            _ToolCard(
-              icon: Icons.directions_car,
-              color: AppTheme.primary,
-              title: 'Carpool radar',
-              subtitle: 'Offer empty seats or catch a ride',
-              onTap: () => launchExtension(context, 'com.example.carpool'),
-            ),
-            const SizedBox(height: 10),
-            _ToolCard(
-              icon: Icons.inventory_2,
-              color: AppTheme.accent,
-              title: 'Bulk-buy pools',
-              subtitle: 'Go in together on bulk prices',
-              onTap: () => launchExtension(context, 'com.example.bulk_pool'),
-            ),
-            const SizedBox(height: 10),
-            _ToolCard(
-              icon: Icons.local_fire_department,
-              color: AppTheme.savings,
-              title: 'No-spend streaks & zones',
-              subtitle: 'Track no-spend days, get spend-zone nudges',
-              onTap: () => launchExtension(context, 'com.example.no_spend'),
-            ),
-            const SizedBox(height: 10),
-            _ToolCard(
               icon: Icons.call_split,
               color: AppTheme.accent,
               title: 'Split receipts',
               subtitle: 'Split a bill and track who paid you back',
               onTap: () => Navigator.pushNamed(context, '/receipt-split'),
-            ),
-            const SizedBox(height: 10),
-            _ToolCard(
-              icon: Icons.compare_arrows,
-              color: AppTheme.accent,
-              title: 'What friends pay',
-              subtitle: 'Add prices and compare stores together',
-              onTap: () => launchExtension(context, 'com.example.price_compare'),
             ),
             if (data.kiddoMode) ...[
               const SizedBox(height: 10),
@@ -502,43 +456,6 @@ class _SavingsCard extends StatelessWidget {
   }
 }
 
-class _CommuteCard extends StatelessWidget {
-  final VoidCallback onTap;
-  const _CommuteCard({required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
-        child: Row(
-          children: [
-            Container(
-              width: 44, height: 44,
-              decoration: BoxDecoration(color: AppTheme.warning.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
-              child: const Icon(Icons.directions_car, color: AppTheme.warning),
-            ),
-            const SizedBox(width: 12),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Commute Cost', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
-                  SizedBox(height: 2),
-                  Text('Log trips · monthly cost & time', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _OfflinePacksCard extends StatelessWidget {
   final VoidCallback onTap;
   const _OfflinePacksCard({required this.onTap});
@@ -565,43 +482,6 @@ class _OfflinePacksCard extends StatelessWidget {
                   Text('Offline Map Packs', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
                   SizedBox(height: 2),
                   Text('Download tiles for offline exploring', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _AiCard extends StatelessWidget {
-  final VoidCallback onTap;
-  const _AiCard({required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
-        child: Row(
-          children: [
-            Container(
-              width: 44, height: 44,
-              decoration: BoxDecoration(color: AppTheme.accent.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
-              child: const Icon(Icons.smart_toy_outlined, color: AppTheme.accent),
-            ),
-            const SizedBox(width: 12),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Ask BuckMe', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
-                  SizedBox(height: 2),
-                  Text('Your AI savings coach', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
                 ],
               ),
             ),

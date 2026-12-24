@@ -293,15 +293,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     color: AppTheme.warning,
                     onTap: widget.onOpenBucks,
                   ),
-                  _buckTile(
-                    label: 'No-spend streak',
-                    value: '${noSpend.currentStreak} day'
-                        '${noSpend.currentStreak == 1 ? '' : 's'}',
-                    icon: Icons.event_available_outlined,
-                    color: AppTheme.accent,
-                    onTap: () =>
-                        launchExtension(context, 'com.example.no_spend'),
-                  ),
                   for (final ext in ExtensionManager.instance
                       .contributorsTo('profile.action'))
                     _buckTile(

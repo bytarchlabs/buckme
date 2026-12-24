@@ -289,23 +289,6 @@ class _FeedScreenState extends State<FeedScreen> {
             icon: const Icon(Icons.add_circle_outline_rounded,
                 color: AppTheme.textDark, size: 26),
           ),
-          IconButton(
-            onPressed: () async {
-              await Navigator.pushNamed(context, '/messages');
-              _bump();
-            },
-            tooltip: 'Messages',
-            icon: Builder(builder: (context) {
-              final unread = context.watch<AppData>().unreadMessages.length;
-              return Badge(
-                isLabelVisible: unread > 0,
-                label: Text('$unread'),
-                backgroundColor: AppTheme.primary,
-                child: const Icon(Icons.forum_outlined,
-                    color: AppTheme.textDark, size: 24),
-              );
-            }),
-          ),
           ListenableBuilder(
             listenable: TipStore.instance,
             builder: (context, _) {

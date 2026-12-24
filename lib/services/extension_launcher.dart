@@ -1,9 +1,8 @@
-// Opens an extension by id, treating uninstalled ones like the Marketplace.
-//
-// The social and money tools now live only as extensions, so the cards that
-// used to open host routes hand the user to the extension screen. When the
-// extension is not installed (or disabled), the Marketplace opens on its
-// official repo listing instead of a dead end.
+/// Opens an extension by id, treating uninstalled ones like the Marketplace.
+///
+/// Screens that live only as extensions have no native entry point any
+/// more, so nothing in the host links to them: the shell only renders what
+/// an installed extension itself declares (nav items, cards, actions).
 
 import 'package:flutter/material.dart';
 
