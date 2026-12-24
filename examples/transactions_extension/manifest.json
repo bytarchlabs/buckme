@@ -1,0 +1,10 @@
+{
+  "id": "com.example.transactions",
+  "name": "Transactions",
+  "version": "1.0.0",
+  "description": "Your full transaction ledger as an extension: every spend and income row with category and date, plus quick entry for a new transaction.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions"]
+}

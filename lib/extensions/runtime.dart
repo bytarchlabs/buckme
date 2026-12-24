@@ -74,6 +74,11 @@ double get hostCheckingBalance => buckmeHostCall($id, 'checkingBalance');
 double get hostSavingsBalance => buckmeHostCall($id, 'savingsBalance');
 List<Map<String, dynamic>> hostRecentTransactions({int limit = 20}) =>
     buckmeHostCall($id, 'recentTransactions', limit);
+Future<Map<String, dynamic>> hostAddTransaction(
+        {required String title,
+        required double amount,
+        String category = 'other'}) =>
+    buckmeHostCall($id, 'addTransaction', title, amount, category);
 void hostLog(String message) {
   buckmeHostCall($id, 'log', message);
 }
@@ -469,6 +474,17 @@ class ExtensionRuntime {
         final rawLimit = positional.length > 2 ? positional[2] : 20;
         final limit = rawLimit is num ? rawLimit.toInt() : 20;
         return api.recentTransactions(limit: limit);
+      case 'addTransaction':
+        final title = D4.getRequiredArg<String>(
+            positional, 2, 'title', 'hostAddTransaction');
+        final amount = positional.length > 3 && positional[3] is num
+            ? (positional[3] as num).toDouble()
+            : 0.0;
+        final category = positional.length > 4 && positional[4] is String
+            ? positional[4] as String
+            : 'other';
+        return () async =>
+            api.addTransaction(title: title, amount: amount, category: category);
       case 'log':
         api.log(
             D4.getRequiredArg<String>(positional, 2, 'message', 'hostLog'));

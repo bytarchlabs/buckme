@@ -462,6 +462,33 @@ Widget build(BuildContext context) {
           throwsA(isA<ExtensionPermissionException>()));
       final granted = buildApi({ExtensionPermission.transactions});
       expect(granted.recentTransactions(limit: 5), isEmpty);
+      expect(() => granted.addTransaction(title: 'x', amount: 1),
+          returnsNormally);
+    });
+
+    test('addTransaction writes the ledger with full fields', () async {
+      final granted = buildApi({ExtensionPermission.transactions});
+      final spend = await granted.addTransaction(
+          title: 'Groceries', amount: -12.5, category: 'food');
+      expect(spend['positive'], false);
+      expect(spend['amount'], 12.5);
+      expect(spend['category'], 'food');
+      expect(spend['timestamp'], isA<int>());
+      final income =
+          await granted.addTransaction(title: 'Gift', amount: 20);
+      expect(income['positive'], true);
+      // Recent rows now carry category, date and a timestamp.
+      final rows = granted.recentTransactions(limit: 5);
+      expect(rows, hasLength(2));
+      expect(rows.first['title'], 'Gift');
+      expect(rows.first['category'], 'other');
+      expect(rows.first['date'], isNotEmpty);
+      expect(rows.last['category'], 'food');
+      // Validation.
+      expect(() => granted.addTransaction(title: '  ', amount: 1),
+          throwsA(isA<ArgumentError>()));
+      expect(() => granted.addTransaction(title: 'x', amount: 0),
+          throwsA(isA<ArgumentError>()));
     });
 
     test('fetch rejects non-https and malformed URLs', () async {

@@ -19,6 +19,11 @@ double get hostCheckingBalance => throw UnimplementedError();
 double get hostSavingsBalance => throw UnimplementedError();
 List<Map<String, dynamic>> hostRecentTransactions({int limit = 20}) =>
     throw UnimplementedError();
+Future<Map<String, dynamic>> hostAddTransaction(
+        {required String title,
+        required double amount,
+        String category = 'other'}) =>
+    throw UnimplementedError();
 void hostLog(String message) => throw UnimplementedError();
 String hostJsonEncode(Object value) => throw UnimplementedError();
 dynamic hostJsonDecode(String source) => throw UnimplementedError();

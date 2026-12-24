@@ -26,6 +26,7 @@ import 'package:buckme_savings/models/no_spend.dart';
 import 'package:buckme_savings/models/price_entry.dart';
 import 'package:buckme_savings/models/sou_sou.dart';
 import 'package:buckme_savings/models/social.dart';
+import 'package:buckme_savings/models/transaction.dart';
 import 'package:buckme_savings/services/edge_chat_service.dart';
 import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
@@ -145,9 +146,52 @@ class ExtensionHostApi {
           'title': t.title,
           'amount': t.amount,
           'positive': t.positive,
-          'timestamp': t.timestamp,
+          'date': t.date,
+          'category': t.category,
+          'timestamp': t.timestamp ?? t.epochMs(),
         }
     ];
+  }
+
+  /// Adds a transaction to the ledger. A negative amount is a spend, a
+  /// positive one income; the sign decides `positive`, so an extension
+  /// cannot record a spend as income by mistake. Returns the stored row
+  /// (same shape as [recentTransactions]).
+  Future<Map<String, dynamic>> addTransaction({
+    required String title,
+    required double amount,
+    String category = 'other',
+  }) async {
+    grants.require(ExtensionPermission.transactions);
+    final clean = title.trim();
+    if (clean.isEmpty) throw ArgumentError('title must not be empty');
+    if (clean.length > 80) {
+      throw ArgumentError('title too long (max 80 chars)');
+    }
+    if (amount == 0) throw ArgumentError('amount must not be zero');
+    final now = DateTime.now();
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    final timestamp = now.millisecondsSinceEpoch;
+    final tx = Tx(
+      title: clean,
+      amount: amount.abs(),
+      date: '${months[now.month - 1]} ${now.day}',
+      positive: amount > 0,
+      category: category.trim().isEmpty ? 'other' : category.trim(),
+      timestamp: timestamp,
+    );
+    await AppData.instance.addTransaction(tx);
+    return {
+      'title': tx.title,
+      'amount': tx.amount,
+      'positive': tx.positive,
+      'date': tx.date,
+      'category': tx.category,
+      'timestamp': timestamp,
+    };
   }
 
   // ---- social (the community board) ----
