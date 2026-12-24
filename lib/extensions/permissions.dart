@@ -61,6 +61,9 @@ enum ExtensionPermission {
 
   /// Ask the circle for help and answer their requests (hostHelp*).
   help,
+
+  /// Arm and confirm safety check-in timers (hostSafety*).
+  safety,
 }
 
 extension ExtensionPermissionX on ExtensionPermission {
@@ -80,6 +83,7 @@ extension ExtensionPermissionX on ExtensionPermission {
         ExtensionPermission.tips => 'tips',
         ExtensionPermission.receipts => 'receipts',
         ExtensionPermission.help => 'help',
+        ExtensionPermission.safety => 'safety',
       };
 
   /// What the user is told this permission means.
@@ -109,6 +113,8 @@ extension ExtensionPermissionX on ExtensionPermission {
           'See your scanned receipts and split them with friends',
         ExtensionPermission.help =>
           'Ask friends for help and answer their requests',
+        ExtensionPermission.safety =>
+          'Start safety timers and alert the friends you pick',
       };
 }
 

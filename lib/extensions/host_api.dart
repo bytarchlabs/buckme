@@ -2577,6 +2577,82 @@ class ExtensionHostApi {
     }
   }
 
+  // ---- safety check-ins ----
+  //
+  // A timer armed before heading out: if it is not confirmed in time, the
+  // chosen friends get a heads-up over the peer network. It is not an
+  // emergency service. Only with the `safety` permission.
+
+  /// Check-ins, newest first: `id`, `createdAt`, `dueAt`, `msLeft`,
+  /// `leftLabel`, `contacts` (peer ids), `contactCount`, `status` (armed,
+  /// safe, expired), `note`, `confirmedAt`, `expiredAt`, `armed`, `safe`.
+  List<Map<String, dynamic>> safetyCheckIns() {
+    grants.require(ExtensionPermission.safety);
+    return [
+      for (final c in FriendService.instance.safetyCheckInsNow)
+        {
+          'id': c.id,
+          'createdAt': c.createdAt,
+          'dueAt': c.dueAt,
+          'msLeft': c.msLeft,
+          'leftLabel': c.leftLabel,
+          'contacts': c.contacts,
+          'contactCount': c.contacts.length,
+          'status': c.status.name,
+          'note': c.note,
+          'confirmedAt': c.confirmedAt,
+          'expiredAt': c.expiredAt,
+          'armed': c.isArmed,
+          'safe': c.isSafe,
+        }
+    ];
+  }
+
+  /// Arms a timer that alerts [contactPeerIds] if it is not confirmed
+  /// within [minutes]. Returns the new check-in (same shape as
+  /// [safetyCheckIns]) or null when nobody was picked.
+  Future<Map<String, dynamic>?> armSafety({
+    required int minutes,
+    required List<String> contactPeerIds,
+    String note = '',
+  }) async {
+    grants.require(ExtensionPermission.safety);
+    final checkIn = await FriendService.instance.armSafetyCheckIn(
+      duration: Duration(minutes: minutes < 5 ? 5 : minutes),
+      contacts: contactPeerIds,
+      note: note,
+    );
+    if (checkIn == null) return null;
+    return {
+      'id': checkIn.id,
+      'createdAt': checkIn.createdAt,
+      'dueAt': checkIn.dueAt,
+      'msLeft': checkIn.msLeft,
+      'leftLabel': checkIn.leftLabel,
+      'contacts': checkIn.contacts,
+      'contactCount': checkIn.contacts.length,
+      'status': checkIn.status.name,
+      'note': checkIn.note,
+      'confirmedAt': checkIn.confirmedAt,
+      'expiredAt': checkIn.expiredAt,
+      'armed': checkIn.isArmed,
+      'safe': checkIn.isSafe,
+    };
+  }
+
+  /// Confirms I am safe, telling the contacts. False when the timer already
+  /// expired.
+  Future<bool> confirmSafety(String id) {
+    grants.require(ExtensionPermission.safety);
+    return FriendService.instance.confirmSafety(id.trim());
+  }
+
+  /// Removes a finished check-in from my list.
+  Future<void> clearSafety(String id) async {
+    grants.require(ExtensionPermission.safety);
+    await FriendService.instance.clearSafety(id.trim());
+  }
+
   // ---- navigation ----
   //
   // Extensions cannot push arbitrary routes: only the allowlist below is

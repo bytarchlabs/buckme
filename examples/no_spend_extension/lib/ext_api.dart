@@ -320,3 +320,12 @@ Future<bool> hostOfferHelp(String id) => throw UnimplementedError();
 Future<bool> hostCompleteHelp(String id) => throw UnimplementedError();
 Future<bool> hostReopenHelp(String id) => throw UnimplementedError();
 Future<void> hostRemoveHelp(String id) => throw UnimplementedError();
+List<Map<String, dynamic>> hostSafetyCheckIns() =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>?> hostArmSafety(
+        {required int minutes,
+        required List<String> contactPeerIds,
+        String note = ''}) =>
+    throw UnimplementedError();
+Future<bool> hostConfirmSafety(String id) => throw UnimplementedError();
+Future<void> hostClearSafety(String id) => throw UnimplementedError();

@@ -1,19 +1,36 @@
-import 'dart:async';
+// Safety check-in, rebuilt as an extension.
+//
+// This UI was formerly the app's built-in Safety screen and now lives only
+// here, in interpreted Dart, wired to the real check-in system through the
+// host's `safety` surface: check-ins via `hostSafetyCheckIns`, arming with
+// `hostArmSafety` (using the same split-friendly friend list), confirming
+// with `hostConfirmSafety` and clearing with `hostClearSafety`. If a timer
+// expires unconfirmed, the chosen friends still get the heads-up on their
+// own phone over the peer network.
+//
+// AppTheme is not bridged, so the app colors are inlined as constants.
 
 import 'package:flutter/material.dart';
 
-import 'package:buckme_savings/data/app_data.dart';
-import 'package:buckme_savings/models/safety_check_in.dart';
-import 'package:buckme_savings/services/friend_service.dart';
-import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/widgets/app_toast.dart';
+import 'ext_api.dart';
 
-/// Safety check-ins: arm a timer before heading out, pick trusted friends,
-/// and confirm you are safe before it runs out. If the timer expires
-/// unconfirmed, the friends on the list get a heads-up on their own phone.
-///
-/// This is not an emergency service: the alert only travels over the peer
-/// network, so it needs connectivity and is best-effort. The screen says so.
+void main() {}
+
+Widget build(BuildContext context) => const SafetyScreen();
+
+// The app's theme colors (lib/theme/app_theme.dart), inlined. AppTheme is
+// not available to extensions.
+const Color kPrimary = Color(0xFF9333EA);
+const Color kBg = Color(0xFF000000);
+const Color kCard = Color(0xFF1A1025);
+const Color kTextDark = Color(0xFFF2F2F7);
+const Color kTextMuted = Color(0xFF98989D);
+const Color kSavings = Color(0xFF34C759);
+const Color kDanger = Color(0xFFE53935);
+
+const int kMaxContacts = 8;
+const int kMaxNoteLength = 120;
+
 class SafetyScreen extends StatefulWidget {
   const SafetyScreen({super.key});
 
@@ -22,32 +39,32 @@ class SafetyScreen extends StatefulWidget {
 }
 
 class _SafetyScreenState extends State<SafetyScreen> {
-  List<SafetyCheckIn> _checkIns = [];
-  StreamSubscription<List<SafetyCheckIn>>? _sub;
+  List<Map<String, dynamic>> _checkIns = [];
 
   @override
   void initState() {
     super.initState();
-    _checkIns = FriendService.instance.safetyCheckInsNow;
-    _sub = FriendService.instance.safetyUpdates.listen((list) {
-      if (mounted) setState(() => _checkIns = list);
-    });
+    _reload();
   }
 
-  @override
-  void dispose() {
-    _sub?.cancel();
-    super.dispose();
+  void _reload() {
+    try {
+      final checkIns = hostSafetyCheckIns();
+      if (!mounted) return;
+      setState(() => _checkIns = checkIns);
+    } catch (_) {}
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _arm() async {
-    final friends = AppData.instance.friends
-        .where((f) => !f.pending && f.peerId.trim().isNotEmpty)
-        .toList();
+    final friends = hostSplitFriends();
     if (friends.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text(
-              'Add friends first: they are the ones who get the heads-up.')));
+      _toast('Add friends first: they are the ones who get the heads-up.');
       return;
     }
     final selected = <String>{};
@@ -57,7 +74,7 @@ class _SafetyScreenState extends State<SafetyScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: AppTheme.card,
+          backgroundColor: kCard,
           title: const Text('Safety check-in',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
@@ -69,12 +86,12 @@ class _SafetyScreenState extends State<SafetyScreen> {
                   'Pick who to alert if you do not confirm in time. The '
                   'heads-up goes over the peer network, so it needs '
                   'connectivity and is best-effort.',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
+                  style: TextStyle(color: kTextMuted, fontSize: 11.5),
                 ),
                 const SizedBox(height: 12),
-                Text('Confirm within',
+                const Text('Confirm within',
                     style: TextStyle(
-                        color: AppTheme.textDark,
+                        color: kTextDark,
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700)),
                 Wrap(
@@ -84,12 +101,11 @@ class _SafetyScreenState extends State<SafetyScreen> {
                       ChoiceChip(
                         label: Text(m < 60 ? '$m min' : '${m ~/ 60} h'),
                         selected: minutes == m,
-                        selectedColor: AppTheme.primary,
-                        backgroundColor: AppTheme.bg,
+                        selectedColor: kPrimary,
+                        backgroundColor: kBg,
                         labelStyle: TextStyle(
-                            color: minutes == m
-                                ? Colors.white
-                                : AppTheme.textMuted,
+                            color:
+                                minutes == m ? Colors.white : kTextMuted,
                             fontSize: 12),
                         onSelected: (_) => setLocal(() => minutes = m),
                       ),
@@ -98,7 +114,7 @@ class _SafetyScreenState extends State<SafetyScreen> {
                 const SizedBox(height: 8),
                 TextField(
                   controller: note,
-                  maxLength: SafetyCheckIn.maxNoteLength,
+                  maxLength: kMaxNoteLength,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: const InputDecoration(
                     labelText: 'Where are you going? (optional)',
@@ -107,9 +123,9 @@ class _SafetyScreenState extends State<SafetyScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                Text('Alert if I don\'t confirm',
+                const Text('Alert if I don\'t confirm',
                     style: TextStyle(
-                        color: AppTheme.textDark,
+                        color: kTextDark,
                         fontSize: 12.5,
                         fontWeight: FontWeight.w700)),
                 ConstrainedBox(
@@ -121,21 +137,21 @@ class _SafetyScreenState extends State<SafetyScreen> {
                         CheckboxListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
-                          activeColor: AppTheme.primary,
-                          value: selected.contains(f.peerId),
-                          title: Text(f.displayName,
+                          activeColor: kPrimary,
+                          value: selected.contains(f['peerId']),
+                          title: Text(f['label'] as String? ?? 'Friend',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                  color: AppTheme.textDark, fontSize: 13)),
+                                  color: kTextDark, fontSize: 13)),
                           onChanged: (on) => setLocal(() {
+                            final id = f['peerId'] as String? ?? '';
                             if (on == true) {
-                              if (selected.length <
-                                  SafetyCheckIn.maxContacts) {
-                                selected.add(f.peerId);
+                              if (selected.length < kMaxContacts) {
+                                selected.add(id);
                               }
                             } else {
-                              selected.remove(f.peerId);
+                              selected.remove(id);
                             }
                           }),
                         ),
@@ -147,63 +163,64 @@ class _SafetyScreenState extends State<SafetyScreen> {
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
             FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
-              child: const Text('Start timer'),
-            ),
+                onPressed: () => Navigator.pop(ctx, true),
+                style: FilledButton.styleFrom(backgroundColor: kPrimary),
+                child: const Text('Start timer')),
           ],
         ),
       ),
     );
     final n = note.text.trim();
     note.dispose();
-    if (ok != true || !mounted) return;
+    if (ok != true) return;
     if (selected.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Pick at least one friend to alert.')));
+      _toast('Pick at least one friend to alert.');
       return;
     }
-    await FriendService.instance.armSafetyCheckIn(
-      duration: Duration(minutes: minutes),
-      contacts: selected,
-      note: n,
-    );
-    if (mounted) AppToast.success(context, 'Timer started');
+    Map<String, dynamic>? checkIn;
+    try {
+      checkIn = await hostArmSafety(
+          minutes: minutes, contactPeerIds: selected.toList(), note: n);
+    } catch (_) {}
+    _reload();
+    if (checkIn != null) _toast('Timer started');
   }
 
-  Future<void> _confirm(SafetyCheckIn c) async {
-    final ok = await FriendService.instance.confirmSafety(c.id);
-    if (mounted) {
-      AppToast.success(
-          context, ok ? 'Your friends have been told you\'re safe' : 'Too late');
-    }
+  Future<void> _confirm(Map<String, dynamic> c) async {
+    var ok = false;
+    try {
+      ok = await hostConfirmSafety(c['id'] as String);
+    } catch (_) {}
+    _reload();
+    _toast(ok ? 'Your friends have been told you\'re safe' : 'Too late');
   }
 
   @override
   Widget build(BuildContext context) {
-    final armed = _checkIns.where((c) => c.isArmed).toList();
-    final past = _checkIns.where((c) => !c.isArmed).toList();
+    final armed =
+        _checkIns.where((c) => c['armed'] == true).toList();
+    final past =
+        _checkIns.where((c) => c['armed'] != true).toList();
     return Scaffold(
-      backgroundColor: AppTheme.bg,
+      backgroundColor: kBg,
       appBar: AppBar(
-        backgroundColor: AppTheme.bg,
+        backgroundColor: kBg,
         elevation: 0,
         scrolledUnderElevation: 0,
-        foregroundColor: AppTheme.textDark,
+        foregroundColor: kTextDark,
         title: const Text('Safety check-in',
             style: TextStyle(
-                color: AppTheme.textDark,
+                color: kTextDark,
                 fontSize: 18,
                 fontWeight: FontWeight.w800)),
       ),
       floatingActionButton: armed.isEmpty
           ? FloatingActionButton.extended(
               onPressed: _arm,
-              backgroundColor: AppTheme.primary,
+              backgroundColor: kPrimary,
               foregroundColor: Colors.white,
               icon: const Icon(Icons.timer_outlined, size: 20),
               label: const Text('Start a timer'),
@@ -216,17 +233,18 @@ class _SafetyScreenState extends State<SafetyScreen> {
             : ListView(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
                 children: [
-                  for (final c in armed) _ArmedCard(checkIn: c, onConfirm: () => _confirm(c)),
+                  for (final c in armed)
+                    _armedCard(c),
                   if (past.isNotEmpty) ...[
                     const Padding(
                       padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
                       child: Text('Earlier',
                           style: TextStyle(
-                              color: AppTheme.textMuted,
+                              color: kTextMuted,
                               fontSize: 12,
                               fontWeight: FontWeight.w700)),
                     ),
-                    for (final c in past) _PastCard(checkIn: c),
+                    for (final c in past) _pastCard(c),
                   ],
                 ],
               ),
@@ -242,11 +260,11 @@ class _SafetyScreenState extends State<SafetyScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(Icons.health_and_safety_outlined,
-                color: AppTheme.textMuted, size: 48),
+                color: kTextMuted, size: 48),
             const SizedBox(height: 12),
             const Text('Get home safe',
                 style: TextStyle(
-                    color: AppTheme.textDark,
+                    color: kTextDark,
                     fontSize: 16,
                     fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
@@ -256,32 +274,26 @@ class _SafetyScreenState extends State<SafetyScreen> {
               'don\'t.\n\nBest-effort over the peer network: not an '
               'emergency service.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              style: TextStyle(color: kTextMuted, fontSize: 12),
             ),
           ],
         ),
       ),
     );
   }
-}
 
-class _ArmedCard extends StatelessWidget {
-  const _ArmedCard({required this.checkIn, required this.onConfirm});
-
-  final SafetyCheckIn checkIn;
-  final VoidCallback onConfirm;
-
-  @override
-  Widget build(BuildContext context) {
-    final urgent = checkIn.msLeft < 300000;
+  Widget _armedCard(Map<String, dynamic> c) {
+    final urgent = ((c['msLeft'] as int?) ?? 0) < 300000;
+    final note = c['note'] as String? ?? '';
+    final count = c['contactCount'] as int? ?? 0;
     return Card(
-      color: AppTheme.card.withValues(alpha: 0.95),
+      color: kCard.withValues(alpha: 0.95),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
             color: urgent
                 ? Colors.red.withValues(alpha: 0.6)
-                : AppTheme.primary.withValues(alpha: 0.5),
+                : kPrimary.withValues(alpha: 0.5),
             width: 1.5),
       ),
       child: Padding(
@@ -289,33 +301,32 @@ class _ArmedCard extends StatelessWidget {
         child: Column(
           children: [
             Icon(Icons.timer_outlined,
-                size: 30,
-                color: urgent ? Colors.red : AppTheme.primary),
+                size: 30, color: urgent ? Colors.red : kPrimary),
             const SizedBox(height: 8),
             Text(
-              checkIn.leftLabel,
+              c['leftLabel'] as String? ?? '',
               style: TextStyle(
-                  color: urgent ? Colors.red : AppTheme.textDark,
+                  color: urgent ? Colors.red : kTextDark,
                   fontSize: 24,
                   fontWeight: FontWeight.w800),
             ),
-            if (checkIn.note.isNotEmpty) ...[
+            if (note.isNotEmpty) ...[
               const SizedBox(height: 4),
-              Text(checkIn.note,
+              Text(note,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      color: AppTheme.textMuted, fontSize: 12)),
+                  style:
+                      const TextStyle(color: kTextMuted, fontSize: 12)),
             ],
             const SizedBox(height: 4),
             Text(
-              'Alerting ${checkIn.contacts.length} friend${checkIn.contacts.length == 1 ? '' : 's'} if not confirmed',
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              'Alerting $count friend${count == 1 ? '' : 's'} if not confirmed',
+              style: const TextStyle(color: kTextMuted, fontSize: 11),
             ),
             const SizedBox(height: 12),
             FilledButton.icon(
-              onPressed: onConfirm,
+              onPressed: () => _confirm(c),
               style: FilledButton.styleFrom(
-                  backgroundColor: AppTheme.savings,
+                  backgroundColor: kSavings,
                   foregroundColor: Colors.white),
               icon: const Icon(Icons.check_rounded, size: 18),
               label: const Text('I\'m safe'),
@@ -325,44 +336,43 @@ class _ArmedCard extends StatelessWidget {
       ),
     );
   }
-}
 
-class _PastCard extends StatelessWidget {
-  const _PastCard({required this.checkIn});
-
-  final SafetyCheckIn checkIn;
-
-  @override
-  Widget build(BuildContext context) {
-    final safe = checkIn.isSafe;
+  Widget _pastCard(Map<String, dynamic> c) {
+    final safe = c['safe'] == true;
+    final note = c['note'] as String? ?? '';
     return Card(
-      color: AppTheme.card.withValues(alpha: 0.5),
+      color: kCard.withValues(alpha: 0.5),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       child: ListTile(
         leading: Icon(
-          safe ? Icons.check_circle_outline_rounded : Icons.warning_amber_rounded,
-          color: safe ? AppTheme.savings : Colors.red,
+          safe
+              ? Icons.check_circle_outline_rounded
+              : Icons.warning_amber_rounded,
+          color: safe ? kSavings : Colors.red,
           size: 20,
         ),
         title: Text(
           safe ? 'Confirmed safe' : 'Timer expired · friends alerted',
           style: TextStyle(
-              color: AppTheme.textDark.withValues(alpha: 0.7),
+              color: kTextDark.withValues(alpha: 0.7),
               fontSize: 13,
               fontWeight: FontWeight.w600),
         ),
-        subtitle: checkIn.note.isEmpty
+        subtitle: note.isEmpty
             ? null
-            : Text(checkIn.note,
+            : Text(note,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style:
-                    const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+                style: const TextStyle(color: kTextMuted, fontSize: 11)),
         trailing: IconButton(
           icon: const Icon(Icons.close_rounded,
-              size: 16, color: AppTheme.textMuted),
-          onPressed: () =>
-              FriendService.instance.clearSafety(checkIn.id),
+              size: 16, color: kTextMuted),
+          onPressed: () async {
+            try {
+              await hostClearSafety(c['id'] as String);
+            } catch (_) {}
+            _reload();
+          },
         ),
       ),
     );

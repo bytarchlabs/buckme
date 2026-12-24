@@ -1,0 +1,10 @@
+{
+  "id": "com.example.safety",
+  "name": "Safety check-in",
+  "version": "1.0.0",
+  "description": "Arm a timer before heading out, confirm you are safe, and let the friends you pick get a heads-up if it runs out, as an extension over the peer network.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["safety"]
+}

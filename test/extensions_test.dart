@@ -991,6 +991,17 @@ Widget build(BuildContext context) {
       await granted.clearTips();
     });
 
+    test('safety check-ins arm and confirm with the safety grant', () async {
+      final api = buildApi({});
+      expect(() => api.safetyCheckIns(),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.safety});
+      expect(granted.safetyCheckIns(), isEmpty);
+      expect(await granted.armSafety(minutes: 30, contactPeerIds: []),
+          isNull);
+      await granted.clearSafety('nope');
+    });
+
     test('help requests post and answer with the help grant', () async {
       final api = buildApi({});
       expect(() => api.helpRequests(),

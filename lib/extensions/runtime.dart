@@ -421,6 +421,17 @@ Future<bool> hostCompleteHelp(String id) =>
 Future<bool> hostReopenHelp(String id) => buckmeHostCall($id, 'reopenHelp', id);
 Future<void> hostRemoveHelp(String id) =>
     buckmeHostCall($id, 'removeHelp', id);
+List<Map<String, dynamic>> hostSafetyCheckIns() =>
+    buckmeHostCall($id, 'safetyCheckIns');
+Future<Map<String, dynamic>?> hostArmSafety(
+        {required int minutes,
+        required List<String> contactPeerIds,
+        String note = ''}) =>
+    buckmeHostCall($id, 'armSafety', minutes, contactPeerIds, note);
+Future<bool> hostConfirmSafety(String id) =>
+    buckmeHostCall($id, 'confirmSafety', id);
+Future<void> hostClearSafety(String id) =>
+    buckmeHostCall($id, 'clearSafety', id);
 ''';
 }
 
@@ -1388,6 +1399,32 @@ class ExtensionRuntime {
         return () async {
           await api.removeHelp(D4.getRequiredArg<String>(
               positional, 2, 'id', 'hostRemoveHelp'));
+          return null;
+        }();
+      case 'safetyCheckIns':
+        return api.safetyCheckIns();
+      case 'armSafety':
+        final minutes = positional.length > 2 && positional[2] is num
+            ? (positional[2] as num).toInt()
+            : 30;
+        final contacts = positional.length > 3 && positional[3] is List
+            ? [
+                for (final e in positional[3] as List)
+                  if (e is String) e
+              ]
+            : <String>[];
+        final note = positional.length > 4 && positional[4] is String
+            ? positional[4] as String
+            : '';
+        return () async => api.armSafety(
+            minutes: minutes, contactPeerIds: contacts, note: note);
+      case 'confirmSafety':
+        return () async => api.confirmSafety(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostConfirmSafety'));
+      case 'clearSafety':
+        return () async {
+          await api.clearSafety(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostClearSafety'));
           return null;
         }();
       default:
