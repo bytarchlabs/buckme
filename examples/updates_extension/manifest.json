@@ -1,0 +1,10 @@
+{
+  "id": "com.example.updates",
+  "name": "Software updates",
+  "version": "1.0.0",
+  "description": "The in-app updater as an extension: see the installed version, check for the latest public release, read its notes and download & install it.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["updates"]
+}

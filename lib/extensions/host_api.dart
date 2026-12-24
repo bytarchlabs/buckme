@@ -33,6 +33,7 @@ import 'package:buckme_savings/models/receipt_split.dart';
 import 'package:buckme_savings/models/sou_sou.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/transaction.dart';
+import 'package:buckme_savings/services/bus_reminder_service.dart';
 import 'package:buckme_savings/services/edge_chat_service.dart';
 import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
@@ -44,6 +45,7 @@ import 'package:buckme_savings/services/receipt_store.dart';
 import 'package:buckme_savings/services/story_service.dart';
 import 'package:buckme_savings/services/tip_service.dart';
 import 'package:buckme_savings/services/tip_store.dart';
+import 'package:buckme_savings/services/update_service.dart';
 import 'package:geolocator/geolocator.dart';
 
 /// One extension's view of the host. All calls are permission-checked and
@@ -2697,6 +2699,112 @@ class ExtensionHostApi {
   Future<void> clearSafety(String id) async {
     grants.require(ExtensionPermission.safety);
     await FriendService.instance.clearSafety(id.trim());
+  }
+
+  // ---- bus reminders ----
+  //
+  // The scheduled "your bus is leaving" notifications. Reading and
+  // cancelling them only; scheduling happens when the user taps Remind me on
+  // a bus. Only with the `reminders` permission.
+
+  /// Upcoming bus reminders, soonest first: `id`, `company`, `route`,
+  /// `stopName`, `departureTime`, `destination`, `distanceMeters`,
+  /// `distanceLabel`, `timeLabel`, `notifyLabel`, `notifyAt` (ms),
+  /// `departureAt` (ms).
+  Future<List<Map<String, dynamic>>> busReminders() async {
+    grants.require(ExtensionPermission.reminders);
+    final items = await BusReminderService.instance.upcoming();
+    return [
+      for (final r in items)
+        {
+          'id': r.id,
+          'company': r.company,
+          'route': r.route,
+          'stopName': r.stopName,
+          'departureTime': r.departureTime,
+          'destination': r.destination,
+          'distanceMeters': r.distanceMeters,
+          'distanceLabel': r.distanceLabel,
+          'timeLabel': r.timeLabel,
+          'notifyLabel': r.notifyLabel,
+          'notifyAt': r.notifyAt.millisecondsSinceEpoch,
+          'departureAt': r.departureAt.millisecondsSinceEpoch,
+        }
+    ];
+  }
+
+  /// Cancels one bus reminder.
+  Future<void> cancelBusReminder(int id) async {
+    grants.require(ExtensionPermission.reminders);
+    await BusReminderService.instance.cancel(id);
+  }
+
+  /// Cancels every bus reminder.
+  Future<void> cancelAllBusReminders() async {
+    grants.require(ExtensionPermission.reminders);
+    await BusReminderService.instance.cancelAll();
+  }
+
+  // ---- app updates ----
+  //
+  // The in-app updater: which version is installed, the latest public release
+  // and downloading + handing the APK to Android's installer. Only with the
+  // `updates` permission.
+
+  /// The installed version: `version`, `buildNumber`, `appName`.
+  Future<Map<String, dynamic>> installedVersion() async {
+    grants.require(ExtensionPermission.updates);
+    final info = await UpdateService.instance.info;
+    return {
+      'version': info.version,
+      'buildNumber': info.buildNumber,
+      'appName': info.appName,
+    };
+  }
+
+  /// The latest public release, or null when the app is up to date (or the
+  /// check failed): `version`, `tag`, `apkUrl`, `notes`, `publishedAt` (ms),
+  /// `pageUrl`.
+  Future<Map<String, dynamic>?> latestUpdate() async {
+    grants.require(ExtensionPermission.updates);
+    final update = await UpdateService.instance.checkLatest();
+    if (update == null) return null;
+    return {
+      'version': update.version,
+      'tag': update.tag,
+      'apkUrl': update.apkUrl,
+      'notes': update.notes,
+      'publishedAt': update.publishedAt?.millisecondsSinceEpoch,
+      'pageUrl': update.pageUrl,
+    };
+  }
+
+  /// Downloads the newest update APK and returns its path.
+  Future<String> downloadUpdate() async {
+    grants.require(ExtensionPermission.updates);
+    final update = await UpdateService.instance.checkLatest();
+    if (update == null) throw StateError('No newer release is available');
+    return UpdateService.instance.download(update);
+  }
+
+  /// Whether Android lets this app install packages right now.
+  Future<bool> canInstallUpdate() async {
+    grants.require(ExtensionPermission.updates);
+    return UpdateService.instance.canInstall();
+  }
+
+  /// Opens the "install unknown apps" settings page for this app.
+  Future<void> openUpdateSettings() async {
+    grants.require(ExtensionPermission.updates);
+    await UpdateService.instance.openInstallSettings();
+  }
+
+  /// Hands a downloaded APK to Android's installer.
+  Future<void> installUpdate(String path) async {
+    grants.require(ExtensionPermission.updates);
+    final clean = path.trim();
+    if (clean.isEmpty) throw ArgumentError('path must not be empty');
+    await UpdateService.instance.install(clean);
   }
 
   // ---- navigation ----

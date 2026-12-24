@@ -1015,6 +1015,22 @@ Widget build(BuildContext context) {
           throwsA(isA<StateError>()));
     });
 
+    test('bus reminders and updates with their grants', () async {
+      final api = buildApi({});
+      expect(() => api.busReminders(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.installedVersion(),
+          throwsA(isA<ExtensionPermissionException>()));
+      final rem = buildApi({ExtensionPermission.reminders});
+      expect(await rem.busReminders(), isEmpty);
+      await rem.cancelAllBusReminders();
+      final upd = buildApi({ExtensionPermission.updates});
+      final info = await upd.installedVersion();
+      expect(info['version'], isA<String>());
+      expect(await upd.canInstallUpdate(), isA<bool>());
+      expect(() => upd.installUpdate(' '), throwsA(isA<ArgumentError>()));
+    });
+
     test('safety check-ins arm and confirm with the safety grant', () async {
       final api = buildApi({});
       expect(() => api.safetyCheckIns(),

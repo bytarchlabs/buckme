@@ -26,8 +26,6 @@ import 'package:buckme_savings/screens/atm_screen.dart';
 import 'package:buckme_savings/screens/settings_screen.dart';
 import 'package:buckme_savings/screens/scan_receipt_screen.dart';
 import 'package:buckme_savings/screens/backup_screen.dart';
-import 'package:buckme_savings/screens/reminders_screen.dart';
-import 'package:buckme_savings/screens/updates_screen.dart';
 import 'package:buckme_savings/screens/kiddo_screen.dart';
 import 'package:buckme_savings/screens/model_management_screen.dart';
 import 'package:buckme_savings/screens/chat_model_screen.dart';
@@ -241,12 +239,6 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/backup':
             page = const BackupScreen();
-            break;
-          case '/reminders':
-            page = const RemindersScreen();
-            break;
-          case '/updates':
-            page = const UpdatesScreen();
             break;
           case '/kiddo':
             page = const KiddoScreen();

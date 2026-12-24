@@ -1,13 +1,33 @@
+// Software updates, rebuilt as an extension.
+//
+// This UI was formerly the app's built-in Updates screen and now lives only
+// here, in interpreted Dart, wired to the real updater through the host's
+// `updates` surface: the installed version via `hostInstalledVersion`, the
+// latest release via `hostLatestUpdate`, and downloading + installing with
+// `hostDownloadUpdate`, `hostCanInstallUpdate`, `hostOpenUpdateSettings`
+// and `hostInstallUpdate`. Android's installer still does the actual
+// install; this screen just drives it.
+//
+// AppTheme is not bridged, so the app colors are inlined as constants.
+
 import 'package:flutter/material.dart';
-import 'package:package_info_plus/package_info_plus.dart';
-import 'package:url_launcher/url_launcher.dart';
 
-import 'package:buckme_savings/services/update_service.dart';
-import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/widgets/app_toast.dart';
+import 'ext_api.dart';
 
-/// In-app release page: shows the installed version, the latest public
-/// release and lets the user install it.
+void main() {}
+
+Widget build(BuildContext context) => const UpdatesScreen();
+
+// The app's theme colors (lib/theme/app_theme.dart), inlined. AppTheme is
+// not available to extensions.
+const Color kPrimary = Color(0xFF9333EA);
+const Color kBg = Color(0xFF000000);
+const Color kCard = Color(0xFF1A1025);
+const Color kTextDark = Color(0xFFF2F2F7);
+const Color kTextMuted = Color(0xFF98989D);
+const Color kSavings = Color(0xFF34C759);
+const Color kDanger = Color(0xFFFF5252);
+
 class UpdatesScreen extends StatefulWidget {
   const UpdatesScreen({super.key});
 
@@ -16,11 +36,10 @@ class UpdatesScreen extends StatefulWidget {
 }
 
 class _UpdatesScreenState extends State<UpdatesScreen> {
-  PackageInfo? _info;
-  AppUpdate? _update;
+  Map<String, dynamic>? _info;
+  Map<String, dynamic>? _update;
   bool _checking = true;
   bool _installing = false;
-  double _progress = 0;
   String? _error;
 
   @override
@@ -34,8 +53,12 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
       _checking = true;
       _error = null;
     });
-    final info = await UpdateService.instance.info;
-    final update = await UpdateService.instance.checkLatest();
+    Map<String, dynamic>? info;
+    Map<String, dynamic>? update;
+    try {
+      info = await hostInstalledVersion();
+      update = await hostLatestUpdate();
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _info = info;
@@ -45,28 +68,21 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
   }
 
   Future<void> _install() async {
-    final update = _update;
-    if (update == null) return;
+    if (_update == null) return;
     setState(() {
       _installing = true;
-      _progress = 0;
+      _error = null;
     });
     try {
-      final path = await UpdateService.instance.download(
-        update,
-        onProgress: (received, total) {
-          if (!mounted) return;
-          setState(() => _progress = total > 0 ? received / total : 0);
-        },
-      );
-      if (!await UpdateService.instance.canInstall()) {
+      final path = await hostDownloadUpdate();
+      if (!await hostCanInstallUpdate()) {
         if (!mounted) return;
         setState(() => _installing = false);
-        AppToast.warning(context, 'Enable "install unknown apps" to update');
-        await UpdateService.instance.openInstallSettings();
+        _toast('Enable "install unknown apps" to update');
+        await hostOpenUpdateSettings();
         return;
       }
-      await UpdateService.instance.install(path);
+      await hostInstallUpdate(path);
       if (mounted) setState(() => _installing = false);
     } catch (_) {
       if (!mounted) return;
@@ -77,47 +93,54 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
     }
   }
 
-  Future<void> _openReleases() async {
-    final uri = Uri.parse(UpdateService.releasesPage);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppTheme.bg,
+      backgroundColor: kBg,
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _buildHeader(),
+            _header(),
             Expanded(
               child: _checking
-                  ? const Center(child: CircularProgressIndicator(color: AppTheme.primary))
+                  ? const Center(
+                      child: CircularProgressIndicator(color: kPrimary))
                   : ListView(
                       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                       children: [
-                        _buildCurrentCard(),
-                        const SizedBox(height: 14),
-                        if (_error != null) _buildError(),
-                        if (_update == null)
-                          _buildUpToDate()
-                        else
-                          _buildUpdateCard(),
-                        const SizedBox(height: 16),
-                        OutlinedButton.icon(
-                          onPressed: _openReleases,
-                          icon: const Icon(Icons.open_in_new, size: 18),
-                          label: const Text('View all releases on GitHub'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppTheme.primary,
-                            side: const BorderSide(color: Color(0x33FFFFFF)),
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          ),
+                        _card(
+                          icon: Icons.phone_android,
+                          color: kPrimary,
+                          title: 'Installed version',
+                          subtitle:
+                              'v${_info?['version'] ?? '—'}  ·  build ${_info?['buildNumber'] ?? '—'}',
                         ),
+                        const SizedBox(height: 14),
+                        if (_error != null)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: Text(_error!,
+                                style: const TextStyle(
+                                    color: kDanger, fontSize: 13)),
+                          ),
+                        if (_update == null)
+                          _card(
+                            icon: Icons.check_circle_outline,
+                            color: kSavings,
+                            title: 'You are up to date',
+                            subtitle:
+                                'No newer public release is available right now.',
+                          )
+                        else
+                          _updateCard(_update!),
+                        const SizedBox(height: 16),
                       ],
                     ),
             ),
@@ -127,11 +150,11 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
     );
   }
 
-  Widget _buildHeader() {
+  Widget _header() {
     return Container(
       padding: const EdgeInsets.fromLTRB(4, 6, 12, 12),
       decoration: const BoxDecoration(
-        color: AppTheme.bg,
+        color: kBg,
         border: Border(bottom: BorderSide(color: Color(0x14FFFFFF))),
       ),
       child: Row(
@@ -139,7 +162,8 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
           IconButton(
             onPressed: () => Navigator.pop(context),
             tooltip: 'Back',
-            icon: const Icon(Icons.arrow_back_ios_new, color: AppTheme.textDark, size: 20),
+            icon: const Icon(Icons.arrow_back_ios_new,
+                color: kTextDark, size: 20),
           ),
           const SizedBox(width: 2),
           const Expanded(
@@ -147,54 +171,33 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Software updates',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: AppTheme.textDark)),
-                Text('BuckMe releases', style: TextStyle(fontSize: 12, color: AppTheme.textMuted)),
+                    style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: kTextDark)),
+                Text('BuckMe releases',
+                    style: TextStyle(fontSize: 12, color: kTextMuted)),
               ],
             ),
           ),
           IconButton(
             onPressed: _checking ? null : _load,
             tooltip: 'Check again',
-            icon: const Icon(Icons.refresh, color: AppTheme.textDark),
+            icon: const Icon(Icons.refresh, color: kTextDark),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildCurrentCard() {
-    return _card(
-      icon: Icons.phone_android,
-      color: AppTheme.primary,
-      title: 'Installed version',
-      subtitle: 'v${_info?.version ?? '—'}  ·  build ${_info?.buildNumber ?? '—'}',
-    );
-  }
-
-  Widget _buildUpToDate() {
-    return _card(
-      icon: Icons.check_circle_outline,
-      color: AppTheme.savings,
-      title: 'You are up to date',
-      subtitle: 'No newer public release is available right now.',
-    );
-  }
-
-  Widget _buildError() {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Text(_error!, style: const TextStyle(color: Colors.redAccent, fontSize: 13)),
-    );
-  }
-
-  Widget _buildUpdateCard() {
-    final update = _update!;
+  Widget _updateCard(Map<String, dynamic> update) {
+    final notes = (update['notes'] as String? ?? '').trim();
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: AppTheme.card,
+        color: kCard,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.savings.withValues(alpha: 0.35)),
+        border: Border.all(color: kSavings.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -205,47 +208,50 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                 width: 42,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: AppTheme.savings.withValues(alpha: 0.14),
+                  color: kSavings.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: const Icon(Icons.system_update, color: AppTheme.savings, size: 22),
+                child: const Icon(Icons.system_update,
+                    color: kSavings, size: 22),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Update ${update.version} available',
+                    Text('Update ${update['version']} available',
                         style: const TextStyle(
-                            color: AppTheme.textDark, fontSize: 16, fontWeight: FontWeight.bold)),
-                    Text(update.tag,
-                        style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                            color: kTextDark,
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold)),
+                    Text(update['tag'] as String? ?? '',
+                        style: const TextStyle(
+                            color: kTextMuted, fontSize: 12)),
                   ],
                 ),
               ),
             ],
           ),
-          if (update.notes != null && update.notes!.trim().isNotEmpty) ...[
+          if (notes.isNotEmpty) ...[
             const SizedBox(height: 14),
             Text(
-              update.notes!.trim(),
+              notes,
               maxLines: 6,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 12, height: 1.5),
+              style: const TextStyle(
+                  color: kTextMuted, fontSize: 12, height: 1.5),
             ),
           ],
           if (_installing) ...[
             const SizedBox(height: 16),
-            LinearProgressIndicator(
-              value: _progress > 0 ? _progress : null,
-              color: AppTheme.savings,
-              backgroundColor: Colors.white12,
-              minHeight: 6,
+            ClipRRect(
               borderRadius: BorderRadius.circular(4),
+              child: const LinearProgressIndicator(
+                color: kSavings,
+                backgroundColor: Colors.white12,
+                minHeight: 6,
+              ),
             ),
-            const SizedBox(height: 6),
-            Text('${(_progress * 100).round()}%',
-                style: const TextStyle(color: AppTheme.textMuted, fontSize: 11)),
           ],
           const SizedBox(height: 16),
           SizedBox(
@@ -256,16 +262,18 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                   ? const SizedBox(
                       width: 18,
                       height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
                     )
                   : const Icon(Icons.download, size: 19),
               label: Text(_installing ? 'Downloading…' : 'Download & install'),
               style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.savings,
+                backgroundColor: kSavings,
                 foregroundColor: Colors.black,
-                disabledBackgroundColor: AppTheme.savings.withValues(alpha: 0.4),
+                disabledBackgroundColor: kSavings.withValues(alpha: 0.4),
                 padding: const EdgeInsets.symmetric(vertical: 13),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12)),
               ),
             ),
           ),
@@ -283,9 +291,7 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: AppTheme.card,
-        borderRadius: BorderRadius.circular(14),
-      ),
+          color: kCard, borderRadius: BorderRadius.circular(14)),
       child: Row(
         children: [
           Container(
@@ -304,10 +310,13 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
               children: [
                 Text(title,
                     style: const TextStyle(
-                        color: AppTheme.textDark, fontWeight: FontWeight.bold, fontSize: 14)),
+                        color: kTextDark,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14)),
                 const SizedBox(height: 2),
                 Text(subtitle,
-                    style: const TextStyle(color: AppTheme.textMuted, fontSize: 12)),
+                    style: const TextStyle(
+                        color: kTextMuted, fontSize: 12)),
               ],
             ),
           ),

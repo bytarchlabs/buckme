@@ -2723,20 +2723,6 @@ class _AtmScreenState extends State<AtmScreen> {
                 child: _busSubTab('Popular', 1, Icons.local_fire_department)),
             const SizedBox(width: 6),
             GestureDetector(
-              onTap: () => Navigator.pushNamed(context, '/reminders'),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                    horizontal: 10, vertical: 8),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(9),
-                  border: Border.all(color: AppTheme.locked),
-                ),
-                child: const Icon(Icons.alarm,
-                    size: 15, color: AppTheme.textMuted),
-              ),
-            ),
-            const SizedBox(width: 6),
-            GestureDetector(
               onTap: _busLoading ? null : _loadBus,
               child: Container(
                 padding: const EdgeInsets.symmetric(

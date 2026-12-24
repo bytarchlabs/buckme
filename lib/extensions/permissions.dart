@@ -64,6 +64,12 @@ enum ExtensionPermission {
 
   /// Arm and confirm safety check-in timers (hostSafety*).
   safety,
+
+  /// Read and cancel the scheduled bus reminders (hostBusReminders*).
+  reminders,
+
+  /// Check for, download and install app updates (hostUpdate*).
+  updates,
 }
 
 extension ExtensionPermissionX on ExtensionPermission {
@@ -84,6 +90,8 @@ extension ExtensionPermissionX on ExtensionPermission {
         ExtensionPermission.receipts => 'receipts',
         ExtensionPermission.help => 'help',
         ExtensionPermission.safety => 'safety',
+        ExtensionPermission.reminders => 'reminders',
+        ExtensionPermission.updates => 'updates',
       };
 
   /// What the user is told this permission means.
@@ -115,6 +123,10 @@ extension ExtensionPermissionX on ExtensionPermission {
           'Ask friends for help and answer their requests',
         ExtensionPermission.safety =>
           'Start safety timers and alert the friends you pick',
+        ExtensionPermission.reminders =>
+          'See and cancel your scheduled bus reminders',
+        ExtensionPermission.updates =>
+          'Check for a new version of the app and install it',
       };
 }
 

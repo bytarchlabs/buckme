@@ -335,3 +335,14 @@ Future<Map<String, dynamic>?> hostArmSafety(
     throw UnimplementedError();
 Future<bool> hostConfirmSafety(String id) => throw UnimplementedError();
 Future<void> hostClearSafety(String id) => throw UnimplementedError();
+Future<List<Map<String, dynamic>>> hostBusReminders() =>
+    throw UnimplementedError();
+Future<void> hostCancelBusReminder(int id) => throw UnimplementedError();
+Future<void> hostCancelAllBusReminders() => throw UnimplementedError();
+Future<Map<String, dynamic>> hostInstalledVersion() =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>?> hostLatestUpdate() => throw UnimplementedError();
+Future<String> hostDownloadUpdate() => throw UnimplementedError();
+Future<bool> hostCanInstallUpdate() => throw UnimplementedError();
+Future<void> hostOpenUpdateSettings() => throw UnimplementedError();
+Future<void> hostInstallUpdate(String path) => throw UnimplementedError();

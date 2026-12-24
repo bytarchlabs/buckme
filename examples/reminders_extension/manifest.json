@@ -1,0 +1,10 @@
+{
+  "id": "com.example.reminders",
+  "name": "Bus Reminders",
+  "version": "1.0.0",
+  "description": "The scheduled bus reminders as an extension: inspect every upcoming departure reminder, see its details and cancel one or all of them.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["reminders"]
+}

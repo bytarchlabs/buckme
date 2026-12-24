@@ -440,6 +440,24 @@ Future<bool> hostConfirmSafety(String id) =>
     buckmeHostCall($id, 'confirmSafety', id);
 Future<void> hostClearSafety(String id) =>
     buckmeHostCall($id, 'clearSafety', id);
+Future<List<Map<String, dynamic>>> hostBusReminders() =>
+    buckmeHostCall($id, 'busReminders');
+Future<void> hostCancelBusReminder(int id) =>
+    buckmeHostCall($id, 'cancelBusReminder', id);
+Future<void> hostCancelAllBusReminders() =>
+    buckmeHostCall($id, 'cancelAllBusReminders');
+Future<Map<String, dynamic>> hostInstalledVersion() =>
+    buckmeHostCall($id, 'installedVersion');
+Future<Map<String, dynamic>?> hostLatestUpdate() =>
+    buckmeHostCall($id, 'latestUpdate');
+Future<String> hostDownloadUpdate() =>
+    buckmeHostCall($id, 'downloadUpdate');
+Future<bool> hostCanInstallUpdate() =>
+    buckmeHostCall($id, 'canInstallUpdate');
+Future<void> hostOpenUpdateSettings() =>
+    buckmeHostCall($id, 'openUpdateSettings');
+Future<void> hostInstallUpdate(String path) =>
+    buckmeHostCall($id, 'installUpdate', path);
 ''';
 }
 
@@ -1467,6 +1485,39 @@ class ExtensionRuntime {
         return () async {
           await api.clearSafety(D4.getRequiredArg<String>(
               positional, 2, 'id', 'hostClearSafety'));
+          return null;
+        }();
+      case 'busReminders':
+        return () async => api.busReminders();
+      case 'cancelBusReminder':
+        return () async {
+          await api.cancelBusReminder(positional.length > 2 && positional[2] is num
+              ? (positional[2] as num).toInt()
+              : 0);
+          return null;
+        }();
+      case 'cancelAllBusReminders':
+        return () async {
+          await api.cancelAllBusReminders();
+          return null;
+        }();
+      case 'installedVersion':
+        return () async => api.installedVersion();
+      case 'latestUpdate':
+        return () async => api.latestUpdate();
+      case 'downloadUpdate':
+        return () async => api.downloadUpdate();
+      case 'canInstallUpdate':
+        return () async => api.canInstallUpdate();
+      case 'openUpdateSettings':
+        return () async {
+          await api.openUpdateSettings();
+          return null;
+        }();
+      case 'installUpdate':
+        return () async {
+          await api.installUpdate(D4.getRequiredArg<String>(
+              positional, 2, 'path', 'hostInstallUpdate'));
           return null;
         }();
       default:

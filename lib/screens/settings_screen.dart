@@ -362,12 +362,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               },
             ),
             _Tile(
-              icon: Icons.alarm,
-              title: 'Bus reminders',
-              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-              onTap: () => Navigator.pushNamed(context, '/reminders'),
-            ),
-            _Tile(
               icon: Icons.photo_library_outlined,
               title: 'Chat media',
               subtitle: _mediaBytes == null
@@ -482,16 +476,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 8),
             _Section(title: 'About'),
             _Tile(
-              icon: Icons.system_update,
-              title: 'Software updates',
-              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-              onTap: () => Navigator.pushNamed(context, '/updates'),
-            ),
-            _Tile(
               icon: Icons.info_outline,
               title: 'Version',
               trailing: Text(_appVersion, style: TextStyle(color: AppTheme.textMuted)),
-              onTap: () => Navigator.pushNamed(context, '/updates'),
             ),
             _Tile(
               icon: Icons.privacy_tip_outlined,
