@@ -219,8 +219,8 @@ class _WithBackButton extends StatelessWidget {
 }
 
 /// Like [_inject], for a child slot that must not be null.
-Widget _injectChild(Widget child, BuildContext context) =>
-    _inject(child, context) ?? child;
+Widget _injectChild(Widget? child, BuildContext context) =>
+    _inject(child, context) ?? child ?? const SizedBox.shrink();
 
 Widget? _inject(Widget? widget, BuildContext context) {
   if (widget == null) return null;
