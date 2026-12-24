@@ -650,7 +650,7 @@ class ExtensionHostApi {
     final c = _player(id);
     final clean = url.trim();
     if (clean.isEmpty) {
-      await c.setClosedCaptionFile(Future.value(const _EmptyCaptionFile()));
+      await c.setClosedCaptionFile(Future.value(_EmptyCaptionFile()));
       return;
     }
     if (!clean.startsWith('https://') && !clean.startsWith('http://')) {
@@ -3180,7 +3180,7 @@ class ExtensionLog {
 
 /// An empty caption file: used to switch subtitles off.
 class _EmptyCaptionFile extends ClosedCaptionFile {
-  const _EmptyCaptionFile();
+  _EmptyCaptionFile();
 
   @override
   List<Caption> get captions => const [];
