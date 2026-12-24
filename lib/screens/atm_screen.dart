@@ -249,25 +249,6 @@ class _AtmScreenState extends State<AtmScreen> {
 
   /// Bottom sheet listing recorded trails: replay on the map or export GPX.
   /// Draws a saved trail on the map and zooms to it.
-  void _replayTrail(Trail trail) {
-    if (trail.points.length < 2) {
-      AppToast.warning(context, 'This trail has too few points to show');
-      return;
-    }
-    final points = trail.points.map((p) => LatLng(p.lat, p.lng)).toList();
-    setState(() {
-      _replayPoints = points;
-      _activeRoute = null;
-      _waypoints = [];
-      _userRoute = [];
-      _roadRoute = [];
-      _route = [];
-      _routeTarget = null;
-    });
-    _focusMap(points);
-    AppToast.info(context, 'Showing ${trail.name}');
-  }
-
   Future<void> _recenter() async {
     final pos = await _location.refresh();
     if (!mounted) return;
