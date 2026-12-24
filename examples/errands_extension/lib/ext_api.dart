@@ -286,3 +286,24 @@ Future<void> hostRemoveTip(int id) => throw UnimplementedError();
 Future<void> hostClearTips() => throw UnimplementedError();
 Future<String> hostGenerateTip() => throw UnimplementedError();
 Future<bool> get hostTipsModelReady => throw UnimplementedError();
+Future<List<Map<String, dynamic>>> hostReceipts() =>
+    throw UnimplementedError();
+Widget hostReceiptImage(String imagePath,
+        {double? width, double? height}) =>
+    throw UnimplementedError();
+Future<void> hostRemoveReceipt(String id) => throw UnimplementedError();
+Future<void> hostClearReceipts() => throw UnimplementedError();
+List<Map<String, dynamic>> hostReceiptSplits() => throw UnimplementedError();
+Future<Map<String, dynamic>?> hostCreateReceiptSplit(
+        {required String merchant,
+        required double total,
+        String receiptId = '',
+        String note = '',
+        bool includeMe = true,
+        required List<String> friendPeerIds}) =>
+    throw UnimplementedError();
+Future<bool> hostMarkReceiptSplitPaid(
+        String id, String sharePeerId, bool paid) =>
+    throw UnimplementedError();
+Future<bool> hostRemoveReceiptSplit(String id) => throw UnimplementedError();
+Future<void> hostDismissReceiptSplit(String id) => throw UnimplementedError();

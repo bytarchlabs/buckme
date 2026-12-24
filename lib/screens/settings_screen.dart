@@ -447,12 +447,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
             const SizedBox(height: 8),
             _Section(title: 'Data'),
             _Tile(
-              icon: Icons.receipt_long,
-              title: 'Receipt Box',
-              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-              onTap: () => Navigator.pushNamed(context, '/receipts'),
-            ),
-            _Tile(
               icon: Icons.cloud_download,
               title: 'Offline map packs',
               subtitle: 'Download tiles to explore without internet',

@@ -1,0 +1,10 @@
+{
+  "id": "com.example.receipt_split",
+  "name": "Split receipts",
+  "version": "1.0.0",
+  "description": "Split bills with friends as an extension: create a split, see who paid, mark shares settled and track what is still owed, over the peer data channel.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["receipts"]
+}

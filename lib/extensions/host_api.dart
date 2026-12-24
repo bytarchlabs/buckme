@@ -13,6 +13,7 @@
 // internals.
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -27,6 +28,7 @@ import 'package:buckme_savings/models/feed.dart';
 import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/no_spend.dart';
 import 'package:buckme_savings/models/price_entry.dart';
+import 'package:buckme_savings/models/receipt_split.dart';
 import 'package:buckme_savings/models/sou_sou.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/models/transaction.dart';
@@ -37,6 +39,7 @@ import 'package:buckme_savings/services/live_location_service.dart';
 import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/services/post_service.dart';
+import 'package:buckme_savings/services/receipt_store.dart';
 import 'package:buckme_savings/services/story_service.dart';
 import 'package:buckme_savings/services/tip_service.dart';
 import 'package:buckme_savings/services/tip_store.dart';
@@ -2295,6 +2298,180 @@ class ExtensionHostApi {
     grants.require(ExtensionPermission.tips);
     return EdgeChatService.instance.chatReady;
   }
+
+  // ---- receipts ----
+  //
+  // The scanned-receipt archive and the receipt splits sent between friends
+  // over the peer data channel. Only with the `receipts` permission.
+
+  /// The archived receipts, newest first: `id`, `imagePath`, `amount`,
+  /// `merchant`, `category`, `scannedAt` (ms), `expense`.
+  Future<List<Map<String, dynamic>>> receipts() async {
+    grants.require(ExtensionPermission.receipts);
+    final items = await ReceiptStore.instance.load();
+    return [
+      for (final r in items)
+        {
+          'id': r.id,
+          'imagePath': r.imagePath,
+          'amount': r.amount,
+          'merchant': r.merchant,
+          'category': r.category,
+          'scannedAt': r.scannedAt.millisecondsSinceEpoch,
+          'expense': r.expense,
+        }
+    ];
+  }
+
+  /// The receipt image at [imagePath] as a widget, or an empty box when the
+  /// file is gone. The interpreter cannot build File images, so the host
+  /// does it. Only with `receipts`.
+  Widget receiptImage(String imagePath, {double? width, double? height}) {
+    grants.require(ExtensionPermission.receipts);
+    final file = File(imagePath);
+    return Image.file(
+      file,
+      width: width,
+      height: height,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, __, ___) => SizedBox(
+        width: width,
+        height: height,
+        child: const Icon(Icons.receipt, color: Colors.grey),
+      ),
+    );
+  }
+
+  /// Deletes one archived receipt.
+  Future<void> removeReceipt(String id) async {
+    grants.require(ExtensionPermission.receipts);
+    final clean = id.trim();
+    if (clean.isEmpty) throw ArgumentError('id must not be empty');
+    await ReceiptStore.instance.remove(clean);
+  }
+
+  /// Deletes every archived receipt.
+  Future<void> clearReceipts() async {
+    grants.require(ExtensionPermission.receipts);
+    await ReceiptStore.instance.clear();
+  }
+
+  /// Friends you can split a receipt with: `peerId`, `name`, `label`.
+  /// Only with `receipts`.
+  List<Map<String, dynamic>> splitFriends() {
+    grants.require(ExtensionPermission.receipts);
+    return [
+      for (final f in AppData.instance.friends)
+        if (!f.pending && f.peerId.isNotEmpty)
+          {
+            'peerId': f.peerId,
+            'name': f.name,
+            'label': f.displayName,
+          }
+    ];
+  }
+
+  /// Live splits involving this phone, newest first. Each map carries
+  /// `id`, `merchant`, `title`, `total`, `note`, `createdBy`,
+  /// `createdByName`, `createdAt`, `updatedAt`, `mine`, `leftLabel`,
+  /// `friendCount`, `paidCount`, `friendsTotal`, `paidTotal`,
+  /// `outstandingTotal`, `allPaid`, `shares` (`peerId`, `name`, `amount`,
+  /// `paid`, `isCreator`) and `myShare` (or null).
+  List<Map<String, dynamic>> receiptSplits() {
+    grants.require(ExtensionPermission.receipts);
+    final me = _myPeerId;
+    return [
+      for (final s in FriendService.instance.splitsNow) _splitMap(s, me)
+    ];
+  }
+
+  Map<String, dynamic> _splitMap(ReceiptSplit s, String me) {
+    final myShare = s.shareFor(me);
+    return {
+      'id': s.id,
+      'merchant': s.merchant,
+      'title': s.title,
+      'total': s.total,
+      'note': s.note,
+      'createdBy': s.createdBy,
+      'createdByName': s.createdByName,
+      'createdAt': s.createdAt,
+      'updatedAt': s.updatedAt,
+      'mine': s.createdBy == me,
+      'leftLabel': s.leftLabel,
+      'friendCount': s.friendCount,
+      'paidCount': s.paidCount,
+      'friendsTotal': s.friendsTotal,
+      'paidTotal': s.paidTotal,
+      'outstandingTotal': s.outstandingTotal,
+      'allPaid': s.allPaid,
+      'shares': [
+        for (final share in s.shares)
+          {
+            'peerId': share.peerId,
+            'name': share.name,
+            'amount': share.amount,
+            'paid': share.paid,
+            'isCreator': share.peerId == s.createdBy,
+          }
+      ],
+      'myShare': myShare == null
+          ? null
+          : {
+              'peerId': myShare.peerId,
+              'name': myShare.name,
+              'amount': myShare.amount,
+              'paid': myShare.paid,
+            },
+    };
+  }
+
+  /// Splits [total] evenly between [friendPeerIds] and (unless
+  /// [includeMe] is false) the user, then sends each participant their share
+  /// over the peer data channel. Returns the new split (same shape as
+  /// [receiptSplits]) or null when there is nobody to split with or the
+  /// amount is too small.
+  Future<Map<String, dynamic>?> createReceiptSplit({
+    required String merchant,
+    required double total,
+    String receiptId = '',
+    String note = '',
+    bool includeMe = true,
+    required List<String> friendPeerIds,
+  }) async {
+    grants.require(ExtensionPermission.receipts);
+    final picked = <Friend>[];
+    final wanted = friendPeerIds.map((e) => e.trim()).toSet();
+    for (final f in AppData.instance.friends) {
+      if (wanted.contains(f.peerId) && !f.pending && f.peerId.isNotEmpty) {
+        picked.add(f);
+      }
+    }
+    final split = await FriendService.instance.createSplit(
+      merchant: merchant,
+      total: total,
+      receiptId: receiptId,
+      note: note,
+      includeMe: includeMe,
+      friends: picked,
+    );
+    return split == null ? null : _splitMap(split, _myPeerId);
+  }
+
+  /// Marks one share paid or unpaid. Returns false when the split is no
+  /// longer active or the user may not change that share.
+  Future<bool> markReceiptSplitPaid(
+          String id, String sharePeerId, bool paid) =>
+      FriendService.instance.markSplitPaid(id, sharePeerId, paid);
+
+  /// Deletes a split from everyone's phone (creator only).
+  Future<bool> removeReceiptSplit(String id) =>
+      FriendService.instance.removeSplit(id);
+
+  /// Hides a split I am part of from my list.
+  Future<void> dismissReceiptSplit(String id) =>
+      FriendService.instance.dismissSplit(id);
 
   // ---- navigation ----
   //

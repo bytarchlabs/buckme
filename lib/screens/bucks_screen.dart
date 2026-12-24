@@ -90,13 +90,6 @@ class BucksScreen extends StatelessWidget {
               onTap: () => Navigator.pushNamed(context, '/help'),
             ),
             const SizedBox(height: 10),
-            _ToolCard(
-              icon: Icons.call_split,
-              color: AppTheme.accent,
-              title: 'Split receipts',
-              subtitle: 'Split a bill and track who paid you back',
-              onTap: () => Navigator.pushNamed(context, '/receipt-split'),
-            ),
             if (data.kiddoMode) ...[
               const SizedBox(height: 10),
               _KiddoCard(onTap: () => Navigator.pushNamed(context, '/kiddo')),

@@ -612,7 +612,8 @@ class FeedService {
         place: '${split.paidCount}/${split.friendCount} paid',
         amount: split.total,
         badge: badge,
-        route: '/receipt-split',
+        route: '/extension',
+        routeArgs: 'com.example.receipt_split',
         mine: author.mine,
       ));
     }

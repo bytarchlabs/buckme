@@ -30,7 +30,6 @@ import 'package:buckme_savings/screens/scan_receipt_screen.dart';
 import 'package:buckme_savings/screens/backup_screen.dart';
 import 'package:buckme_savings/screens/reminders_screen.dart';
 import 'package:buckme_savings/screens/updates_screen.dart';
-import 'package:buckme_savings/screens/receipt_archive_screen.dart';
 import 'package:buckme_savings/screens/kiddo_screen.dart';
 import 'package:buckme_savings/screens/model_management_screen.dart';
 import 'package:buckme_savings/screens/chat_model_screen.dart';
@@ -42,7 +41,6 @@ import 'package:buckme_savings/screens/marketplace_screen.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
 import 'package:buckme_savings/services/extension_update_service.dart';
 import 'package:buckme_savings/services/extension_defaults_service.dart';
-import 'package:buckme_savings/screens/receipt_split_screen.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
 import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
 import 'package:buckme_savings/widgets/app_gate.dart';
@@ -261,9 +259,6 @@ class BuckMeApp extends StatelessWidget {
           case '/updates':
             page = const UpdatesScreen();
             break;
-          case '/receipts':
-            page = const ReceiptArchiveScreen();
-            break;
           case '/kiddo':
             page = const KiddoScreen();
             break;
@@ -296,13 +291,6 @@ class BuckMeApp extends StatelessWidget {
             page = ExtensionScreen(extensionId: id);
             break;
           }
-          case '/receipt-split':
-            page = ReceiptSplitScreen(
-              receipt: settings.arguments is Receipt
-                  ? settings.arguments as Receipt
-                  : null,
-            );
-            break;
           case '/offline-packs':
             page = const OfflinePacksScreen();
             break;

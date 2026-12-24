@@ -1,67 +1,71 @@
-import 'dart:async';
+// Split receipts, rebuilt as an extension.
+//
+// This UI was formerly the app's built-in Split receipts screen and now
+// lives only here, in interpreted Dart, wired to the real split service
+// through the host's `receipts` surface: splits via `hostReceiptSplits`,
+// creating one with `hostCreateReceiptSplit`, marking shares with
+// `hostMarkReceiptSplitPaid`, and deleting or hiding with
+// `hostRemoveReceiptSplit` / `hostDismissReceiptSplit`.
+//
+// AppTheme is not bridged, so the app colors are inlined as constants.
 
 import 'package:flutter/material.dart';
 
-import 'package:buckme_savings/data/app_data.dart';
-import 'package:buckme_savings/models/receipt_split.dart';
-import 'package:buckme_savings/services/friend_service.dart';
-import 'package:buckme_savings/services/receipt_store.dart';
-import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/widgets/app_toast.dart';
+import 'ext_api.dart';
 
-/// Split receipts with friends over the peer data channel: each friend gets
-/// their share directly, marks it paid on their phone, and the creator sees
-/// who has settled up.
-class ReceiptSplitScreen extends StatefulWidget {
-  const ReceiptSplitScreen({super.key, this.receipt});
+void main() {}
 
-  /// Receipt to start a split from when opened out of the Receipt Box.
-  final Receipt? receipt;
+Widget build(BuildContext context) => const SplitScreen();
+
+// The app's theme colors (lib/theme/app_theme.dart), inlined. AppTheme is
+// not available to extensions.
+const Color kPrimary = Color(0xFF9333EA);
+const Color kAccent = Color(0xFF00D9C0);
+const Color kBg = Color(0xFF000000);
+const Color kCard = Color(0xFF1A1025);
+const Color kTextDark = Color(0xFFF2F2F7);
+const Color kTextMuted = Color(0xFF98989D);
+const Color kSavings = Color(0xFF34C759);
+const Color kLocked = Color(0xFF3A3A3C);
+const Color kWarning = Color(0xFFFF9500);
+
+String _money(num v) => '\$${v.toStringAsFixed(2)}';
+
+class SplitScreen extends StatefulWidget {
+  const SplitScreen({super.key});
 
   @override
-  State<ReceiptSplitScreen> createState() => _ReceiptSplitScreenState();
+  State<SplitScreen> createState() => _SplitScreenState();
 }
 
-class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
-  List<ReceiptSplit> _splits = [];
-  StreamSubscription<List<ReceiptSplit>>? _sub;
-  bool _openedInitial = false;
+class _SplitScreenState extends State<SplitScreen> {
+  List<Map<String, dynamic>> _splits = [];
 
   @override
   void initState() {
     super.initState();
-    _splits = FriendService.instance.splitsNow;
-    _sub = FriendService.instance.splitUpdates.listen((list) {
-      if (mounted) setState(() => _splits = list);
-    });
-    if (widget.receipt != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _openedInitial) return;
-        _openedInitial = true;
-        _newSplit(prefill: widget.receipt);
-      });
-    }
+    _reload();
   }
 
-  @override
-  void dispose() {
-    _sub?.cancel();
-    super.dispose();
+  void _reload() {
+    try {
+      final splits = hostReceiptSplits();
+      if (!mounted) return;
+      setState(() => _splits = splits);
+    } catch (_) {}
   }
 
-  String get _me => FriendService.instance.peerId ?? AppData.instance.peerId;
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
 
-  String _money(double v) => '\$${v.toStringAsFixed(2)}';
-
-  Future<void> _newSplit({Receipt? prefill}) async {
-    final merchantCtrl = TextEditingController(text: prefill?.merchant ?? '');
-    final amountCtrl = TextEditingController(
-      text: prefill == null ? '' : prefill.amount.toStringAsFixed(2),
-    );
+  Future<void> _newSplit() async {
+    final merchantCtrl = TextEditingController();
+    final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
-    final friends = AppData.instance.friends
-        .where((f) => !f.pending && f.peerId.isNotEmpty)
-        .toList();
+    final friends = hostSplitFriends();
     final selected = <String>{};
     var includeMe = true;
     var error = '';
@@ -69,8 +73,8 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
     int participantCount() => selected.length + (includeMe ? 1 : 0);
 
     double? perPerson() {
-      final total = double.tryParse(
-          amountCtrl.text.trim().replaceAll(',', '.'));
+      final total =
+          double.tryParse(amountCtrl.text.trim().replaceAll(',', '.'));
       if (total == null || total <= 0 || !total.isFinite) return null;
       final n = participantCount();
       if (n <= 0) return null;
@@ -83,18 +87,17 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
           double total,
           String note,
           bool includeMe,
-          Set<String> peerIds
+          List<String> peerIds
         })>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) {
           final each = perPerson();
           return AlertDialog(
-            backgroundColor: AppTheme.card,
-            title: Text(
-              prefill == null ? 'New receipt split' : 'Split ${prefill.merchant}',
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-            ),
+            backgroundColor: kCard,
+            title: const Text('New receipt split',
+                style:
+                    TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -103,16 +106,15 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                   const Text(
                     'Shares go straight to your friends over the peer data '
                     'channel, with no server in the middle.',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                    style: TextStyle(color: kTextMuted, fontSize: 12),
                   ),
                   const SizedBox(height: 10),
                   TextField(
                     controller: merchantCtrl,
                     textCapitalization: TextCapitalization.words,
                     decoration: const InputDecoration(
-                      labelText: 'What was it for?',
-                      hintText: 'e.g. Groceries, Dinner',
-                    ),
+                        labelText: 'What was it for?',
+                        hintText: 'e.g. Groceries, Dinner'),
                   ),
                   TextField(
                     controller: amountCtrl,
@@ -120,39 +122,35 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                         decimal: true),
                     onChanged: (_) => setLocal(() {}),
                     decoration: const InputDecoration(
-                      labelText: 'Total',
-                      prefixText: '\$ ',
-                    ),
+                        labelText: 'Total', prefixText: '\$ '),
                   ),
                   TextField(
                     controller: noteCtrl,
                     textCapitalization: TextCapitalization.sentences,
                     decoration: const InputDecoration(
-                      labelText: 'Note (optional)',
-                      hintText: 'e.g. Saturday dinner',
-                    ),
+                        labelText: 'Note (optional)',
+                        hintText: 'e.g. Saturday dinner'),
                   ),
                   const SizedBox(height: 10),
                   SwitchListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    activeColor: AppTheme.accent,
+                    activeColor: kAccent,
                     title: const Text('Include my share',
                         style: TextStyle(
-                            color: AppTheme.textDark,
+                            color: kTextDark,
                             fontSize: 13,
                             fontWeight: FontWeight.w600)),
-                    subtitle: const Text(
-                      'Split between friends and you',
-                      style: TextStyle(color: AppTheme.textMuted, fontSize: 10),
-                    ),
+                    subtitle: const Text('Split between friends and you',
+                        style:
+                            TextStyle(color: kTextMuted, fontSize: 10)),
                     value: includeMe,
                     onChanged: (v) => setLocal(() => includeMe = v),
                   ),
                   const SizedBox(height: 4),
                   Text('Who is splitting? (${selected.length})',
                       style: const TextStyle(
-                          color: AppTheme.textMuted, fontSize: 11)),
+                          color: kTextMuted, fontSize: 11)),
                   const SizedBox(height: 4),
                   if (friends.isEmpty)
                     const Padding(
@@ -160,8 +158,7 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                       child: Text(
                         'Add friends on the Friends screen first, then come '
                         'back to split a receipt with them.',
-                        style:
-                            TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                        style: TextStyle(color: kTextMuted, fontSize: 12),
                       ),
                     )
                   else
@@ -171,30 +168,25 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                       children: [
                         for (final f in friends)
                           FilterChip(
-                            label: Text(
-                              f.handle.isNotEmpty
-                                  ? f.handle
-                                  : (f.name.trim().isEmpty
-                                      ? 'Friend'
-                                      : f.name.trim()),
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: selected.contains(f.peerId)
-                                    ? Colors.white
-                                    : AppTheme.textDark,
-                              ),
-                            ),
-                            selected: selected.contains(f.peerId),
-                            selectedColor: AppTheme.accent,
-                            backgroundColor: AppTheme.bg,
+                            label: Text(f['label'] as String? ?? 'Friend',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: selected.contains(f['peerId'])
+                                      ? Colors.white
+                                      : kTextDark,
+                                )),
+                            selected: selected.contains(f['peerId']),
+                            selectedColor: kAccent,
+                            backgroundColor: kBg,
                             checkmarkColor: Colors.white,
                             side: BorderSide.none,
                             visualDensity: VisualDensity.compact,
                             onSelected: (on) => setLocal(() {
+                              final id = f['peerId'] as String? ?? '';
                               if (on) {
-                                selected.add(f.peerId);
+                                selected.add(id);
                               } else {
-                                selected.remove(f.peerId);
+                                selected.remove(id);
                               }
                               error = '';
                             }),
@@ -206,15 +198,14 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                     width: double.infinity,
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: AppTheme.bg,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
+                        color: kBg,
+                        borderRadius: BorderRadius.circular(10)),
                     child: Text(
                       each == null
                           ? 'Enter the total to see each share.'
                           : '${participantCount()} people · ${_money(each)} each',
                       style: const TextStyle(
-                          color: AppTheme.textDark,
+                          color: kTextDark,
                           fontSize: 12,
                           fontWeight: FontWeight.w600),
                     ),
@@ -224,16 +215,15 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                       padding: const EdgeInsets.only(top: 8),
                       child: Text(error,
                           style: const TextStyle(
-                              color: AppTheme.warning, fontSize: 12)),
+                              color: kWarning, fontSize: 12)),
                     ),
                 ],
               ),
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancel')),
               FilledButton(
                 onPressed: () {
                   final merchant = merchantCtrl.text.trim();
@@ -261,7 +251,7 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                     total: total,
                     note: noteCtrl.text.trim(),
                     includeMe: includeMe,
-                    peerIds: Set<String>.from(selected),
+                    peerIds: selected.toList(),
                   ));
                 },
                 child: const Text('Send split'),
@@ -274,72 +264,74 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
     merchantCtrl.dispose();
     amountCtrl.dispose();
     noteCtrl.dispose();
-    if (result == null || !mounted) return;
-    final pickedFriends = AppData.instance.friends
-        .where((f) => result.peerIds.contains(f.peerId))
-        .toList();
-    final split = await FriendService.instance.createSplit(
-      merchant: result.merchant,
-      total: result.total,
-      receiptId: prefill?.id ?? '',
-      note: result.note,
-      includeMe: result.includeMe,
-      friends: pickedFriends,
-    );
+    if (result == null) return;
+    Map<String, dynamic>? split;
+    try {
+      split = await hostCreateReceiptSplit(
+        merchant: result.merchant,
+        total: result.total,
+        note: result.note,
+        includeMe: result.includeMe,
+        friendPeerIds: result.peerIds,
+      );
+    } catch (_) {}
     if (!mounted) return;
     if (split == null) {
-      AppToast.warning(context, 'Could not create that split');
+      _toast('Could not create that split');
       return;
     }
-    AppToast.success(
-        context, 'Split sent over the data channel · ${_money(split.total)}');
+    _reload();
+    _toast(
+        'Split sent over the data channel · ${_money((split['total'] as num?) ?? 0)}');
   }
 
-  Future<void> _togglePaid(ReceiptSplit split, String peerId, bool paid) async {
-    final ok = await FriendService.instance.markSplitPaid(split.id, peerId, paid);
+  Future<void> _togglePaid(Map<String, dynamic> s, String peerId,
+      bool paid) async {
+    var ok = false;
+    try {
+      ok = await hostMarkReceiptSplitPaid(s['id'] as String, peerId, paid);
+    } catch (_) {}
     if (!mounted) return;
-    if (!ok) AppToast.warning(context, 'That split is no longer active');
+    _reload();
+    if (!ok) _toast('That split is no longer active');
   }
 
-  Future<void> _removeSplit(ReceiptSplit split) async {
+  Future<void> _removeSplit(Map<String, dynamic> s) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
+        backgroundColor: kCard,
         title: const Text('Delete split?',
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
         content: Text(
-          'Remove the ${_money(split.total)} split at ${split.title} from '
-          'everyone\'s phone?',
-          style: const TextStyle(color: AppTheme.textMuted, fontSize: 13),
+          'Remove the ${_money((s['total'] as num?) ?? 0)} split at ${s['title']} from everyone\'s phone?',
+          style: const TextStyle(color: kTextMuted, fontSize: 13),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
           FilledButton(
             style: FilledButton.styleFrom(
-              backgroundColor: AppTheme.warning,
-              foregroundColor: Colors.white,
-            ),
+                backgroundColor: kWarning, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
-    if (ok != true || !mounted) return;
-    await FriendService.instance.removeSplit(split.id);
-    if (!mounted) return;
-    AppToast.info(context, 'Split removed');
+    if (ok != true) return;
+    try {
+      await hostRemoveReceiptSplit(s['id'] as String);
+    } catch (_) {}
+    _reload();
+    _toast('Split removed');
   }
 
   @override
   Widget build(BuildContext context) {
-    final me = _me;
     return Scaffold(
-      backgroundColor: AppTheme.bg,
+      backgroundColor: kBg,
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -349,19 +341,19 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                 IconButton(
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.arrow_back_ios_new,
-                      color: AppTheme.textDark, size: 20),
+                      color: kTextDark, size: 20),
                 ),
                 const Expanded(
                   child: Text('Split receipts',
                       style: TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.bold,
-                          color: AppTheme.textDark)),
+                          color: kTextDark)),
                 ),
                 FilledButton.icon(
-                  onPressed: () => _newSplit(),
+                  onPressed: _newSplit,
                   style: FilledButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
+                    backgroundColor: kPrimary,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     minimumSize: const Size(0, 36),
@@ -377,7 +369,7 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
               'Split a bill with friends and track who has paid you back. '
               'Shares travel directly over the peer data channel and expire '
               'after 48 hours.',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              style: TextStyle(color: kTextMuted, fontSize: 11),
             ),
             const SizedBox(height: 14),
             if (_splits.isEmpty)
@@ -386,18 +378,18 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                 child: Column(
                   children: [
                     const Icon(Icons.receipt_long_outlined,
-                        color: AppTheme.textMuted, size: 36),
+                        color: kTextMuted, size: 36),
                     const SizedBox(height: 8),
                     const Text(
                       'No receipt splits yet. Split one from the Receipt Box '
                       'or start one here.',
                       textAlign: TextAlign.center,
                       style:
-                          TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                          TextStyle(color: kTextMuted, fontSize: 12),
                     ),
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
-                      onPressed: () => _newSplit(),
+                      onPressed: _newSplit,
                       icon: const Icon(Icons.call_split, size: 15),
                       label: const Text('New split'),
                     ),
@@ -405,26 +397,33 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                 ),
               )
             else
-              ..._splits.map((s) => _splitCard(s, me)),
+              ..._splits.map((s) => _splitCard(s)),
           ],
         ),
       ),
     );
   }
 
-  Widget _splitCard(ReceiptSplit s, String me) {
-    final mine = s.createdBy == me;
-    final myShare = s.shareFor(me);
-    final totalPeople = s.shares.length;
-    final ownerShare = s.shareFor(s.createdBy);
+  Widget _splitCard(Map<String, dynamic> s) {
+    final mine = s['mine'] == true;
+    final allPaid = s['allPaid'] == true;
+    final shares = [
+      for (final x in (s['shares'] as List? ?? []))
+        Map<String, dynamic>.from(x as Map)
+    ];
+    final myShare = s['myShare'] == null
+        ? null
+        : Map<String, dynamic>.from(s['myShare'] as Map);
+    final friendCount = s['friendCount'] as int? ?? 0;
+    final paidCount = s['paidCount'] as int? ?? 0;
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: AppTheme.card,
+        color: kCard,
         borderRadius: BorderRadius.circular(14),
-        border: s.allPaid
-            ? Border.all(color: AppTheme.savings.withValues(alpha: 0.5))
+        border: allPaid
+            ? Border.all(color: kSavings.withValues(alpha: 0.5))
             : null,
       ),
       child: Column(
@@ -436,119 +435,90 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                 width: 36,
                 height: 36,
                 decoration: BoxDecoration(
-                  color: (mine ? AppTheme.accent : AppTheme.savings)
-                      .withValues(alpha: 0.14),
+                  color: (mine ? kAccent : kSavings).withValues(alpha: 0.14),
                   shape: BoxShape.circle,
                 ),
                 child: Icon(
-                  mine ? Icons.call_split : Icons.request_quote_outlined,
-                  color: mine ? AppTheme.accent : AppTheme.savings,
-                  size: 19,
-                ),
+                    mine ? Icons.call_split : Icons.request_quote_outlined,
+                    color: mine ? kAccent : kSavings,
+                    size: 19),
               ),
               const SizedBox(width: 9),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(s.title,
+                    Text(s['title'] as String? ?? '',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            color: AppTheme.textDark,
+                            color: kTextDark,
                             fontWeight: FontWeight.bold,
                             fontSize: 14)),
                     Text(
                       mine
-                          ? 'You paid · $totalPeople people · ${s.leftLabel}'
-                          : '${s.createdByName} paid · $totalPeople people · ${s.leftLabel}',
+                          ? 'You paid · $friendCount friends · ${s['leftLabel']}'
+                          : '${s['createdByName']} paid · $friendCount friends · ${s['leftLabel']}',
                       style: const TextStyle(
-                          color: AppTheme.textMuted, fontSize: 10.5),
+                          color: kTextMuted, fontSize: 10.5),
                     ),
                   ],
                 ),
               ),
-              Text(_money(s.total),
+              Text(_money((s['total'] as num?) ?? 0),
                   style: const TextStyle(
-                      color: AppTheme.textDark,
+                      color: kTextDark,
                       fontWeight: FontWeight.bold,
                       fontSize: 16)),
             ],
           ),
-          if (s.note.isNotEmpty) ...[
+          if ((s['note'] as String? ?? '').isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text(s.note,
-                style: const TextStyle(color: AppTheme.textMuted, fontSize: 11.5)),
+            Text(s['note'] as String,
+                style:
+                    const TextStyle(color: kTextMuted, fontSize: 11.5)),
           ],
           const SizedBox(height: 10),
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
-              value: s.friendCount == 0
+              value: friendCount == 0
                   ? 0.0
-                  : (s.paidCount / s.friendCount).clamp(0.0, 1.0).toDouble(),
+                  : (paidCount / friendCount).clamp(0.0, 1.0),
               minHeight: 6,
-              backgroundColor: AppTheme.bg,
-              color: s.allPaid ? AppTheme.savings : AppTheme.accent,
+              backgroundColor: kBg,
+              color: allPaid ? kSavings : kAccent,
             ),
           ),
           const SizedBox(height: 5),
-          if (mine)
-            Text(
-              '${s.paidCount}/${s.friendCount} friends paid · '
-              '${_money(s.paidTotal)} of ${_money(s.friendsTotal)} back'
-              '${s.outstandingTotal > 0 ? ' · ${_money(s.outstandingTotal)} still owed' : ''}',
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-            )
-          else
-            Text(
-              '${s.paidCount}/${s.friendCount} friends paid in',
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-            ),
+          Text(
+            mine
+                ? '$paidCount/$friendCount friends paid · ${_money((s['paidTotal'] as num?) ?? 0)} of ${_money((s['friendsTotal'] as num?) ?? 0)} back'
+                    '${((s['outstandingTotal'] as num?) ?? 0) > 0 ? ' · ${_money((s['outstandingTotal'] as num?) ?? 0)} still owed' : ''}'
+                : '$paidCount/$friendCount friends paid in',
+            style: const TextStyle(color: kTextMuted, fontSize: 11),
+          ),
           if (mine) ...[
             const SizedBox(height: 8),
-            if (ownerShare != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 2),
-                child: Row(
-                  children: [
-                    const Icon(Icons.person,
-                        color: AppTheme.textMuted, size: 15),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text('Your share',
-                          style: const TextStyle(
-                              color: AppTheme.textDark, fontSize: 12)),
-                    ),
-                    Text(_money(ownerShare.amount),
-                        style: const TextStyle(
-                            color: AppTheme.textMuted,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600)),
-                  ],
-                ),
-              ),
-            for (final share in s.friendShares)
+            for (final share in shares.where((x) => x['isCreator'] != true))
               CheckboxListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
                 controlAffinity: ListTileControlAffinity.leading,
-                activeColor: AppTheme.savings,
-                value: share.paid,
-                onChanged: s.isLive
-                    ? (v) => _togglePaid(s, share.peerId, v == true)
-                    : null,
-                title: Text(share.name,
+                activeColor: kSavings,
+                value: share['paid'] == true,
+                onChanged: (v) => _togglePaid(
+                    s, share['peerId'] as String, v == true),
+                title: Text(share['name'] as String? ?? '',
                     style: const TextStyle(
-                        color: AppTheme.textDark, fontSize: 12.5)),
+                        color: kTextDark, fontSize: 12.5)),
                 subtitle: Text(
-                  share.paid
-                      ? 'Paid ${_money(share.amount)}'
-                      : 'Owes ${_money(share.amount)}',
+                  share['paid'] == true
+                      ? 'Paid ${_money((share['amount'] as num?) ?? 0)}'
+                      : 'Owes ${_money((share['amount'] as num?) ?? 0)}',
                   style: TextStyle(
-                      color: share.paid
-                          ? AppTheme.savings
-                          : AppTheme.textMuted,
+                      color:
+                          share['paid'] == true ? kSavings : kTextMuted,
                       fontSize: 10),
                 ),
               ),
@@ -556,12 +526,12 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.warning),
+                style:
+                    TextButton.styleFrom(foregroundColor: kWarning),
                 onPressed: () => _removeSplit(s),
                 icon: const Icon(Icons.delete_outline, size: 15),
-                label: const Text('Delete split',
-                    style: TextStyle(fontSize: 11)),
+                label:
+                    const Text('Delete split', style: TextStyle(fontSize: 11)),
               ),
             ),
           ] else if (myShare != null) ...[
@@ -569,28 +539,27 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: AppTheme.bg,
-                borderRadius: BorderRadius.circular(10),
-              ),
+                  color: kBg, borderRadius: BorderRadius.circular(10)),
               child: Row(
                 children: [
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('Your share: ${_money(myShare.amount)}',
+                        Text(
+                            'Your share: ${_money((myShare['amount'] as num?) ?? 0)}',
                             style: const TextStyle(
-                                color: AppTheme.textDark,
+                                color: kTextDark,
                                 fontWeight: FontWeight.w600,
                                 fontSize: 13)),
                         Text(
-                          myShare.paid
-                              ? 'Marked paid — ${s.createdByName} has been told'
-                              : 'Still to pay ${s.createdByName}',
+                          myShare['paid'] == true
+                              ? 'Marked paid — ${s['createdByName']} has been told'
+                              : 'Still to pay ${s['createdByName']}',
                           style: TextStyle(
-                              color: myShare.paid
-                                  ? AppTheme.savings
-                                  : AppTheme.textMuted,
+                              color: myShare['paid'] == true
+                                  ? kSavings
+                                  : kTextMuted,
                               fontSize: 10.5),
                         ),
                       ],
@@ -598,16 +567,18 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
                   ),
                   FilledButton(
                     style: FilledButton.styleFrom(
-                      backgroundColor:
-                          myShare.paid ? AppTheme.locked : AppTheme.savings,
+                      backgroundColor: myShare['paid'] == true
+                          ? kLocked
+                          : kSavings,
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 12),
                       minimumSize: const Size(0, 34),
                     ),
-                    onPressed: s.isLive
-                        ? () => _togglePaid(s, me, !myShare.paid)
-                        : null,
-                    child: Text(myShare.paid ? 'Undo' : 'I paid',
+                    onPressed: () => _togglePaid(
+                        s, myShare['peerId'] as String, myShare['paid'] != true),
+                    child: Text(
+                        myShare['paid'] == true ? 'Undo' : 'I paid',
                         style: const TextStyle(fontSize: 11.5)),
                   ),
                 ],
@@ -616,34 +587,37 @@ class _ReceiptSplitScreenState extends State<ReceiptSplitScreen> {
             Align(
               alignment: Alignment.centerRight,
               child: TextButton.icon(
-                style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.textMuted),
+                style: TextButton.styleFrom(foregroundColor: kTextMuted),
                 onPressed: () async {
-                  await FriendService.instance.dismissSplit(s.id);
-                  if (mounted) AppToast.info(context, 'Split hidden');
+                  try {
+                    await hostDismissReceiptSplit(s['id'] as String);
+                  } catch (_) {}
+                  _reload();
+                  _toast('Split hidden');
                 },
                 icon: const Icon(Icons.visibility_off_outlined, size: 15),
                 label: const Text('Hide', style: TextStyle(fontSize: 11)),
               ),
             ),
           ],
-          if (s.allPaid) ...[
+          if (allPaid) ...[
             const SizedBox(height: 6),
             Container(
               width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
               decoration: BoxDecoration(
-                color: AppTheme.savings.withValues(alpha: 0.12),
+                color: kSavings.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(9),
               ),
               child: const Row(
                 children: [
-                  Icon(Icons.check_circle, color: AppTheme.savings, size: 15),
+                  Icon(Icons.check_circle, color: kSavings, size: 15),
                   SizedBox(width: 6),
                   Expanded(
                     child: Text('Settled — everyone paid their share',
                         style: TextStyle(
-                            color: AppTheme.savings,
+                            color: kSavings,
                             fontSize: 11,
                             fontWeight: FontWeight.w600)),
                   ),

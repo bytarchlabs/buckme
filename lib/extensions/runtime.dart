@@ -380,6 +380,34 @@ Future<void> hostRemoveTip(int id) => buckmeHostCall($id, 'removeTip', id);
 Future<void> hostClearTips() => buckmeHostCall($id, 'clearTips');
 Future<String> hostGenerateTip() => buckmeHostCall($id, 'generateTip');
 Future<bool> get hostTipsModelReady => buckmeHostCall($id, 'tipsModelReady');
+Future<List<Map<String, dynamic>>> hostReceipts() =>
+    buckmeHostCall($id, 'receipts');
+Widget hostReceiptImage(String imagePath,
+        {double? width, double? height}) =>
+    buckmeHostCall($id, 'receiptImage', imagePath, width, height);
+Future<void> hostRemoveReceipt(String id) =>
+    buckmeHostCall($id, 'removeReceipt', id);
+Future<void> hostClearReceipts() => buckmeHostCall($id, 'clearReceipts');
+List<Map<String, dynamic>> hostReceiptSplits() =>
+    buckmeHostCall($id, 'receiptSplits');
+List<Map<String, dynamic>> hostSplitFriends() =>
+    buckmeHostCall($id, 'splitFriends');
+Future<Map<String, dynamic>?> hostCreateReceiptSplit(
+        {required String merchant,
+        required double total,
+        String receiptId = '',
+        String note = '',
+        bool includeMe = true,
+        required List<String> friendPeerIds}) =>
+    buckmeHostCall($id, 'createReceiptSplit', merchant, total, receiptId, note,
+        includeMe, friendPeerIds);
+Future<bool> hostMarkReceiptSplitPaid(
+        String id, String sharePeerId, bool paid) =>
+    buckmeHostCall($id, 'markReceiptSplitPaid', id, sharePeerId, paid);
+Future<bool> hostRemoveReceiptSplit(String id) =>
+    buckmeHostCall($id, 'removeReceiptSplit', id);
+Future<void> hostDismissReceiptSplit(String id) =>
+    buckmeHostCall($id, 'dismissReceiptSplit', id);
 ''';
 }
 
@@ -1253,6 +1281,75 @@ class ExtensionRuntime {
         return () async => api.generateTip();
       case 'tipsModelReady':
         return api.tipsModelReady;
+      case 'receipts':
+        return () async => api.receipts();
+      case 'receiptImage':
+        return api.receiptImage(
+            D4.getRequiredArg<String>(
+                positional, 2, 'imagePath', 'hostReceiptImage'),
+            width: positional.length > 3 && positional[3] is num
+                ? (positional[3] as num).toDouble()
+                : null,
+            height: positional.length > 4 && positional[4] is num
+                ? (positional[4] as num).toDouble()
+                : null);
+      case 'removeReceipt':
+        return () async {
+          await api.removeReceipt(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemoveReceipt'));
+          return null;
+        }();
+      case 'clearReceipts':
+        return () async {
+          await api.clearReceipts();
+          return null;
+        }();
+      case 'receiptSplits':
+        return api.receiptSplits();
+      case 'splitFriends':
+        return api.splitFriends();
+      case 'createReceiptSplit':
+        final merchant = D4.getRequiredArg<String>(
+            positional, 2, 'merchant', 'hostCreateReceiptSplit');
+        final total = positional.length > 3 && positional[3] is num
+            ? (positional[3] as num).toDouble()
+            : 0.0;
+        final receiptId = positional.length > 4 && positional[4] is String
+            ? positional[4] as String
+            : '';
+        final note = positional.length > 5 && positional[5] is String
+            ? positional[5] as String
+            : '';
+        final includeMe = positional.length > 6 && positional[6] == true;
+        final friendPeerIds = positional.length > 7 && positional[7] is List
+            ? [
+                for (final e in positional[7] as List)
+                  if (e is String) e
+              ]
+            : <String>[];
+        return () async => api.createReceiptSplit(
+            merchant: merchant,
+            total: total,
+            receiptId: receiptId,
+            note: note,
+            includeMe: includeMe,
+            friendPeerIds: friendPeerIds);
+      case 'markReceiptSplitPaid':
+        return () async => api.markReceiptSplitPaid(
+            D4.getRequiredArg<String>(
+                positional, 2, 'id', 'hostMarkReceiptSplitPaid'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'sharePeerId', 'hostMarkReceiptSplitPaid'),
+            positional.length > 4 && positional[4] == true);
+      case 'removeReceiptSplit':
+        return () async => api.removeReceiptSplit(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostRemoveReceiptSplit'));
+      case 'dismissReceiptSplit':
+        return () async {
+          await api.dismissReceiptSplit(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostDismissReceiptSplit'));
+          return null;
+        }();
       default:
         throw StateError('Unknown host API operation "$op"');
     }
