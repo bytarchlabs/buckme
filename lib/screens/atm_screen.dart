@@ -22,7 +22,6 @@ import 'package:buckme_savings/models/trail.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/feed_service.dart';
-import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/route_cache_service.dart';
 import 'package:buckme_savings/services/trail_service.dart';
 import 'package:buckme_savings/services/tile_cache_provider.dart';
@@ -225,24 +224,6 @@ class _AtmScreenState extends State<AtmScreen> {
     super.dispose();
   }
 
-  // ---- meetup ----
-
-  /// Centers the map on the active meetup pin.
-  void _focusMeetup() {
-    final pin = _meetup;
-    if (pin == null) return;
-    try {
-      _mapCtrl.move(LatLng(pin.lat, pin.lng), 14);
-    } catch (_) {}
-  }
-
-  Future<void> _clearMeetup() async {
-    await FriendService.instance.clearMeetup();
-    if (!mounted) return;
-    setState(() => _meetup = null);
-    AppToast.info(context, 'Meetup cleared');
-  }
-
   // ---- trails ----
 
   /// Starts or stops recording a breadcrumb trail.
@@ -267,133 +248,6 @@ class _AtmScreenState extends State<AtmScreen> {
   }
 
   /// Bottom sheet listing recorded trails: replay on the map or export GPX.
-  void _showTrails() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppTheme.bg,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (ctx) {
-        final trails = AppData.instance.trails;
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) => Container(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-            constraints:
-                BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.7),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                        color: AppTheme.locked,
-                        borderRadius: BorderRadius.circular(2)),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const Text('Breadcrumb trails',
-                    style: TextStyle(
-                        color: AppTheme.textDark,
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16)),
-                const SizedBox(height: 4),
-                const Text(
-                    'Recorded on this phone only. Replay one on the map or '
-                    'export it as GPX.',
-                    style:
-                        TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-                const SizedBox(height: 10),
-                if (trails.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 20),
-                    child: Text('No trails yet. Tap the timeline button to record one.',
-                        style: TextStyle(
-                            color: AppTheme.textMuted, fontSize: 12)),
-                  )
-                else
-                  Flexible(
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: [
-                        for (final t in trails)
-                          Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                                color: AppTheme.card,
-                                borderRadius: BorderRadius.circular(12)),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.timeline,
-                                    color: AppTheme.accent, size: 20),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(t.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                              color: AppTheme.textDark,
-                                              fontWeight: FontWeight.w600,
-                                              fontSize: 13)),
-                                      Text(
-                                        '${(t.distanceMeters / 1000).toStringAsFixed(2)} km · '
-                                        '${(t.durationSeconds / 60).round()} min · '
-                                        '${t.points.length} points',
-                                        style: const TextStyle(
-                                            color: AppTheme.textMuted,
-                                            fontSize: 10),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  tooltip: 'Show on map',
-                                  icon: const Icon(Icons.map_outlined,
-                                      color: AppTheme.savings, size: 19),
-                                  onPressed: () {
-                                    Navigator.pop(ctx);
-                                    _replayTrail(t);
-                                  },
-                                ),
-                                IconButton(
-                                  tooltip: 'Export GPX',
-                                  icon: const Icon(Icons.ios_share,
-                                      color: AppTheme.primary, size: 18),
-                                  onPressed: () {
-                                    unawaited(TrailService.instance.exportGpx(t));
-                                  },
-                                ),
-                                IconButton(
-                                  tooltip: 'Delete trail',
-                                  icon: const Icon(Icons.delete_outline,
-                                      color: AppTheme.textMuted, size: 18),
-                                  onPressed: () async {
-                                    await TrailService.instance.delete(t.id);
-                                    setSheetState(() {});
-                                    if (mounted) setState(() {});
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   /// Draws a saved trail on the map and zooms to it.
   void _replayTrail(Trail trail) {
     if (trail.points.length < 2) {
@@ -1951,12 +1805,6 @@ class _AtmScreenState extends State<AtmScreen> {
         ),
       ),
     );
-  }
-
-  String _clock(DateTime t) {
-    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
-    final m = t.minute.toString().padLeft(2, '0');
-    return '$h:$m ${t.hour < 12 ? 'AM' : 'PM'}';
   }
 
   // ---- deal pins ----
