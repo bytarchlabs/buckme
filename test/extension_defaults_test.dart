@@ -64,7 +64,7 @@ void main() {
   });
 
   tearDown(() async {
-    await ExtensionRegistry.instance.debugRestoreOfficial();
+    ExtensionRegistry.instance.debugRestoreOfficial();
   });
 
   test('a catalog default is installed once', () async {
