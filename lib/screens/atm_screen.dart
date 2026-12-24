@@ -89,6 +89,9 @@ class _AtmScreenState extends State<AtmScreen> {
   /// A saved trail being replayed on the map.
   List<LatLng> _replayPoints = [];
 
+  String get _myPeer =>
+      FriendService.instance.peerId ?? AppData.instance.peerId;
+
   // ---- bus routes tab ----
   /// Sheet tab: 0 = ATMs, 1 = Terminals, 2 = Bus routes.
   int _tab = 0;
