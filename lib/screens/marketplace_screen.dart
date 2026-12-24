@@ -5,6 +5,7 @@ import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/registry.dart';
+import 'package:buckme_savings/screens/extension_detail_screen.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
