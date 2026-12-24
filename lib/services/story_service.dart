@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:uuid/uuid.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/models/social.dart';
 
 import 'friend_service.dart';
@@ -16,6 +17,20 @@ import 'story_image.dart';
 class StoryService {
   StoryService._();
   static final StoryService instance = StoryService._();
+
+  /// The extensions whose presence provides the social surfaces (Feed,
+  /// Community board). A public story can only be created while one of them
+  /// is installed and enabled.
+  static const List<String> publicStoryProviders = [
+    'com.example.feed',
+    'com.example.community',
+    'com.example.social',
+  ];
+
+  /// True when a public story may be created (see [publicStoryProviders]).
+  /// Synchronous because the manager keeps its records in memory once loaded.
+  static bool get canSharePublicStory => publicStoryProviders
+      .any((id) => ExtensionManager.instance.hasEnabled(id));
 
   /// Builds a story at a place, shrinking [photo] when one is given, keeps it
   /// locally and, when [isPublic] is true, shares it with friends/peers.
@@ -32,6 +47,12 @@ class StoryService {
     Uint8List? photo,
     bool isPublic = true,
   }) async {
+    // A public story is a social feature: it is only allowed while one of
+    // the extensions that provides the social surfaces is installed. Local
+    // stories never leave the phone and are always allowed.
+    if (isPublic && !canSharePublicStory) {
+      throw StateError('Install the Feed or Community extension to share');
+    }
     String? image;
     if (photo != null && photo.isNotEmpty) {
       final degraded = degradeStoryImage(photo);

@@ -84,7 +84,10 @@ class _StoryComposerState extends State<_StoryComposer> {
   final _picker = ImagePicker();
   Uint8List? _photo;
   bool _sharing = false;
-  bool _isPublic = true;
+  // Public sharing needs the social extensions; without them a story can
+  // only be kept on this phone.
+  final bool _canSharePublic = StoryService.canSharePublicStory;
+  late bool _isPublic = _canSharePublic;
 
   @override
   void dispose() {
@@ -302,13 +305,15 @@ class _StoryComposerState extends State<_StoryComposer> {
               const SizedBox(height: 6),
               Row(
                 children: [
-                  _visibilityChoice(
-                    isPublic: true,
-                    icon: Icons.public_rounded,
-                    title: 'Public',
-                    subtitle: 'Shared for 24h with friends and peers',
-                  ),
-                  const SizedBox(width: 8),
+                  if (_canSharePublic) ...[
+                    _visibilityChoice(
+                      isPublic: true,
+                      icon: Icons.public_rounded,
+                      title: 'Public',
+                      subtitle: 'Shared for 24h with friends and peers',
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   _visibilityChoice(
                     isPublic: false,
                     icon: Icons.lock_outline_rounded,
@@ -317,6 +322,14 @@ class _StoryComposerState extends State<_StoryComposer> {
                   ),
                 ],
               ),
+              if (!_canSharePublic)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Install the Feed or Community extension to share a story publicly.',
+                    style: TextStyle(color: AppTheme.textMuted, fontSize: 10.5),
+                  ),
+                ),
               const SizedBox(height: 12),
               TextField(
                 controller: _caption,

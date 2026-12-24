@@ -83,6 +83,7 @@ class EdgeChatService {
 
   static const _selectedKey = 'edge_chat_model_id';
   static const _useToolsKey = 'edge_chat_use_tools';
+  static const _defaultOptOutKey = 'edge_chat_default_opt_out';
   static const _catalogUrl =
       'https://raw.githubusercontent.com/bytarchlabs/buckme/main/config/chat_models.json';
 
@@ -174,7 +175,39 @@ class EdgeChatService {
   bool _useTools = true;
   String? _lastError;
   String? _catalogSource;
+  bool _defaultDownloadRunning = false;
   final Map<String, double> _progress = {};
+
+  /// The model the app fetches on its own when no chat model is installed
+  /// yet: the smallest GGUF option. Nothing is bundled in the APK; it is a
+  /// normal download from the catalog.
+  static const String defaultModelId = 'lfm2_5_230m_gguf';
+
+  /// The default model as currently listed (live catalog or fallback).
+  ChatModelOption? get defaultModel {
+    for (final m in _models) {
+      if (m.id == defaultModelId) return m;
+    }
+    return null;
+  }
+
+  /// True once the user turned the automatic download off.
+  bool _defaultOptOut = false;
+  bool get defaultModelOptOut => _defaultOptOut;
+
+  /// Turns the automatic first-run download on or off. Off is remembered, so
+  /// the app never fetches a model behind the user's back again.
+  Future<void> setDefaultModelOptOut(bool value) async {
+    await ensureLoaded();
+    _defaultOptOut = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_defaultOptOutKey, value);
+    } catch (_) {}
+  }
+
+  /// True while the automatic download of the default model is running.
+  bool get defaultDownloadRunning => _defaultDownloadRunning;
 
   // The engine/model/session are kept alive between turns: chat history lives
   // in the session, so restarting it would lose the conversation context.
@@ -207,6 +240,7 @@ class EdgeChatService {
       final prefs = await SharedPreferences.getInstance();
       _selectedId = prefs.getString(_selectedKey);
       _useTools = prefs.getBool(_useToolsKey) ?? true;
+      _defaultOptOut = prefs.getBool(_defaultOptOutKey) ?? false;
     } catch (_) {}
   }
 
@@ -362,6 +396,48 @@ class EdgeChatService {
     final m = selectedModel;
     if (m == null) return false;
     return isInstalled(m);
+  }
+
+  /// Makes sure the app has a usable chat model without the user having to
+  /// pick one first.
+  ///
+  /// - If any catalog model is already on disk, it is selected (unless one is
+  ///   already selected and installed); nothing is downloaded.
+  /// - Otherwise, unless the user opted out, [defaultModel] is downloaded in
+  ///   the background and selected. This is a normal catalog download, not a
+  ///   bundled model.
+  ///
+  /// Returns true when a model ended up installed and selected.
+  Future<bool> ensureDefaultModelIfNeeded() async {
+    await ensureLoaded();
+    if (await chatReady) return true;
+    if (_models.isEmpty) await refreshCatalog();
+
+    // Adopt whatever the user already has instead of downloading.
+    ChatModelOption? installed;
+    for (final m in _models) {
+      if (await isInstalled(m)) {
+        installed = m;
+        break;
+      }
+    }
+    if (installed != null) {
+      await select(installed.id);
+      return true;
+    }
+
+    if (_defaultOptOut) return false;
+    final m = defaultModel;
+    if (m == null) return false;
+    _defaultDownloadRunning = true;
+    try {
+      final ok = await install(m);
+      if (!ok) return false;
+      await select(m.id);
+      return true;
+    } finally {
+      _defaultDownloadRunning = false;
+    }
   }
 
   /// Human-readable state for diagnostics/UI: what's installed, what's active,

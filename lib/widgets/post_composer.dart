@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/services/post_service.dart';
+import 'package:buckme_savings/services/story_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
@@ -20,6 +21,11 @@ Future<void> showPostComposer(
   double? lat,
   double? lng,
 }) {
+  if (!StoryService.canSharePublicStory) {
+    AppToast.warning(
+        context, 'Install the Feed or Community extension to post');
+    return Future<void>.value();
+  }
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,

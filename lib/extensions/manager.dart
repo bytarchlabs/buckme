@@ -103,6 +103,12 @@ class ExtensionManager {
     return null;
   }
 
+  /// True when [id] is installed and enabled.
+  bool hasEnabled(String id) {
+    final ext = byId(id);
+    return ext != null && ext.enabled;
+  }
+
   /// Enabled extensions contributing to [slot], in install order.
   List<InstalledExtension> contributorsTo(String slot) => [
         for (final e in _installed)

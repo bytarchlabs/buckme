@@ -165,7 +165,28 @@ class _ChatModelScreenState extends State<ChatModelScreen> {
               'Downloads continue in the background with a notification.',
               style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              activeThumbColor: AppTheme.savings,
+              title: const Text('Download a model automatically',
+                  style: TextStyle(
+                      color: AppTheme.textDark,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600)),
+              subtitle: const Text(
+                'On first run, fetch the small LFM2.5 230M model when none is installed.',
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              ),
+              value: !_svc.defaultModelOptOut,
+              onChanged: (on) async {
+                await _svc.setDefaultModelOptOut(!on);
+                if (!mounted) return;
+                setState(() {});
+              },
+            ),
+            const SizedBox(height: 8),
             if (_loading)
               const Center(child: CircularProgressIndicator(color: AppTheme.primary))
             else

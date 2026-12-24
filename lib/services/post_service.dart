@@ -10,10 +10,12 @@ import 'dart:typed_data';
 import 'package:uuid/uuid.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/models/post.dart';
 
 import 'friend_service.dart';
 import 'story_image.dart';
+import 'story_service.dart';
 
 class PostService {
   PostService._();
@@ -34,6 +36,11 @@ class PostService {
     double? lat,
     double? lng,
   }) async {
+    // Posts are public, so they belong to the social extensions: refuse
+    // when none of them is installed.
+    if (!StoryService.canSharePublicStory) {
+      throw StateError('Install the Feed or Community extension to post');
+    }
     String? image;
     if (photo != null && photo.isNotEmpty) {
       final degraded = degradeStoryImage(photo);

@@ -39,6 +39,7 @@ import 'package:buckme_savings/screens/offline_packs_screen.dart';
 import 'package:buckme_savings/screens/offline_pack_preview_screen.dart';
 import 'package:buckme_savings/widgets/app_gate.dart';
 import 'package:buckme_savings/services/update_service.dart';
+import 'package:buckme_savings/services/edge_chat_service.dart';
 import 'package:buckme_savings/services/tip_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/deep_links.dart';
@@ -131,6 +132,10 @@ Future<void> main() async {
   // Install the catalog's default extensions once, before the user opens
   // the marketplace.
   unawaited(ExtensionDefaultsService.instance.installDefaultsIfNeeded());
+  // Make sure there is a chat model: reuse an installed one, otherwise
+  // download the small default in the background (unless the user opted
+  // out). Nothing is bundled in the APK.
+  unawaited(EdgeChatService.instance.ensureDefaultModelIfNeeded());
   // Warm the extension interpreter off the first frame.
   unawaited(ExtensionRuntime.instance.warmup());
   runApp(const BuckMeApp());

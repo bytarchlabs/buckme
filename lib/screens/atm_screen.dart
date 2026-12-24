@@ -29,6 +29,7 @@ import 'package:buckme_savings/services/bus_location_service.dart';
 import 'package:buckme_savings/services/bus_schedule_service.dart';
 import 'package:buckme_savings/services/bus_recommender.dart';
 import 'package:buckme_savings/services/routing_service.dart';
+import 'package:buckme_savings/services/story_service.dart';
 import 'package:buckme_savings/models/bus_route.dart';
 import 'package:buckme_savings/widgets/map_markers.dart';
 import 'package:buckme_savings/widgets/offline_chip.dart';
@@ -347,22 +348,27 @@ class _AtmScreenState extends State<AtmScreen> {
                   style: const TextStyle(
                       color: AppTheme.textMuted, fontSize: 11)),
               const SizedBox(height: 12),
-              _spotOption(
-                ctx,
-                'story',
-                Icons.auto_stories_outlined,
-                AppTheme.warning,
-                'Add a story',
-                'Public for 24h, or keep it local',
-              ),
-              _spotOption(
-                ctx,
-                'post',
-                Icons.dynamic_feed_outlined,
-                AppTheme.primary,
-                'Add a post',
-                'Public text or photo for 24h',
-              ),
+              // Story and post are public/social features provided by
+              // extensions: without one installed the spot only offers
+              // directions and a private note.
+              if (StoryService.canSharePublicStory) ...[
+                _spotOption(
+                  ctx,
+                  'story',
+                  Icons.auto_stories_outlined,
+                  AppTheme.warning,
+                  'Add a story',
+                  'Public for 24h, or keep it local',
+                ),
+                _spotOption(
+                  ctx,
+                  'post',
+                  Icons.dynamic_feed_outlined,
+                  AppTheme.primary,
+                  'Add a post',
+                  'Public text or photo for 24h',
+                ),
+              ],
               _spotOption(
                 ctx,
                 'directions',
@@ -1649,14 +1655,16 @@ class _AtmScreenState extends State<AtmScreen> {
                     height: isNearest ? 44 : 34,
                     child: GestureDetector(
                       onTap: () => _showPointRoute(t.point, label: t.name),
-                      onLongPress: () => showStoryComposer(
-                        context,
-                        place: StoryPlace.terminal,
-                        placeName: t.name,
-                        address: t.address ?? 'Bus terminal',
-                        lat: t.lat,
-                        lng: t.lon,
-                      ),
+                      onLongPress: StoryService.canSharePublicStory
+                          ? () => showStoryComposer(
+                                context,
+                                place: StoryPlace.terminal,
+                                placeName: t.name,
+                                address: t.address ?? 'Bus terminal',
+                                lat: t.lat,
+                                lng: t.lon,
+                              )
+                          : null,
                       child: Container(
                         decoration: isNearest
                             ? BoxDecoration(
@@ -1687,14 +1695,16 @@ class _AtmScreenState extends State<AtmScreen> {
                           Transform.scale(scale: scale, child: child),
                       child: GestureDetector(
                         onTap: () => _showRoute(a),
-                        onLongPress: () => showStoryComposer(
-                          context,
-                          place: StoryPlace.atm,
-                          placeName: a.name,
-                          address: a.address,
-                          lat: a.lat,
-                          lng: a.lng,
-                        ),
+                        onLongPress: StoryService.canSharePublicStory
+                            ? () => showStoryComposer(
+                                  context,
+                                  place: StoryPlace.atm,
+                                  placeName: a.name,
+                                  address: a.address,
+                                  lat: a.lat,
+                                  lng: a.lng,
+                                )
+                            : null,
                         child: AnimatedScale(
                           duration: const Duration(milliseconds: 200),
                           scale: _selected == a ? 1.25 : 1,
@@ -3224,21 +3234,25 @@ class _AtmScreenState extends State<AtmScreen> {
                       : Geolocator.distanceBetween(
                           _position!.latitude, _position!.longitude, _selected!.lat, _selected!.lng),
                   onDirections: () => _showRoute(_selected!),
-                  onAddStory: () => showStoryComposer(
-                    context,
-                    place: StoryPlace.atm,
-                    placeName: _selected!.name,
-                    address: _selected!.address,
-                    lat: _selected!.lat,
-                    lng: _selected!.lng,
-                  ),
-                  onAddPost: () => showPostComposer(
-                    context,
-                    placeName: _selected!.name,
-                    address: _selected!.address,
-                    lat: _selected!.lat,
-                    lng: _selected!.lng,
-                  ),
+                  onAddStory: StoryService.canSharePublicStory
+                      ? () => showStoryComposer(
+                            context,
+                            place: StoryPlace.atm,
+                            placeName: _selected!.name,
+                            address: _selected!.address,
+                            lat: _selected!.lat,
+                            lng: _selected!.lng,
+                          )
+                      : null,
+                  onAddPost: StoryService.canSharePublicStory
+                      ? () => showPostComposer(
+                            context,
+                            placeName: _selected!.name,
+                            address: _selected!.address,
+                            lat: _selected!.lat,
+                            lng: _selected!.lng,
+                          )
+                      : null,
                   onClose: () => setState(() {
                     _selected = null;
                     _route = [];
@@ -3288,19 +3302,20 @@ class _AtmScreenState extends State<AtmScreen> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          IconButton(
-                            tooltip: 'Share a story here',
-                            icon: const Icon(Icons.auto_stories_outlined,
-                                color: AppTheme.warning, size: 20),
-                            onPressed: () => showStoryComposer(
-                              context,
-                              place: StoryPlace.atm,
-                              placeName: atm.name,
-                              address: atm.address,
-                              lat: atm.lat,
-                              lng: atm.lng,
+                          if (StoryService.canSharePublicStory)
+                            IconButton(
+                              tooltip: 'Share a story here',
+                              icon: const Icon(Icons.auto_stories_outlined,
+                                  color: AppTheme.warning, size: 20),
+                              onPressed: () => showStoryComposer(
+                                context,
+                                place: StoryPlace.atm,
+                                placeName: atm.name,
+                                address: atm.address,
+                                lat: atm.lat,
+                                lng: atm.lng,
+                              ),
                             ),
-                          ),
                           IconButton(
                             icon: const Icon(Icons.route,
                                 color: AppTheme.primary, size: 20),
@@ -3399,19 +3414,20 @@ class _AtmScreenState extends State<AtmScreen> {
                                       ],
                                     ),
                                   ),
-                                  IconButton(
-                                    tooltip: 'Share a story here',
-                                    icon: const Icon(Icons.auto_stories_outlined,
-                                        color: AppTheme.warning, size: 20),
-                                    onPressed: () => showStoryComposer(
-                                      context,
-                                      place: StoryPlace.terminal,
-                                      placeName: t.name,
-                                      address: t.address ?? 'Bus terminal',
-                                      lat: t.lat,
-                                      lng: t.lon,
+                                  if (StoryService.canSharePublicStory)
+                                    IconButton(
+                                      tooltip: 'Share a story here',
+                                      icon: const Icon(Icons.auto_stories_outlined,
+                                          color: AppTheme.warning, size: 20),
+                                      onPressed: () => showStoryComposer(
+                                        context,
+                                        place: StoryPlace.terminal,
+                                        placeName: t.name,
+                                        address: t.address ?? 'Bus terminal',
+                                        lat: t.lat,
+                                        lng: t.lon,
+                                      ),
                                     ),
-                                  ),
                                 ],
                               ),
                               if (t.phone != null && t.phone!.isNotEmpty)
@@ -3502,15 +3518,15 @@ class _DetailCard extends StatelessWidget {
   final double distance;
   final VoidCallback onDirections;
   final VoidCallback onClose;
-  final VoidCallback onAddStory;
-  final VoidCallback onAddPost;
+  final VoidCallback? onAddStory;
+  final VoidCallback? onAddPost;
   const _DetailCard({
     required this.atm,
     required this.distance,
     required this.onDirections,
     required this.onClose,
-    required this.onAddStory,
-    required this.onAddPost,
+    this.onAddStory,
+    this.onAddPost,
   });
 
   @override
@@ -3555,33 +3571,39 @@ class _DetailCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: onAddStory,
-                  icon: const Icon(Icons.auto_stories_outlined, size: 18),
-                  label: const Text('Story'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppTheme.warning,
-                    side: BorderSide(color: AppTheme.warning.withValues(alpha: 0.5)),
+          if (onAddStory != null || onAddPost != null)
+            Row(
+              children: [
+                if (onAddStory != null)
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: onAddStory,
+                      icon: const Icon(Icons.auto_stories_outlined, size: 18),
+                      label: const Text('Story'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.warning,
+                        side: BorderSide(
+                            color: AppTheme.warning.withValues(alpha: 0.5)),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: onAddPost,
-                  icon: const Icon(Icons.dynamic_feed_outlined, size: 18),
-                  label: const Text('Post'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppTheme.primary,
-                    side: BorderSide(color: AppTheme.primary.withValues(alpha: 0.5)),
+                if (onAddStory != null && onAddPost != null)
+                  const SizedBox(width: 8),
+                if (onAddPost != null)
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: onAddPost,
+                      icon: const Icon(Icons.dynamic_feed_outlined, size: 18),
+                      label: const Text('Post'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primary,
+                        side: BorderSide(
+                            color: AppTheme.primary.withValues(alpha: 0.5)),
+                      ),
+                    ),
                   ),
-                ),
-              ),
-            ],
-          ),
+              ],
+            ),
         ],
       ),
     );
