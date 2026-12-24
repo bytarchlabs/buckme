@@ -346,3 +346,28 @@ Future<String> hostDownloadUpdate() => throw UnimplementedError();
 Future<bool> hostCanInstallUpdate() => throw UnimplementedError();
 Future<void> hostOpenUpdateSettings() => throw UnimplementedError();
 Future<void> hostInstallUpdate(String path) => throw UnimplementedError();
+Future<String> hostVideoOpen(String url, {bool autoplay = true}) =>
+    throw UnimplementedError();
+Widget hostVideoPlayer(String playerId, {double? aspectRatio}) =>
+    throw UnimplementedError();
+Map<String, dynamic> hostVideoState(String playerId) =>
+    throw UnimplementedError();
+Future<void> hostVideoPlay(String playerId) => throw UnimplementedError();
+Future<void> hostVideoPause(String playerId) => throw UnimplementedError();
+Future<void> hostVideoSeek(String playerId, double seconds) =>
+    throw UnimplementedError();
+Future<void> hostVideoSetSpeed(String playerId, double speed) =>
+    throw UnimplementedError();
+Future<void> hostVideoSetVolume(String playerId, double volume) =>
+    throw UnimplementedError();
+List<Map<String, dynamic>> hostVideoSubtitleTracks(String playerId) =>
+    throw UnimplementedError();
+Future<void> hostVideoSetSubtitleTrack(String playerId, int index) =>
+    throw UnimplementedError();
+Future<void> hostVideoClose(String playerId) => throw UnimplementedError();
+Future<List<Map<String, dynamic>>> hostListFiles() =>
+    throw UnimplementedError();
+Future<String?> hostReadFile(String name) => throw UnimplementedError();
+Future<void> hostWriteFile(String name, String contents) =>
+    throw UnimplementedError();
+Future<bool> hostDeleteFile(String name) => throw UnimplementedError();

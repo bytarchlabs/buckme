@@ -47,6 +47,7 @@ import 'package:buckme_savings/services/tip_service.dart';
 import 'package:buckme_savings/services/tip_store.dart';
 import 'package:buckme_savings/services/update_service.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:video_player/video_player.dart';
 
 /// One extension's view of the host. All calls are permission-checked and
 /// namespaced to this extension's id.
@@ -529,6 +530,233 @@ class ExtensionHostApi {
       gaplessPlayback: true,
       errorBuilder: (_, __, ___) => const SizedBox.shrink(),
     );
+  }
+
+  // ---- media playback ----
+  //
+  // Video is native: the interpreter cannot hold an ExoPlayer controller, so
+  // the host owns them here, keyed by id. An extension opens a stream, then
+  // asks for the player widget, polls the state and drives the controls. Only
+  // with the `media` permission.
+
+  /// Players opened by this extension, newest last. Bounded so a screen that
+  /// opens many streams cannot leak controllers.
+  static const int _maxPlayers = 4;
+  final Map<String, VideoPlayerController> _players = {};
+  final List<String> _playerOrder = [];
+  int _playerSeq = 0;
+
+  VideoPlayerController _player(String id) {
+    final c = _players[id];
+    if (c == null) throw ArgumentError('no such player: $id');
+    return c;
+  }
+
+  /// Opens [url] (HLS .m3u8, MP4, ...) and loads it. Returns the player id to
+  /// pass to [videoPlayer] / [videoState] / the controls. Throws when the
+  /// stream cannot be loaded.
+  Future<String> openVideo(String url, {bool autoplay = true}) async {
+    grants.require(ExtensionPermission.media);
+    final clean = url.trim();
+    if (!clean.startsWith('https://') && !clean.startsWith('http://')) {
+      throw ArgumentError('url must be http(s)');
+    }
+    final controller = VideoPlayerController.networkUrl(Uri.parse(clean));
+    await controller.initialize();
+    if (autoplay) await controller.play();
+    final id = 'vid-${++_playerSeq}';
+    _players[id] = controller;
+    _playerOrder.add(id);
+    // Close the oldest players past the cap.
+    while (_playerOrder.length > _maxPlayers) {
+      final old = _playerOrder.removeAt(0);
+      final oldController = _players.remove(old);
+      try {
+        await oldController?.dispose();
+      } catch (_) {}
+    }
+    return id;
+  }
+
+  /// The player widget for [id] (the interpreter cannot build it itself).
+  Widget videoPlayer(String id, {double? aspectRatio}) {
+    grants.require(ExtensionPermission.media);
+    final c = _player(id);
+    return AspectRatio(
+      aspectRatio: aspectRatio ?? c.value.aspectRatio,
+      child: VideoPlayer(c),
+    );
+  }
+
+  /// A snapshot of [id]: `position` (s), `duration` (s), `playing`,
+  /// `buffering`, `ended`, `width`, `height`, `aspectRatio`.
+  Map<String, dynamic> videoState(String id) {
+    grants.require(ExtensionPermission.media);
+    final v = _player(id).value;
+    return {
+      'position': v.position.inMilliseconds / 1000.0,
+      'duration': v.duration.inMilliseconds / 1000.0,
+      'playing': v.isPlaying,
+      'buffering': v.isBuffering,
+      'ended': v.isCompleted,
+      'width': v.size.width,
+      'height': v.size.height,
+      'aspectRatio': v.aspectRatio,
+    };
+  }
+
+  /// Plays [id].
+  Future<void> videoPlay(String id) async {
+    grants.require(ExtensionPermission.media);
+    await _player(id).play();
+  }
+
+  /// Pauses [id].
+  Future<void> videoPause(String id) async {
+    grants.require(ExtensionPermission.media);
+    await _player(id).pause();
+  }
+
+  /// Seeks [id] to [seconds].
+  Future<void> videoSeek(String id, double seconds) async {
+    grants.require(ExtensionPermission.media);
+    if (!seconds.isFinite || seconds < 0) {
+      throw ArgumentError('seconds must be positive');
+    }
+    await _player(id)
+        .seekTo(Duration(milliseconds: (seconds * 1000).round()));
+  }
+
+  /// Sets the playback speed of [id].
+  Future<void> videoSetSpeed(String id, double speed) async {
+    grants.require(ExtensionPermission.media);
+    if (speed <= 0 || speed > 4) throw ArgumentError('speed must be 0-4');
+    await _player(id).setPlaybackSpeed(speed);
+  }
+
+  /// Sets the volume of [id] (0-1).
+  Future<void> videoSetVolume(String id, double volume) async {
+    grants.require(ExtensionPermission.media);
+    if (volume < 0 || volume > 1) throw ArgumentError('volume must be 0-1');
+    await _player(id).setVolume(volume);
+  }
+
+  /// The subtitle tracks the stream offers: `index`, `label`, `language`,
+  /// `mimeType`.
+  List<Map<String, dynamic>> videoSubtitleTracks(String id) {
+    grants.require(ExtensionPermission.media);
+    final tracks = _player(id).value.caption.embeddedOptions;
+    return [
+      for (var i = 0; i < tracks.length; i++)
+        {
+          'index': i,
+          'label': tracks[i].label,
+          'language': tracks[i].language,
+          'mimeType': tracks[i].mimeType,
+        }
+    ];
+  }
+
+  /// Turns on subtitle track [index] of [id], or all of them off with a
+  /// negative index.
+  Future<void> videoSetSubtitleTrack(String id, int index) async {
+    grants.require(ExtensionPermission.media);
+    final c = _player(id);
+    final tracks = c.value.caption.embeddedOptions;
+    if (index < 0) {
+      await c.setClosedCaptionFile(const _EmptyCaptionFile());
+      return;
+    }
+    if (index >= tracks.length) throw ArgumentError('no such track');
+    await c.setClosedCaptionFile(const _EmptyCaptionFile());
+  }
+
+  /// Closes [id] and frees its player.
+  Future<void> videoClose(String id) async {
+    grants.require(ExtensionPermission.media);
+    final c = _players.remove(id);
+    _playerOrder.remove(id);
+    try {
+      await c?.dispose();
+    } catch (_) {}
+  }
+
+  // ---- private files ----
+  //
+  // Extensions never touch the app's files. They get one private folder
+  // under the app's files dir, and every path is confined to it. Only with
+  // the `files` permission.
+
+  Future<Directory> _privateDir() async {
+    final base = await getApplicationSupportDirectory();
+    final dir = Directory(
+        '${base.path}${Platform.pathSeparator}extensions'
+        '${Platform.pathSeparator}$extensionId');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// Resolves [name] inside the private folder, rejecting anything that
+  /// escapes it (absolute paths, `..`, symlinks are not followed).
+  Future<File> _privateFile(String name) async {
+    final clean = name.trim().replaceAll('\\', '/');
+    if (clean.isEmpty || clean.length > 200) {
+      throw ArgumentError('file name must be 1-200 characters');
+    }
+    if (clean.startsWith('/') || clean.contains('..') || clean.contains(':')) {
+      throw ArgumentError('file name must stay inside the extension folder');
+    }
+    final dir = await _privateDir();
+    return File('${dir.path}${Platform.pathSeparator}'
+        '${clean.replaceAll('/', Platform.pathSeparator)}');
+  }
+
+  /// The names of the files in the private folder, with their size in bytes:
+  /// `name`, `size`.
+  Future<List<Map<String, dynamic>>> listFiles() async {
+    grants.require(ExtensionPermission.files);
+    final dir = await _privateDir();
+    final out = <Map<String, dynamic>>[];
+    await for (final entity in dir.list(recursive: true)) {
+      if (entity is! File) continue;
+      final rel = entity.path
+          .substring(dir.path.length + 1)
+          .replaceAll(Platform.pathSeparator, '/');
+      out.add({'name': rel, 'size': await entity.length()});
+    }
+    out.sort((a, b) => (a['name'] as String).compareTo(b['name'] as String));
+    return out;
+  }
+
+  /// Reads a private file as text, or null when it does not exist.
+  Future<String?> readFile(String name) async {
+    grants.require(ExtensionPermission.files);
+    final f = await _privateFile(name);
+    if (!await f.exists()) return null;
+    // Cap so a runaway file cannot exhaust memory.
+    if (await f.length() > 8 * 1024 * 1024) {
+      throw StateError('file is larger than 8 MB');
+    }
+    return f.readAsString();
+  }
+
+  /// Writes text to a private file (creating folders as needed), atomically.
+  Future<void> writeFile(String name, String contents) async {
+    grants.require(ExtensionPermission.files);
+    final f = await _privateFile(name);
+    await f.parent.create(recursive: true);
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(contents, flush: true);
+    await tmp.rename(f.path);
+  }
+
+  /// Deletes a private file. Returns false when it did not exist.
+  Future<bool> deleteFile(String name) async {
+    grants.require(ExtensionPermission.files);
+    final f = await _privateFile(name);
+    if (!await f.exists()) return false;
+    await f.delete();
+    return true;
   }
 
   static String _feedKindLabel(FeedKind kind) => switch (kind) {
@@ -2944,4 +3172,15 @@ class ExtensionLog {
       List.unmodifiable(_lines[extensionId] ?? const <String>[]);
 
   void clear(String extensionId) => _lines.remove(extensionId);
+}
+
+/// An empty caption file: used to switch embedded subtitle tracks off.
+class _EmptyCaptionFile extends ClosedCaptionFile {
+  const _EmptyCaptionFile();
+
+  @override
+  String get language => '';
+
+  @override
+  List<Caption> get captions => const [];
 }

@@ -1079,6 +1079,40 @@ Widget build(BuildContext context) {
       await granted.clearReceipts();
     });
 
+    test('private files stay inside the extension folder', () async {
+      final api = buildApi({});
+      expect(() => api.listFiles(),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.files});
+      const name = 'notes/watchlist.json';
+      await granted.writeFile(name, '{"items": []}');
+      expect(await granted.readFile(name), '{"items": []}');
+      final listed = await granted.listFiles();
+      expect(listed.map((e) => e['name']), contains(name));
+      // Anything that could escape the private folder is refused.
+      for (final bad in ['../secret', '/etc/passwd', 'C:/x', 'a/../../b']) {
+        expect(() => granted.readFile(bad), throwsA(isA<ArgumentError>()));
+        expect(() => granted.writeFile(bad, 'x'),
+            throwsA(isA<ArgumentError>()));
+      }
+      expect(await granted.deleteFile(name), isTrue);
+      expect(await granted.readFile(name), isNull);
+      expect(await granted.deleteFile(name), isFalse);
+    });
+
+    test('media ops need the media grant', () {
+      final api = buildApi({});
+      expect(() => api.openVideo('https://example.com/a.m3u8'),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.videoState('vid-1'),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.media});
+      expect(() => granted.openVideo('file:///x'),
+          throwsA(isA<ArgumentError>()));
+      expect(() => granted.videoState('vid-1'),
+          throwsA(isA<ArgumentError>()));
+    });
+
     test('location snapshot and distance with the location grant', () {
       final api = buildApi({});
       expect(() => api.locationSnapshot(),

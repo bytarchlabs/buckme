@@ -70,6 +70,12 @@ enum ExtensionPermission {
 
   /// Check for, download and install app updates (hostUpdate*).
   updates,
+
+  /// Play video streams and read their tracks (hostVideo*).
+  media,
+
+  /// Keep files in this extension's own private folder (hostFiles*).
+  files,
 }
 
 extension ExtensionPermissionX on ExtensionPermission {
@@ -92,6 +98,8 @@ extension ExtensionPermissionX on ExtensionPermission {
         ExtensionPermission.safety => 'safety',
         ExtensionPermission.reminders => 'reminders',
         ExtensionPermission.updates => 'updates',
+        ExtensionPermission.media => 'media',
+        ExtensionPermission.files => 'files',
       };
 
   /// What the user is told this permission means.
@@ -127,6 +135,9 @@ extension ExtensionPermissionX on ExtensionPermission {
           'See and cancel your scheduled bus reminders',
         ExtensionPermission.updates =>
           'Check for a new version of the app and install it',
+        ExtensionPermission.media => 'Play videos and see their tracks',
+        ExtensionPermission.files =>
+          'Save files in this extension\'s own folder',
       };
 }
 

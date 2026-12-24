@@ -458,6 +458,36 @@ Future<void> hostOpenUpdateSettings() =>
     buckmeHostCall($id, 'openUpdateSettings');
 Future<void> hostInstallUpdate(String path) =>
     buckmeHostCall($id, 'installUpdate', path);
+Future<String> hostVideoOpen(String url, {bool autoplay = true}) =>
+    buckmeHostCall($id, 'videoOpen', url, autoplay);
+Widget hostVideoPlayer(String playerId, {double? aspectRatio}) =>
+    buckmeHostCall($id, 'videoPlayer', playerId, aspectRatio);
+Map<String, dynamic> hostVideoState(String playerId) =>
+    buckmeHostCall($id, 'videoState', playerId);
+Future<void> hostVideoPlay(String playerId) =>
+    buckmeHostCall($id, 'videoPlay', playerId);
+Future<void> hostVideoPause(String playerId) =>
+    buckmeHostCall($id, 'videoPause', playerId);
+Future<void> hostVideoSeek(String playerId, double seconds) =>
+    buckmeHostCall($id, 'videoSeek', playerId, seconds);
+Future<void> hostVideoSetSpeed(String playerId, double speed) =>
+    buckmeHostCall($id, 'videoSetSpeed', playerId, speed);
+Future<void> hostVideoSetVolume(String playerId, double volume) =>
+    buckmeHostCall($id, 'videoSetVolume', playerId, volume);
+List<Map<String, dynamic>> hostVideoSubtitleTracks(String playerId) =>
+    buckmeHostCall($id, 'videoSubtitleTracks', playerId);
+Future<void> hostVideoSetSubtitleTrack(String playerId, int index) =>
+    buckmeHostCall($id, 'videoSetSubtitleTrack', playerId, index);
+Future<void> hostVideoClose(String playerId) =>
+    buckmeHostCall($id, 'videoClose', playerId);
+Future<List<Map<String, dynamic>>> hostListFiles() =>
+    buckmeHostCall($id, 'listFiles');
+Future<String?> hostReadFile(String name) =>
+    buckmeHostCall($id, 'readFile', name);
+Future<void> hostWriteFile(String name, String contents) =>
+    buckmeHostCall($id, 'writeFile', name, contents);
+Future<bool> hostDeleteFile(String name) =>
+    buckmeHostCall($id, 'deleteFile', name);
 ''';
 }
 
@@ -1513,6 +1543,98 @@ class ExtensionRuntime {
               positional, 2, 'path', 'hostInstallUpdate'));
           return null;
         }();
+      case 'videoOpen':
+        return () async => api.openVideo(
+            D4.getRequiredArg<String>(positional, 2, 'url', 'hostVideoOpen'),
+            autoplay: positional.length > 3 && positional[3] == true);
+      case 'videoPlayer':
+        return api.videoPlayer(
+            D4.getRequiredArg<String>(
+                positional, 2, 'playerId', 'hostVideoPlayer'),
+            aspectRatio: positional.length > 3 && positional[3] is num
+                ? (positional[3] as num).toDouble()
+                : null);
+      case 'videoState':
+        return api.videoState(D4.getRequiredArg<String>(
+            positional, 2, 'playerId', 'hostVideoState'));
+      case 'videoPlay':
+        return () async {
+          await api.videoPlay(D4.getRequiredArg<String>(
+              positional, 2, 'playerId', 'hostVideoPlay'));
+          return null;
+        }();
+      case 'videoPause':
+        return () async {
+          await api.videoPause(D4.getRequiredArg<String>(
+              positional, 2, 'playerId', 'hostVideoPause'));
+          return null;
+        }();
+      case 'videoSeek':
+        return () async {
+          await api.videoSeek(
+              D4.getRequiredArg<String>(
+                  positional, 2, 'playerId', 'hostVideoSeek'),
+              positional.length > 3 && positional[3] is num
+                  ? (positional[3] as num).toDouble()
+                  : 0.0);
+          return null;
+        }();
+      case 'videoSetSpeed':
+        return () async {
+          await api.videoSetSpeed(
+              D4.getRequiredArg<String>(
+                  positional, 2, 'playerId', 'hostVideoSetSpeed'),
+              positional.length > 3 && positional[3] is num
+                  ? (positional[3] as num).toDouble()
+                  : 1.0);
+          return null;
+        }();
+      case 'videoSetVolume':
+        return () async {
+          await api.videoSetVolume(
+              D4.getRequiredArg<String>(
+                  positional, 2, 'playerId', 'hostVideoSetVolume'),
+              positional.length > 3 && positional[3] is num
+                  ? (positional[3] as num).toDouble()
+                  : 1.0);
+          return null;
+        }();
+      case 'videoSubtitleTracks':
+        return api.videoSubtitleTracks(D4.getRequiredArg<String>(
+            positional, 2, 'playerId', 'hostVideoSubtitleTracks'));
+      case 'videoSetSubtitleTrack':
+        return () async {
+          await api.videoSetSubtitleTrack(
+              D4.getRequiredArg<String>(
+                  positional, 2, 'playerId', 'hostVideoSetSubtitleTrack'),
+              positional.length > 3 && positional[3] is num
+                  ? (positional[3] as num).toInt()
+                  : -1);
+          return null;
+        }();
+      case 'videoClose':
+        return () async {
+          await api.videoClose(D4.getRequiredArg<String>(
+              positional, 2, 'playerId', 'hostVideoClose'));
+          return null;
+        }();
+      case 'listFiles':
+        return () async => api.listFiles();
+      case 'readFile':
+        return () async => api.readFile(
+            D4.getRequiredArg<String>(positional, 2, 'name', 'hostReadFile'));
+      case 'writeFile':
+        return () async {
+          await api.writeFile(
+              D4.getRequiredArg<String>(
+                  positional, 2, 'name', 'hostWriteFile'),
+              D4.getRequiredArg<String>(
+                  positional, 3, 'contents', 'hostWriteFile'));
+          return null;
+        }();
+      case 'deleteFile':
+        return () async => api.deleteFile(D4.getRequiredArg<String>(
+            positional, 2, 'name', 'hostDeleteFile'));
       default:
         throw StateError('Unknown host API operation "$op"');
     }
