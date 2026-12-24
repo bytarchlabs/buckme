@@ -20,8 +20,6 @@ import 'package:buckme_savings/screens/home_screen.dart';
 import 'package:buckme_savings/screens/story_viewer_screen.dart';
 import 'package:buckme_savings/screens/post_viewer_screen.dart';
 import 'package:buckme_savings/screens/chat_screen.dart';
-import 'package:buckme_savings/screens/checking_screen.dart';
-import 'package:buckme_savings/screens/savings_screen.dart';
 import 'package:buckme_savings/screens/buck_yourself_screen.dart';
 import 'package:buckme_savings/screens/transactions_screen.dart';
 import 'package:buckme_savings/screens/atm_screen.dart';
@@ -46,7 +44,6 @@ import 'package:buckme_savings/services/update_service.dart';
 import 'package:buckme_savings/services/tip_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/deep_links.dart';
-import 'package:buckme_savings/services/receipt_store.dart';
 import 'package:buckme_savings/services/navigator_key.dart';
 
 export 'package:buckme_savings/services/navigator_key.dart'
@@ -223,12 +220,6 @@ class BuckMeApp extends StatelessWidget {
                   );
             break;
           }
-          case '/checking':
-            page = const CheckingScreen();
-            break;
-          case '/savings':
-            page = const SavingsScreen();
-            break;
           case '/buck-yourself':
             page = const BuckYourselfScreen();
             break;

@@ -298,7 +298,8 @@ class FeedService {
         place: tx.date,
         amount: amount,
         badge: '+${_money(amount)}',
-        route: '/savings',
+        route: '/extension',
+        routeArgs: 'com.example.savings',
         mine: true,
       ));
     }
@@ -325,7 +326,8 @@ class FeedService {
         place: 'Family Savings',
         amount: data.savingsBalance,
         badge: '$pct%',
-        route: '/savings',
+        route: '/extension',
+        routeArgs: 'com.example.savings',
         mine: true,
       ));
     }
@@ -353,7 +355,8 @@ class FeedService {
         authorHandle: mineAuthor.handle,
         place: 'Family Savings',
         badge: '${data.streakDays}d',
-        route: '/savings',
+        route: '/extension',
+        routeArgs: 'com.example.savings',
         mine: true,
       ));
     }

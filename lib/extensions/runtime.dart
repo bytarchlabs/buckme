@@ -371,6 +371,14 @@ Future<double> hostSweepRoundUpPot() =>
     buckmeHostCall($id, 'sweepRoundUpPot');
 Map<String, dynamic> hostSavingsProgress() =>
     buckmeHostCall($id, 'savingsProgress');
+Future<void> hostSetCheckingBalance(double value, {String? title}) =>
+    buckmeHostCall($id, 'setCheckingBalance', value, title);
+Future<void> hostSetSavingsBalance(double value, {String? title}) =>
+    buckmeHostCall($id, 'setSavingsBalance', value, title);
+Future<void> hostSetSavingsGoal(double value) =>
+    buckmeHostCall($id, 'setSavingsGoal', value);
+Future<double> hostBuckYourself(double amount) =>
+    buckmeHostCall($id, 'buckYourself', amount);
 List<Map<String, dynamic>> hostTips() => buckmeHostCall($id, 'tips');
 bool get hostTipsAutoEnabled => buckmeHostCall($id, 'tipsAutoEnabled');
 Future<void> hostSetTipsAuto(bool on) =>
@@ -1273,6 +1281,40 @@ class ExtensionRuntime {
         return () async => api.sweepRoundUpPot();
       case 'savingsProgress':
         return api.savingsProgress;
+      case 'setCheckingBalance':
+        return () async {
+          await api.setCheckingBalance(
+              positional.length > 2 && positional[2] is num
+                  ? (positional[2] as num).toDouble()
+                  : 0.0,
+              title: positional.length > 3 && positional[3] is String
+                  ? positional[3] as String
+                  : null);
+          return null;
+        }();
+      case 'setSavingsBalance':
+        return () async {
+          await api.setSavingsBalance(
+              positional.length > 2 && positional[2] is num
+                  ? (positional[2] as num).toDouble()
+                  : 0.0,
+              title: positional.length > 3 && positional[3] is String
+                  ? positional[3] as String
+                  : null);
+          return null;
+        }();
+      case 'setSavingsGoal':
+        return () async {
+          await api.setSavingsGoal(positional.length > 2 && positional[2] is num
+              ? (positional[2] as num).toDouble()
+              : 0.0);
+          return null;
+        }();
+      case 'buckYourself':
+        return () async => api.buckYourself(
+            positional.length > 2 && positional[2] is num
+                ? (positional[2] as num).toDouble()
+                : 0.0);
       case 'tips':
         return api.tips();
       case 'tipsAutoEnabled':

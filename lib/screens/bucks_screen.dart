@@ -67,7 +67,6 @@ class BucksScreen extends StatelessWidget {
                   .where((t) => !t.positive)
                   .fold(0.0, (sum, t) => sum + t.amount.abs()),
               cardholder: data.bank.toUpperCase().isEmpty ? 'USER' : data.bank.toUpperCase(),
-              onTap: () => Navigator.pushNamed(context, '/checking'),
               onLongPress: () => showQuickAddSheet(context),
             ),
             const SizedBox(height: 16),
@@ -75,7 +74,6 @@ class BucksScreen extends StatelessWidget {
               balance: data.savingsBalance,
               goal: data.savingsGoal > 0 ? data.savingsGoal : 1.0,
               status: 'Bucked Dry',
-              onTap: () => Navigator.pushNamed(context, '/savings'),
             ),
             const _SectionHeader('Places'),
             // One entry point for everything on the map: ATMs, bus terminals,
@@ -205,21 +203,18 @@ class _CheckingCard extends StatelessWidget {
   final double balance;
   final double spending;
   final String cardholder;
-  final VoidCallback onTap;
   final VoidCallback? onLongPress;
 
   const _CheckingCard({
     required this.balance,
     required this.spending,
     required this.cardholder,
-    required this.onTap,
     this.onLongPress,
   });
 
   @override
   Widget build(BuildContext context) {
     return InkWell(
-      onTap: onTap,
       onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(20),
       child: Container(
@@ -306,9 +301,8 @@ class _SavingsCard extends StatelessWidget {
   final double balance;
   final double goal;
   final String status;
-  final VoidCallback onTap;
 
-  const _SavingsCard({required this.balance, required this.goal, required this.status, required this.onTap});
+  const _SavingsCard({required this.balance, required this.goal, required this.status});
 
   @override
   Widget build(BuildContext context) {

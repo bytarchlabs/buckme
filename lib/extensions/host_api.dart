@@ -2228,6 +2228,52 @@ class ExtensionHostApi {
     };
   }
 
+  /// Sets the checking balance, recording the difference as a ledger row
+  /// exactly like the Checking screen did. [title] labels that row.
+  Future<void> setCheckingBalance(double value, {String? title}) async {
+    grants.require(ExtensionPermission.transactions);
+    if (!value.isFinite) throw ArgumentError('value must be finite');
+    await AppData.instance.setCheckingBalance(
+      value,
+      title: title ?? 'Checking balance set',
+    );
+  }
+
+  /// Sets the Family Savings balance the same way (ledger row, streak and
+  /// milestone notifications included).
+  Future<void> setSavingsBalance(double value, {String? title}) async {
+    grants.require(ExtensionPermission.transactions);
+    if (!value.isFinite) throw ArgumentError('value must be finite');
+    await AppData.instance.setSavingsBalance(
+      value,
+      title: title ?? 'Savings balance set',
+    );
+  }
+
+  /// Sets the Family Savings goal in dollars.
+  Future<void> setSavingsGoal(double value) async {
+    grants.require(ExtensionPermission.transactions);
+    if (value <= 0) throw ArgumentError('goal must be positive');
+    await AppData.instance.setSavingsGoal(value);
+  }
+
+  /// Moves [amount] from checking into Family Savings, exactly like Buck
+  /// Yourself. Returns the moved amount.
+  Future<double> buckYourself(double amount) async {
+    grants.require(ExtensionPermission.transactions);
+    if (amount <= 0 || !amount.isFinite) {
+      throw ArgumentError('amount must be positive');
+    }
+    final checking = AppData.instance.checkingBalance;
+    final savings = AppData.instance.savingsBalance;
+    if (amount > checking) throw StateError('Insufficient checking balance');
+    await AppData.instance
+        .setCheckingBalance(checking - amount, title: 'Buck Yourself (checking)');
+    await AppData.instance
+        .setSavingsBalance(savings + amount, title: 'Buck Yourself (savings)');
+    return amount;
+  }
+
   // ---- tips ----
   //
   // The AI-written savings tips and the controls that produce them. A tip is
@@ -2664,8 +2710,6 @@ class ExtensionHostApi {
     '/extensions': 'Installed extensions',
     '/marketplace': 'The extension marketplace',
     '/scan-receipt': 'Scan a receipt',
-    '/checking': 'Checking account',
-    '/savings': 'Family Savings',
   };
 
   /// Opens one allowlisted host route. Returns false when the route is not

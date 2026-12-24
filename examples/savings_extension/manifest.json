@@ -1,0 +1,10 @@
+{
+  "id": "com.example.savings",
+  "name": "Family Savings",
+  "version": "1.0.0",
+  "description": "Family Savings as an extension: the locked balance against your goal, setting the goal or balance, and moving money in from checking.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions", "profile"]
+}

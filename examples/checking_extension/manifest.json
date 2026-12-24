@@ -1,0 +1,10 @@
+{
+  "id": "com.example.checking",
+  "name": "Checking",
+  "version": "1.0.0",
+  "description": "Your checking account as an extension: the balance, setting it, moving money to savings, and shortcuts to transactions, the scanner and Buck Yourself.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions", "profile"]
+}

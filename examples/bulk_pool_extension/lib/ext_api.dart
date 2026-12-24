@@ -278,6 +278,12 @@ Future<void> hostSetRoundUpEnabled(bool on) => throw UnimplementedError();
 Future<void> hostSetRoundUpStep(double step) => throw UnimplementedError();
 Future<double> hostSweepRoundUpPot() => throw UnimplementedError();
 Map<String, dynamic> hostSavingsProgress() => throw UnimplementedError();
+Future<void> hostSetCheckingBalance(double value, {String? title}) =>
+    throw UnimplementedError();
+Future<void> hostSetSavingsBalance(double value, {String? title}) =>
+    throw UnimplementedError();
+Future<void> hostSetSavingsGoal(double value) => throw UnimplementedError();
+Future<double> hostBuckYourself(double amount) => throw UnimplementedError();
 List<Map<String, dynamic>> hostTips() => throw UnimplementedError();
 bool get hostTipsAutoEnabled => throw UnimplementedError();
 Future<void> hostSetTipsAuto(bool on) => throw UnimplementedError();

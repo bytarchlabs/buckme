@@ -991,6 +991,30 @@ Widget build(BuildContext context) {
       await granted.clearTips();
     });
 
+    test('balances can be set and moved with the transactions grant',
+        () async {
+      final api = buildApi({});
+      expect(() => api.setCheckingBalance(1),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.transactions});
+      await granted.setCheckingBalance(150, title: 'Set in test');
+      expect(AppData.instance.checkingBalance, 150);
+      expect(
+          AppData.instance.transactions
+              .where((t) => t.title == 'Set in test'),
+          isNotEmpty);
+      await granted.setSavingsBalance(20, title: 'Savings in test');
+      expect(AppData.instance.savingsBalance, 20);
+      await granted.setSavingsGoal(500);
+      expect(AppData.instance.savingsGoal, 500);
+      final moved = await granted.buckYourself(50);
+      expect(moved, 50);
+      expect(AppData.instance.checkingBalance, 100);
+      expect(AppData.instance.savingsBalance, 70);
+      expect(() => granted.buckYourself(999999),
+          throwsA(isA<StateError>()));
+    });
+
     test('safety check-ins arm and confirm with the safety grant', () async {
       final api = buildApi({});
       expect(() => api.safetyCheckIns(),
