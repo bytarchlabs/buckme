@@ -94,8 +94,17 @@ class _ReceiptBoxScreenState extends State<ReceiptBoxScreen> {
 
   Future<void> _scan() async {
     try {
-      await hostNavigate('/scan-receipt');
-    } catch (_) {}
+      final opened = await hostNavigate('/scan-receipt');
+      if (!opened && mounted) {
+        _toast('The scanner is not available right now');
+      }
+    } catch (e) {
+      // Most often a missing `navigation` permission in an old install:
+      // say so instead of doing nothing.
+      if (mounted) {
+        _toast('Update this extension to scan receipts (${e.toString().replaceFirst('Exception: ', '')})');
+      }
+    }
     await _load();
   }
 
@@ -127,6 +136,13 @@ class _ReceiptBoxScreenState extends State<ReceiptBoxScreen> {
                         fontSize: 20,
                         fontWeight: FontWeight.bold,
                         color: kTextDark)),
+                const Spacer(),
+                IconButton(
+                  tooltip: 'Scan a receipt',
+                  onPressed: _scan,
+                  icon: const Icon(Icons.document_scanner,
+                      color: kTextDark, size: 22),
+                ),
               ],
             ),
             Padding(

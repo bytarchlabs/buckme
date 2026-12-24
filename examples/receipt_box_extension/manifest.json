@@ -1,7 +1,7 @@
 {
   "id": "com.example.receipt_box",
   "name": "Receipt Box",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Scanned receipts as an extension: search the archive, open a receipt, split it with friends or delete it, wired to the real receipt store.",
   "publisher": "BuckMe Examples",
   "entrypoint": "lib/main.dart",
