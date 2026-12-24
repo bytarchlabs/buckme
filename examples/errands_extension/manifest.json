@@ -1,10 +1,18 @@
 {
   "id": "com.example.errands",
   "name": "Errands",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Errand pings as an extension: ask nearby friends for a small hand (pick up bread, drop a parcel), take a ping yourself and mark it done. Pings expire after 24 hours and travel over the peer network.",
   "publisher": "BuckMe Examples",
   "entrypoint": "lib/main.dart",
   "extensionApiVersion": 1,
-  "permissions": ["social", "location"]
+  "permissions": ["social", "location"],
+  "contributes": {
+    "items": [
+      {"slot": "nav.item", "label": "Errands", "icon": "campaign_rounded"},
+      {"slot": "bucks.card", "title": "Errands",
+       "subtitle": "Ask friends for a small hand", "icon": "campaign_rounded",
+       "color": "#34C759"}
+    ]
+  }
 }

@@ -5,10 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/icon_names.dart';
+import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/models/feed.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
+import 'package:buckme_savings/services/extension_launcher.dart';
 import 'package:buckme_savings/services/story_image.dart';
 import 'package:buckme_savings/services/post_service.dart';
 import 'package:buckme_savings/services/story_service.dart';
@@ -329,6 +332,21 @@ class _FeedScreenState extends State<FeedScreen> {
             icon: const Icon(Icons.notifications_none_rounded,
                 color: AppTheme.textDark, size: 26),
           ),
+          for (final ext
+              in ExtensionManager.instance.contributorsTo('feed.appBarAction'))
+            IconButton(
+              onPressed: () => launchExtension(context, ext.manifest.id),
+              tooltip: ext.manifest.contributions
+                      .firstInSlot('feed.appBarAction')!
+                      .label,
+              icon: Icon(
+                  bridgedIconByName(ext.manifest.contributions
+                              .firstInSlot('feed.appBarAction')!
+                              .iconName) ??
+                      Icons.extension_outlined,
+                  color: AppTheme.textDark,
+                  size: 25),
+            ),
         ],
       ),
     );

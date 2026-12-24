@@ -6,6 +6,8 @@ import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/icon_names.dart';
+import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/services/extension_launcher.dart';
 import 'package:buckme_savings/models/feed.dart';
 import 'package:buckme_savings/services/feed_service.dart';
@@ -300,6 +302,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     onTap: () =>
                         launchExtension(context, 'com.example.no_spend'),
                   ),
+                  for (final ext in ExtensionManager.instance
+                      .contributorsTo('profile.action'))
+                    _buckTile(
+                      label: ext.manifest.contributions
+                              .firstInSlot('profile.action')!
+                              .label,
+                      value: 'Extension',
+                      icon: bridgedIconByName(ext.manifest.contributions
+                                  .firstInSlot('profile.action')!
+                                  .iconName) ??
+                          Icons.extension_outlined,
+                      color: contributionColor(ext.manifest.contributions
+                          .firstInSlot('profile.action')!
+                          .colorHex,
+                          accent: AppTheme.accent),
+                      onTap: () => launchExtension(context, ext.manifest.id),
+                    ),
                 ],
               ),
             ),

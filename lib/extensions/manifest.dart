@@ -7,12 +7,92 @@
 
 import 'dart:convert';
 
+import 'package:buckme_savings/extensions/icon_names.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 
 /// The host API version this build of BuckMe implements. Extensions
 /// declaring a higher version are rejected: they may rely on APIs that
 /// do not exist here.
 const int kExtensionApiVersion = 1;
+
+/// Where an extension may appear outside its own screen.
+///
+/// A contribution is one entry in a named slot the host renders. The slot
+/// name is the contract: `nav.item` (a home bottom-nav icon), `bucks.card`
+/// (a card in the Bucks hub), `feed.appBarAction` (an action button in the
+/// Feed app bar) and `profile.action` (an action in the profile screen).
+/// Unknown slots are a manifest error, never silently dropped, and an
+/// extension without contributions behaves exactly as before.
+class ExtensionContributions {
+  const ExtensionContributions(this.items = const []);
+
+  final List<ExtensionContribution> items;
+
+  bool get isEmpty => items.isEmpty;
+
+  /// The items in one slot, in manifest order.
+  List<ExtensionContribution> inSlot(String slot) =>
+      [for (final c in items) if (c.slot == slot) c];
+
+  /// The first item in [slot], or null.
+  ExtensionContribution? firstInSlot(String slot) {
+    for (final c in items) {
+      if (c.slot == slot) return c;
+    }
+    return null;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'items': [for (final c in items) c.toJson()],
+      };
+}
+
+/// Every slot an extension can contribute to, with what it renders.
+const Map<String, String> kContributionSlots = {
+  'nav.item': 'An icon in the home bottom navigation bar',
+  'bucks.card': 'A card in the Bucks money hub',
+  'feed.appBarAction': 'An action button in the Feed app bar',
+  'profile.action': 'An action in the profile screen',
+};
+
+/// One named-slot contribution. Fields are optional per slot and validated
+/// where the slot uses them.
+class ExtensionContribution {
+  const ExtensionContribution({
+    required this.slot,
+    this.label = '',
+    this.title = '',
+    this.subtitle = '',
+    this.iconName = '',
+    this.colorHex = '',
+  });
+
+  final String slot;
+
+  /// Short name for inline slots (nav item tooltip, action tooltip).
+  final String label;
+
+  /// Card heading (card-style slots).
+  final String title;
+
+  /// Card body (card-style slots).
+  final String subtitle;
+
+  /// A bridged icon name (see icon_names.dart).
+  final String iconName;
+
+  /// `#RRGGBB`, or empty for the app's default accent.
+  final String colorHex;
+
+  Map<String, dynamic> toJson() => {
+        'slot': slot,
+        if (label.isNotEmpty) 'label': label,
+        if (title.isNotEmpty) 'title': title,
+        if (subtitle.isNotEmpty) 'subtitle': subtitle,
+        if (iconName.isNotEmpty) 'icon': iconName,
+        if (colorHex.isNotEmpty) 'color': colorHex,
+      };
+}
 
 class ExtensionManifest {
   const ExtensionManifest({
@@ -25,6 +105,7 @@ class ExtensionManifest {
     required this.permissions,
     required this.apiVersion,
     this.minAppVersion = '',
+    this.contributions = const ExtensionContributions(),
   });
 
   /// Reverse-domain id, e.g. `com.example.weather`. Unique per install.
@@ -51,6 +132,10 @@ class ExtensionManifest {
   /// Oldest host app version this extension supports (informational).
   final String minAppVersion;
 
+  /// Slots this extension adds itself to outside its own screen (nav bar,
+  /// Bucks hub card). Empty by default.
+  final ExtensionContributions contributions;
+
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
@@ -61,6 +146,8 @@ class ExtensionManifest {
         'permissions': [for (final p in permissions) p.wireName],
         'extensionApiVersion': apiVersion,
         if (minAppVersion.isNotEmpty) 'minimumAppVersion': minAppVersion,
+        if (!contributions.isEmpty)
+          'contributes': contributions.toJson(),
       };
 
   /// Parses and validates. Returns the first problem found, or null when
@@ -132,6 +219,10 @@ class ExtensionManifest {
       }
     }
 
+    final (contributions, contributionError) =
+        _parseContributions(decoded['contributes']);
+    if (contributionError != null) return (null, contributionError);
+
     return (
       ExtensionManifest(
         id: id,
@@ -143,8 +234,93 @@ class ExtensionManifest {
         permissions: permissions,
         apiVersion: api,
         minAppVersion: field('minimumAppVersion'),
+        contributions: contributions,
       ),
       null,
     );
+  }
+
+  /// Parses the optional `contributes` block. Every value is validated: a
+  /// bad icon name, an unknown slot or a missing field is a manifest error,
+  /// never ignored.
+  static (ExtensionContributions, String?) _parseContributions(
+      dynamic raw) {
+    if (raw == null) return (const ExtensionContributions(), null);
+    if (raw is! Map<String, dynamic>) {
+      return (const ExtensionContributions(), 'contributes must be an object');
+    }
+    final rawItems = raw['items'];
+    if (rawItems == null) return (const ExtensionContributions(), null);
+    if (rawItems is! List) {
+      return (const ExtensionContributions(), 'contributes.items must be a list');
+    }
+    String str(dynamic v) => (v ?? '').toString().trim();
+    final items = <ExtensionContribution>[];
+    for (final rawItem in rawItems) {
+      if (rawItem is! Map<String, dynamic>) {
+        return (const ExtensionContributions(), 'each contribution must be an object');
+      }
+      final slot = str(rawItem['slot']);
+      if (!kContributionSlots.containsKey(slot)) {
+        return (
+          const ExtensionContributions(),
+          'unknown contribution slot "$slot" '
+              '(supported: ${kContributionSlots.keys.join(', ')})'
+        );
+      }
+      final label = str(rawItem['label']);
+      final title = str(rawItem['title']);
+      final subtitle = str(rawItem['subtitle']);
+      final icon = str(rawItem['icon']);
+      final color = str(rawItem['color']);
+      if (label.length > 20) {
+        return (const ExtensionContributions(), 'contribution label is too long (max 20)');
+      }
+      if (title.length > 40) {
+        return (const ExtensionContributions(), 'contribution title is too long (max 40)');
+      }
+      if (subtitle.length > 80) {
+        return (const ExtensionContributions(), 'contribution subtitle is too long (max 80)');
+      }
+      if (!isBridgedIconName(icon)) {
+        return (
+          const ExtensionContributions(),
+          'contribution icon "$icon" is not a bridged icon'
+        );
+      }
+      if (color.isNotEmpty && !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color)) {
+        return (
+          const ExtensionContributions(),
+          'contribution color must look like #34C759 (got "$color")'
+        );
+      }
+      if (slot == 'nav.item' && label.isEmpty) {
+        return (const ExtensionContributions(), 'nav.item needs a label');
+      }
+      if (slot == 'bucks.card' && title.isEmpty) {
+        return (const ExtensionContributions(), 'bucks.card needs a title');
+      }
+      if ((slot == 'feed.appBarAction' || slot == 'profile.action') &&
+          label.isEmpty) {
+        return (const ExtensionContributions(), '$slot needs a label');
+      }
+      items.add(ExtensionContribution(
+        slot: slot,
+        label: label,
+        title: title,
+        subtitle: subtitle,
+        iconName: icon,
+        colorHex: color,
+      ));
+    }
+    for (final key in raw.keys) {
+      if (key != 'items') {
+        return (
+          const ExtensionContributions(),
+          'unknown contributes field "$key" (only items is supported)'
+        );
+      }
+    }
+    return (ExtensionContributions(items), null);
   }
 }

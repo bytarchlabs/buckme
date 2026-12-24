@@ -4,9 +4,13 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/icon_names.dart';
+import 'package:buckme_savings/extensions/manager.dart';
+import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/screens/atm_screen.dart';
 import 'package:buckme_savings/screens/bucks_screen.dart';
 import 'package:buckme_savings/screens/extensions_screen.dart';
+import 'package:buckme_savings/screens/extension_screen.dart';
 import 'package:buckme_savings/screens/feed_screen.dart';
 import 'package:buckme_savings/screens/friends_screen.dart';
 import 'package:buckme_savings/screens/profile_screen.dart';
@@ -36,6 +40,12 @@ class _HomeScreenState extends State<HomeScreen> {
   final List<StreamSubscription<dynamic>> _subs = [];
   int _friendsBadge = 0;
 
+  /// Extension ids contributing a nav item, in install order. The base six
+  /// tabs keep their indexes; contributions are appended after them.
+  List<String> _navExtensionIds = [];
+
+  static const int _baseTabCount = 6;
+
   @override
   void initState() {
     super.initState();
@@ -45,10 +55,30 @@ class _HomeScreenState extends State<HomeScreen> {
     _subs.add(svc.incomingMessages.listen((_) => _bumpFriendsBadge()));
     _subs.add(svc.nudges.listen((_) => _bumpFriendsBadge()));
     _subs.add(svc.cheerUpdates.listen((_) => _bumpFriendsBadge()));
+    ExtensionManager.instance.revision
+        .addListener(_syncNavContributions);
+    ExtensionManager.instance.reload().then((_) => _syncNavContributions());
+  }
+
+  /// Mirrors the installed extensions' nav contributions into the tab list.
+  void _syncNavContributions() {
+    if (!mounted) return;
+    final ids = [
+      for (final e in ExtensionManager.instance.navContributors)
+        e.manifest.id
+    ];
+    if (ids.join('|') == _navExtensionIds.join('|')) return;
+    setState(() {
+      _navExtensionIds = ids;
+      if (_index >= _baseTabCount + ids.length) _index = _feedTab;
+      _pages.removeWhere((key, _) => key >= _baseTabCount + ids.length);
+    });
   }
 
   @override
   void dispose() {
+    ExtensionManager.instance.revision
+        .removeListener(_syncNavContributions);
     for (final s in _subs) {
       s.cancel();
     }
@@ -70,6 +100,13 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Widget _pageFor(int index) {
+    if (index >= _baseTabCount) {
+      final extIndex = index - _baseTabCount;
+      final id = extIndex < _navExtensionIds.length
+          ? _navExtensionIds[extIndex]
+          : '';
+      return ExtensionScreen(extensionId: id);
+    }
     return _pages.putIfAbsent(index, () {
       switch (index) {
         case _mapTab:
@@ -102,7 +139,7 @@ class _HomeScreenState extends State<HomeScreen> {
       backgroundColor: AppTheme.bg,
       body: IndexedStack(
         index: _index,
-        children: List.generate(6, (i) {
+        children: List.generate(_baseTabCount + _navExtensionIds.length, (i) {
           if (i != _index && !_pages.containsKey(i)) {
             return const SizedBox.shrink();
           }
@@ -201,6 +238,12 @@ class _HomeScreenState extends State<HomeScreen> {
                   ring: _index == _profileTab,
                 ),
               ),
+              for (var i = 0; i < _navExtensionIds.length; i++)
+                _navItem(
+                  tab: _baseTabCount + i,
+                  tooltip: _navLabel(_navExtensionIds[i]),
+                  icon: _navIcon(_navExtensionIds[i]),
+                ),
             ],
           ),
         ),
@@ -211,6 +254,22 @@ class _HomeScreenState extends State<HomeScreen> {
   Border? borderFor(bool active) => active
       ? Border.all(color: Colors.white.withValues(alpha: 0.75), width: 1.5)
       : null;
+
+  /// The nav-item contribution of [extensionId]: its label and bridged icon.
+  ExtensionContribution? _navContribution(String extensionId) =>
+      ExtensionManager.instance
+          .byId(extensionId)
+          ?.manifest
+          .contributions
+          .firstInSlot('nav.item');
+
+  String _navLabel(String extensionId) =>
+      _navContribution(extensionId)?.label ?? 'Extension';
+
+  IconData _navIcon(String extensionId) {
+    final name = _navContribution(extensionId)?.iconName ?? '';
+    return bridgedIconByName(name) ?? Icons.extension_outlined;
+  }
 
   Widget _navItem({
     required int tab,

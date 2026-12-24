@@ -4,6 +4,8 @@ import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/services/tip_store.dart';
 import 'package:buckme_savings/widgets/quick_add_sheet.dart';
+import 'package:buckme_savings/extensions/icon_names.dart';
+import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/services/extension_launcher.dart';
 
 String _fmt(double v) {
@@ -181,6 +183,26 @@ class BucksScreen extends StatelessWidget {
             ),
             const SizedBox(height: 10),
             _OfflinePacksCard(onTap: () => Navigator.pushNamed(context, '/offline-packs')),
+            for (final ext
+                in ExtensionManager.instance.contributorsTo('bucks.card')) ...[
+              const SizedBox(height: 10),
+              _ToolCard(
+                icon: bridgedIconByName(ext.manifest.contributions
+                            .firstInSlot('bucks.card')!
+                            .iconName) ??
+                    Icons.extension_rounded,
+                color: contributionColor(
+                    ext.manifest.contributions
+                        .firstInSlot('bucks.card')!
+                        .colorHex,
+                    accent: AppTheme.accent),
+                title: ext.manifest.contributions.firstInSlot('bucks.card')!.title,
+                subtitle: ext.manifest.contributions
+                    .firstInSlot('bucks.card')!
+                    .subtitle,
+                onTap: () => launchExtension(context, ext.manifest.id),
+              ),
+            ],
           ],
         ),
       ),

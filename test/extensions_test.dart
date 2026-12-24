@@ -108,6 +108,66 @@ void main() {
       expect(manifest, isNull);
       expect(error, isNotNull);
     });
+
+    test('contributions parse into their named slots', () {
+      final json = jsonDecode(_validManifest) as Map<String, dynamic>;
+      json['contributes'] = {
+        'items': [
+          {'slot': 'nav.item', 'label': 'Errands', 'icon': 'directions_car'},
+          {
+            'slot': 'bucks.card',
+            'title': 'Errands',
+            'subtitle': 'Ask friends for a hand',
+            'icon': 'campaign_rounded',
+            'color': '#34C759',
+          },
+        ],
+      };
+      final (manifest, error) = ExtensionManifest.parse(jsonEncode(json));
+      expect(error, isNull);
+      expect(manifest!.contributions.items, hasLength(2));
+      expect(manifest.contributions.firstInSlot('nav.item')!.label, 'Errands');
+      expect(manifest.contributions.inSlot('bucks.card').single.title,
+          'Errands');
+      expect(manifest.contributions.inSlot('bucks.card').single.colorHex,
+          '#34C759');
+      // Round-trips through the stored manifest JSON.
+      final again = ExtensionManifest.parse(jsonEncode(manifest.toJson()));
+      expect(again.$1!.contributions.items, hasLength(2));
+    });
+
+    test('bad contributions are rejected, not ignored', () {
+      final cases = <String, Map<String, dynamic>>{
+        'unknown slot': {'slot': 'toolbar.side', 'label': 'x', 'icon': 'add'},
+        'unbridged icon': {'slot': 'nav.item', 'label': 'x', 'icon': 'not_an_icon'},
+        'nav without label': {'slot': 'nav.item', 'icon': 'add'},
+        'card without title': {
+          'slot': 'bucks.card',
+          'subtitle': 'x',
+          'icon': 'add'
+        },
+        'bad color': {
+          'slot': 'bucks.card',
+          'title': 'x',
+          'icon': 'add',
+          'color': 'green'
+        },
+      };
+      for (final entry in cases.entries) {
+        final json = jsonDecode(_validManifest) as Map<String, dynamic>;
+        json['contributes'] = {
+          'items': [entry.value]
+        };
+        final (manifest, error) = ExtensionManifest.parse(jsonEncode(json));
+        expect(manifest, isNull, reason: entry.key);
+        expect(error, isNotNull, reason: entry.key);
+      }
+      // contributes itself must be an object with only items.
+      final json = jsonDecode(_validManifest) as Map<String, dynamic>;
+      json['contributes'] = {'navItem': {}};
+      expect(ExtensionManifest.parse(jsonEncode(json)).$2,
+          contains('unknown contributes field'));
+    });
   });
 
   group('bundle imports', () {
@@ -791,6 +851,57 @@ Widget build(BuildContext context) {
           isTrue);
       await ExtensionManager.instance.uninstall('com.example.weather');
       expect(ExtensionManager.instance.byId('com.example.weather'), isNull);
+    });
+
+    test('only enabled extensions contribute to shell slots', () async {
+      const contributing = '''
+{
+  "id": "com.example.shell",
+  "name": "Shell",
+  "version": "1.0.0",
+  "description": "Adds shell entries.",
+  "publisher": "Example Developer",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": [],
+  "contributes": {
+    "items": [
+      {"slot": "nav.item", "label": "Tools", "icon": "add"},
+      {"slot": "bucks.card", "title": "Tools", "icon": "add"},
+      {"slot": "feed.appBarAction", "label": "Tools", "icon": "add"},
+      {"slot": "profile.action", "label": "Tools", "icon": "add"}
+    ]
+  }
+}
+''';
+      await ExtensionManager.instance.uninstall('com.example.shell');
+      await ExtensionManager.instance.install(sources: {
+        'manifest.json': contributing,
+        'lib/main.dart': 'Widget build(BuildContext c) => const SizedBox();',
+      });
+      expect(ExtensionManager.instance.navContributors, hasLength(1));
+      expect(ExtensionManager.instance.homeCardContributors, hasLength(1));
+      expect(ExtensionManager.instance.contributorsTo('feed.appBarAction'),
+          hasLength(1));
+      expect(ExtensionManager.instance.contributorsTo('profile.action'),
+          hasLength(1));
+      await ExtensionManager.instance.setEnabled('com.example.shell', false);
+      expect(ExtensionManager.instance.navContributors, isEmpty);
+      expect(ExtensionManager.instance.homeCardContributors, isEmpty);
+      expect(ExtensionManager.instance.contributorsTo('feed.appBarAction'),
+          isEmpty);
+      await ExtensionManager.instance.uninstall('com.example.shell');
+    });
+
+    test('the revision notifier bumps on every change', () async {
+      final before = ExtensionManager.instance.revision.value;
+      await ExtensionManager.instance.install(sources: bundle());
+      expect(ExtensionManager.instance.revision.value,
+          greaterThan(before));
+      final afterInstall = ExtensionManager.instance.revision.value;
+      await ExtensionManager.instance.uninstall('com.example.weather');
+      expect(ExtensionManager.instance.revision.value,
+          greaterThan(afterInstall));
     });
 
     test('reinstalling the same id replaces the record (an update)', () async {

@@ -124,6 +124,48 @@ Validation (both at package time and at install time):
 - `permissions`: only names from the table above; an unknown name is an
   error, never silently ignored.
 
+## Contributing to the app's own UI
+
+An extension can also place itself in the app's shell, so users do not need
+to open the Extensions tab first. This is opt-in: an extension without a
+`contributes` block behaves exactly as before.
+
+```json
+{
+  "contributes": {
+    "items": [
+      {"slot": "nav.item", "label": "Errands", "icon": "campaign_rounded"},
+      {"slot": "bucks.card", "title": "Errands",
+       "subtitle": "Ask friends for a hand", "icon": "campaign_rounded",
+       "color": "#34C759"}
+    ]
+  }
+}
+```
+
+Supported slots:
+
+| Slot | Where it renders |
+| --- | --- |
+| `nav.item` | An extra icon in the home bottom navigation bar (max 3 extensions) |
+| `bucks.card` | A card at the bottom of the Bucks money hub |
+| `feed.appBarAction` | An icon button in the Feed header |
+| `profile.action` | A tile in the profile's "Your bucks" row |
+
+Rules:
+
+- `items` is a list; each item needs a `slot` from the table above.
+- `icon` must be a bridged icon name (see `lib/extensions/icon_names.dart`);
+  an unbridged name is rejected at install.
+- `nav.item` and the app-bar/action slots need a `label` (max 20 chars);
+  `bucks.card` needs a `title` (max 40) and accepts a `subtitle` (max 80).
+- `color` is optional and must look like `#34C759`.
+- Contributions only render while the extension is installed **and
+  enabled**; disabling it removes them from the shell immediately.
+- Tapping a contribution opens the extension's own screen.
+
+The install confirmation lists exactly which slots an extension will add.
+
 ## Building and publishing
 
 From the repo root:

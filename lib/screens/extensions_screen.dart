@@ -5,6 +5,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:file_picker/file_picker.dart';
 
 import 'package:buckme_savings/extensions/manager.dart';
+import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/registry.dart';
 import 'package:buckme_savings/screens/marketplace_screen.dart';
@@ -248,6 +249,32 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
                 Text(ext.manifest.description,
                     style: const TextStyle(
                         color: AppTheme.textDark, fontSize: 12.5)),
+              ],
+              if (ext.manifest.contributions.items.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                const Text('Adds to the app',
+                    style: TextStyle(
+                        color: AppTheme.textDark,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                for (final c in ext.manifest.contributions.items)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.widgets_outlined,
+                            color: AppTheme.accent, size: 15),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                              '${c.slot}: ${kContributionSlots[c.slot] ?? ''}',
+                              style: const TextStyle(
+                                  color: AppTheme.textDark, fontSize: 12)),
+                        ),
+                      ],
+                    ),
+                  ),
               ],
               const SizedBox(height: 12),
               const Text('Permissions',

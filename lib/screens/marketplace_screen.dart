@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:buckme_savings/extensions/manager.dart';
+import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/registry.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
@@ -88,6 +89,9 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     final permissions = manifest.permissions.isEmpty
         ? 'No permissions'
         : 'Permissions: ${manifest.permissions.map((p) => p.explanation).join(', ')}';
+    final contributions = manifest.contributions.isEmpty
+        ? ''
+        : '\n\nAdds: ${manifest.contributions.items.map((c) => '${c.slot} (${kContributionSlots[c.slot]})').join(', ')}';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -96,7 +100,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
         content: Text(
           'v${manifest.version} by ${manifest.publisher}\n'
-          '${manifest.description}\n\n$permissions',
+          '${manifest.description}\n\n$permissions$contributions',
           style: const TextStyle(color: AppTheme.textMuted, fontSize: 12.5),
         ),
         actions: [

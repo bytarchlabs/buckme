@@ -80,6 +80,13 @@ per permission in the extension details sheet. A revoked permission is
 removed from the effective grants (persisted separately from the manifest),
 and the next host-API call fails with `ExtensionPermissionException`.
 
+Contributions (`lib/extensions/manifest.dart`): an extension may declare
+named-slot entries (`nav.item`, `bucks.card`, `feed.appBarAction`,
+`profile.action`) that the shell renders while it is installed and enabled.
+The manifest is data, so the host resolves icon names through the bridged
+allowlist (`lib/extensions/icon_names.dart`) and `ExtensionManager.revision`
+notifies the shell to rebuild when the installed set changes.
+
 What extensions can never reach: the app's private keys, the peer identity,
 tokens, the raw SQLite database, other extensions' storage. Extension
 storage is namespaced under the extension id inside shared_preferences.

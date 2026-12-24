@@ -22,6 +22,9 @@ like any other errand ping.
 - Taking ("I'll do it"), completing and releasing pings.
 - Removing your own pings; hiding other people's (locally).
 - Live data: the list reloads from the host on every action.
+- Shell contributions: a nav-bar icon and a Bucks card, so the board is one
+  tap away without opening the Extensions tab (they disappear when the
+  extension is disabled).
 
 ## Differences from the original built-in screen
 
@@ -31,4 +34,4 @@ like any other errand ping.
 
 ## Publish
 
-Tag `com.example.errands@1.0.0` in `bytarchlabs/buckme-extensions`.
+Tag `com.example.errands@1.0.1` in `bytarchlabs/buckme-extensions`.

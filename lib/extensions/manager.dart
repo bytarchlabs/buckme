@@ -9,6 +9,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/foundation.dart';
 import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -83,10 +84,16 @@ class ExtensionManager {
 
   List<InstalledExtension> get installed => List.unmodifiable(_installed);
 
+  /// Bumps whenever the installed set changes (install, enable/disable,
+  /// uninstall, reload), so shell UI that mirrors extensions (the nav bar,
+  /// the Bucks hub cards) can rebuild without polling.
+  final ValueNotifier<int> revision = ValueNotifier<int>(0);
+
   /// Re-reads the store (called by the manager screen on return).
   Future<void> reload() async {
     _loaded = false;
     await _ensureLoaded();
+    revision.value++;
   }
 
   InstalledExtension? byId(String id) {
@@ -95,6 +102,31 @@ class ExtensionManager {
     }
     return null;
   }
+
+  /// Enabled extensions contributing to [slot], in install order.
+  List<InstalledExtension> contributorsTo(String slot) => [
+        for (final e in _installed)
+          if (e.enabled &&
+              e.manifest.contributions.firstInSlot(slot) != null)
+            e
+      ];
+
+  /// Enabled extensions contributing a nav-bar item, in install order.
+  /// Capped so a user who installs many cannot crowd out the app's own tabs.
+  static const int maxNavContributions = 3;
+
+  List<InstalledExtension> get navContributors {
+    final out = <InstalledExtension>[];
+    for (final e in contributorsTo('nav.item')) {
+      out.add(e);
+      if (out.length >= maxNavContributions) break;
+    }
+    return out;
+  }
+
+  /// Enabled extensions contributing a card to the Bucks hub.
+  List<InstalledExtension> get homeCardContributors =>
+      contributorsTo('bucks.card');
 
   Future<void> _ensureLoaded() async {
     if (_loaded) return;
@@ -129,6 +161,7 @@ class ExtensionManager {
       _storeKey,
       jsonEncode([for (final e in _installed) e.toJson()]),
     );
+    revision.value++;
   }
 
   /// Validates and installs a bundle. A bundle whose manifest is invalid or
