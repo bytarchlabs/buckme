@@ -24,7 +24,7 @@ const int kExtensionApiVersion = 1;
 /// Unknown slots are a manifest error, never silently dropped, and an
 /// extension without contributions behaves exactly as before.
 class ExtensionContributions {
-  const ExtensionContributions(this.items = const []);
+  const ExtensionContributions([this.items = const []]);
 
   final List<ExtensionContribution> items;
 
