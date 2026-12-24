@@ -5,6 +5,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/services/post_service.dart';
@@ -28,6 +29,10 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    final data = AppData();
+    data.debugResetForTest();
+    await data.init();
+    await data.clearAll();
     await ExtensionManager.instance.reload();
     for (final id in StoryService.publicStoryProviders) {
       await ExtensionManager.instance.uninstall(id);
