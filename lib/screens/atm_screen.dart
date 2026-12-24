@@ -18,7 +18,6 @@ import 'package:buckme_savings/models/carpool.dart';
 import 'package:buckme_savings/models/deal.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/spend_zone.dart';
-import 'package:buckme_savings/models/trail.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/feed_service.dart';
