@@ -458,8 +458,7 @@ Future<void> hostOpenUpdateSettings() =>
     buckmeHostCall($id, 'openUpdateSettings');
 Future<void> hostInstallUpdate(String path) =>
     buckmeHostCall($id, 'installUpdate', path);
-Future<String> hostVideoOpen(String url, {bool autoplay = true}) =>
-    buckmeHostCall($id, 'videoOpen', url, autoplay);
+String hostVideoCreate(String url) => buckmeHostCall($id, 'videoCreate', url);
 Widget hostVideoPlayer(String playerId, {double? aspectRatio}) =>
     buckmeHostCall($id, 'videoPlayer', playerId, aspectRatio);
 Map<String, dynamic> hostVideoState(String playerId) =>
@@ -1541,10 +1540,9 @@ class ExtensionRuntime {
               positional, 2, 'path', 'hostInstallUpdate'));
           return null;
         }();
-      case 'videoOpen':
-        return () async => api.openVideo(
-            D4.getRequiredArg<String>(positional, 2, 'url', 'hostVideoOpen'),
-            autoplay: positional.length > 3 && positional[3] == true);
+      case 'videoCreate':
+        return api.createVideo(
+            D4.getRequiredArg<String>(positional, 2, 'url', 'hostVideoCreate'));
       case 'videoPlayer':
         return api.videoPlayer(
             D4.getRequiredArg<String>(

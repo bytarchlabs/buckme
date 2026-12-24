@@ -346,8 +346,7 @@ Future<String> hostDownloadUpdate() => throw UnimplementedError();
 Future<bool> hostCanInstallUpdate() => throw UnimplementedError();
 Future<void> hostOpenUpdateSettings() => throw UnimplementedError();
 Future<void> hostInstallUpdate(String path) => throw UnimplementedError();
-Future<String> hostVideoOpen(String url, {bool autoplay = true}) =>
-    throw UnimplementedError();
+String hostVideoCreate(String url) => throw UnimplementedError();
 Widget hostVideoPlayer(String playerId, {double? aspectRatio}) =>
     throw UnimplementedError();
 Map<String, dynamic> hostVideoState(String playerId) =>

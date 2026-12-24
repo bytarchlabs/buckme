@@ -539,7 +539,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _open() async {
     try {
-      final id = await hostVideoOpen(widget.videoUrl);
+      final id = hostVideoCreate(widget.videoUrl);
       if (!mounted) return;
       setState(() => _playerId = id);
       if (widget.startAt > 0) await hostVideoSeek(id, widget.startAt.toDouble());
@@ -625,25 +625,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
       body: SafeArea(
         child: _error != null
             ? Center(
-                child: Text(_error!,
-                    style:
-                        const TextStyle(color: kTextMuted, fontSize: 13)))
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(_error!,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: kTextMuted, fontSize: 13)),
+                ),
+              )
             : id == null
                 ? const Center(
                     child: CircularProgressIndicator(color: kPrimary))
-                : Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Center(
-                        child: GestureDetector(
-                          onTap: () =>
-                              setState(() => _controls = !_controls),
-                          child: hostVideoPlayer(id),
+                : LayoutBuilder(builder: (context, box) {
+                    final width = box.maxWidth.isFinite
+                        ? box.maxWidth
+                        : 360.0;
+                    return Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Center(
+                          child: GestureDetector(
+                            onTap: () =>
+                                setState(() => _controls = !_controls),
+                            child: SizedBox(
+                              width: width,
+                              child: hostVideoPlayer(id),
+                            ),
+                          ),
                         ),
-                      ),
-                      if (_controls) _overlay(),
-                    ],
-                  ),
+                        if (_controls) _overlay(),
+                      ],
+                    );
+                  }),
       ),
     );
   }

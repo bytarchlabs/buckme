@@ -400,6 +400,8 @@ class ExtensionHostApi {
   /// Logs a line to the extension's own log ring (for the manager screen).
   void log(String message) {
     ExtensionLog.instance.add(extensionId, message);
+    // Also to logcat so a failure can be read off the device.
+    debugPrint('[ext $extensionId] $message');
   }
 
   // ---- feed (public posts and stories) ----
@@ -544,6 +546,8 @@ class ExtensionHostApi {
   /// opens many streams cannot leak controllers.
   static const int _maxPlayers = 4;
   final Map<String, VideoPlayerController> _players = {};
+  final Map<String, String> _playerUrls = {};
+  final Map<String, String> _playerErrors = {};
   final List<String> _playerOrder = [];
   int _playerSeq = 0;
 
@@ -553,56 +557,72 @@ class ExtensionHostApi {
     return c;
   }
 
-  /// Opens [url] (HLS .m3u8, MP4, ...) and loads it. Returns the player id to
-  /// pass to [videoPlayer] / [videoState] / the controls. Throws when the
-  /// stream cannot be loaded.
-  Future<String> openVideo(String url, {bool autoplay = true}) async {
+  /// Creates a player for [url] (HLS .m3u8, MP4, ...) without waiting for the
+  /// network. Returns the player id: the widget for it ([videoPlayer]) does
+  /// the loading and shows the errors, so nothing here has to be awaited
+  /// before the UI can appear.
+  String createVideo(String url) {
     grants.require(ExtensionPermission.media);
     final clean = url.trim();
     if (!clean.startsWith('https://') && !clean.startsWith('http://')) {
       throw ArgumentError('url must be http(s)');
     }
-    final controller = VideoPlayerController.networkUrl(Uri.parse(clean));
-    await controller.initialize();
-    if (autoplay) await controller.play();
     final id = 'vid-${++_playerSeq}';
-    _players[id] = controller;
+    _playerUrls[id] = clean;
     _playerOrder.add(id);
     // Close the oldest players past the cap.
     while (_playerOrder.length > _maxPlayers) {
       final old = _playerOrder.removeAt(0);
       final oldController = _players.remove(old);
+      _playerUrls.remove(old);
+      _playerErrors.remove(old);
       try {
-        await oldController?.dispose();
+        oldController?.dispose();
       } catch (_) {}
     }
     return id;
   }
 
   /// The player widget for [id] (the interpreter cannot build it itself).
+  /// It loads the stream, then shows it with tap-to-play/pause and its own
+  /// loading and error states.
   Widget videoPlayer(String id, {double? aspectRatio}) {
     grants.require(ExtensionPermission.media);
-    final c = _player(id);
-    return AspectRatio(
-      aspectRatio: aspectRatio ?? c.value.aspectRatio,
-      child: VideoPlayer(c),
+    if (!_playerUrls.containsKey(id)) throw ArgumentError('no such player: $id');
+    final view = _VideoPlayerView(
+      key: ValueKey(id),
+      id: id,
+      url: _playerUrls[id]!,
+      aspectRatio: aspectRatio,
+      controllerFor: (key) async {
+        final existing = _players[id];
+        if (existing != null) return existing;
+        final controller = VideoPlayerController.networkUrl(Uri.parse(key));
+        await controller.initialize();
+        _players[id] = controller;
+        return controller;
+      },
+      onError: (message) => _playerErrors[id] = message,
     );
+    return view;
   }
 
   /// A snapshot of [id]: `position` (s), `duration` (s), `playing`,
-  /// `buffering`, `ended`, `width`, `height`, `aspectRatio`.
+  /// `buffering`, `ended`, `width`, `height`, `aspectRatio`, `error`.
   Map<String, dynamic> videoState(String id) {
     grants.require(ExtensionPermission.media);
-    final v = _player(id).value;
+    final c = _players[id];
+    final v = c?.value;
     return {
-      'position': v.position.inMilliseconds / 1000.0,
-      'duration': v.duration.inMilliseconds / 1000.0,
-      'playing': v.isPlaying,
-      'buffering': v.isBuffering,
-      'ended': v.isCompleted,
-      'width': v.size.width,
-      'height': v.size.height,
-      'aspectRatio': v.aspectRatio,
+      'position': (v?.position.inMilliseconds ?? 0) / 1000.0,
+      'duration': (v?.duration.inMilliseconds ?? 0) / 1000.0,
+      'playing': v?.isPlaying ?? false,
+      'buffering': v?.isBuffering ?? true,
+      'ended': v?.isCompleted ?? false,
+      'width': v?.size.width ?? 0,
+      'height': v?.size.height ?? 0,
+      'aspectRatio': v?.aspectRatio ?? 16 / 9,
+      'error': _playerErrors[id],
     };
   }
 
@@ -3184,4 +3204,108 @@ class _EmptyCaptionFile extends ClosedCaptionFile {
 
   @override
   List<Caption> get captions => const [];
+}
+
+/// The native video player handed to extensions. It owns the loading: the
+/// extension only asks for the widget by id, so a slow or broken stream shows
+/// a spinner or the error here instead of failing the extension's build.
+class _VideoPlayerView extends StatefulWidget {
+  const _VideoPlayerView({
+    super.key,
+    required this.id,
+    required this.url,
+    required this.controllerFor,
+    required this.onError,
+    this.aspectRatio,
+  });
+
+  final String id;
+  final String url;
+  final double? aspectRatio;
+  final Future<VideoPlayerController> Function(String url) controllerFor;
+  final void Function(String message) onError;
+
+  @override
+  State<_VideoPlayerView> createState() => _VideoPlayerViewState();
+}
+
+class _VideoPlayerViewState extends State<_VideoPlayerView> {
+  VideoPlayerController? _controller;
+  String? _error;
+  bool _ready = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final controller = await widget.controllerFor(widget.url);
+      controller.addListener(_changed);
+      await controller.play();
+      if (!mounted) return;
+      setState(() {
+        _controller = controller;
+        _ready = true;
+      });
+    } catch (e) {
+      final message = e.toString().replaceFirst('Exception: ', '');
+      widget.onError(message);
+      if (!mounted) return;
+      setState(() => _error = message);
+    }
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _controller?.removeListener(_changed);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_error != null) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        color: Colors.black,
+        alignment: Alignment.center,
+        child: Text(
+          'Could not play this stream.\n$_error',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: Colors.white70, fontSize: 12),
+        ),
+      );
+    }
+    final controller = _controller;
+    if (!_ready || controller == null) {
+      return const AspectRatio(
+        aspectRatio: 16 / 9,
+        child: ColoredBox(
+          color: Colors.black,
+          child: Center(
+              child: CircularProgressIndicator(color: Colors.white70)),
+        ),
+      );
+    }
+    final ratio = widget.aspectRatio ?? controller.value.aspectRatio;
+    return GestureDetector(
+      onTap: () {
+        if (controller.value.isPlaying) {
+          controller.pause();
+        } else {
+          controller.play();
+        }
+      },
+      child: AspectRatio(
+        aspectRatio: ratio > 0 ? ratio : 16 / 9,
+        child: VideoPlayer(controller),
+      ),
+    );
+  }
 }
