@@ -20,6 +20,7 @@ class MediaTitle {
     this.quality = '',
     this.isDub = false,
     this.isSub = false,
+    this.type = '',
   });
 
   final String name;
@@ -32,6 +33,9 @@ class MediaTitle {
   final String quality;
   final bool isDub;
   final bool isSub;
+
+  /// 'Movie', 'TV', ... (CloudStream's TvType).
+  final String type;
 }
 
 /// One playable row on a title page (an episode, a channel, a film).
@@ -149,6 +153,7 @@ class ArchiveOrgProvider extends Provider {
             posterUrl: '$_base/services/img/${d['identifier']}',
             score: _score(d['avg_rating']),
             quality: 'HD',
+            type: 'Movie',
           )
     ];
   }

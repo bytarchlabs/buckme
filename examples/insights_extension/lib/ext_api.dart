@@ -375,3 +375,10 @@ Widget hostPoster(String url, {double? width, double? height, double radius = 0}
 
 // Opens an http(s) link outside the app (the browser). true when it opened.
 Future<bool> hostOpenUrl(String url) => throw UnimplementedError();
+
+Future<List<Map<String, dynamic>>> hostListFiles() =>
+    throw UnimplementedError();
+Future<String?> hostReadFile(String name) => throw UnimplementedError();
+Future<void> hostWriteFile(String name, String contents) =>
+    throw UnimplementedError();
+Future<bool> hostDeleteFile(String name) => throw UnimplementedError();

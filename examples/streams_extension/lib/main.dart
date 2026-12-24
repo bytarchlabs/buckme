@@ -267,7 +267,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   List<MediaTitle> _trending = [];
   bool _busy = true;
-  int _hero = 0;
+  final int _hero = 0;
 
   @override
   void initState() {
@@ -317,14 +317,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () => widget.onOpen(hero),
               ),
             if (continueWatching.isNotEmpty) ...[
-              CsRailHeader(title: 'Continue Watching'),
+              const CsRailHeader(title: 'Continue Watching'),
               _posterRail([
                 for (final e in continueWatching)
                   _libraryPoster(e, progress: true),
               ]),
             ],
             if (widget.history.isNotEmpty) ...[
-              CsRailHeader(title: 'Recent'),
+              const CsRailHeader(title: 'Recent'),
               _posterRail([
                 for (final e in widget.history.take(12))
                   CsPoster(
@@ -335,7 +335,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
               ]),
             ],
-            CsRailHeader(title: 'Trending'),
+            const CsRailHeader(title: 'Trending'),
             if (_trending.isEmpty)
               const Padding(
                 padding: EdgeInsets.all(csPadding),
@@ -1296,7 +1296,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       const Spacer(),
                       IconButton(
                         tooltip: 'Speed',
-                        onPressed: _setSpeed,
+                        onPressed: () => _setSpeed(null),
                         icon: Text(_speed == null ? '1x' : '${_speed}x',
                             style: const TextStyle(
                                 color: csWhite,

@@ -12,8 +12,6 @@
 
 import 'package:flutter/material.dart';
 
-import 'ext_api.dart';
-
 // ---- colors (CloudStream dark theme) ----
 
 const Color csPrimary = Color(0xFF3D50FA);
