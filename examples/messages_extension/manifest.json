@@ -1,0 +1,10 @@
+{
+  "id": "com.example.messages",
+  "name": "Messages",
+  "version": "1.0.0",
+  "description": "Private message threads as an extension: see your chats with friends and groups, search them and open one. Messages travel over the peer network, encrypted end to end.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["chat", "navigation"]
+}

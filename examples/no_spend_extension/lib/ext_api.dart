@@ -73,6 +73,8 @@ Future<bool> hostNudge(String peerId) => throw UnimplementedError();
 List<Map<String, dynamic>> hostConversations() => throw UnimplementedError();
 List<Map<String, dynamic>> hostMessages(String peerId) =>
     throw UnimplementedError();
+List<Map<String, dynamic>> hostGroupMessages(String groupId) =>
+    throw UnimplementedError();
 Future<bool> hostSendMessage(String peerId, String text) =>
     throw UnimplementedError();
 List<Map<String, dynamic>> hostGroups() => throw UnimplementedError();
@@ -86,6 +88,9 @@ Future<void> hostLeaveGroup(String groupId) => throw UnimplementedError();
 // ---- location ----
 
 List<Map<String, dynamic>> hostNearbyFriends() => throw UnimplementedError();
+Future<bool> hostNavigate(String route) => throw UnimplementedError();
+Future<bool> hostOpenChat({String peerId = '', String groupId = ''}) =>
+    throw UnimplementedError();
 Future<Map<String, dynamic>?> hostLocationSnapshot() =>
     throw UnimplementedError();
 double hostDistanceMeters(

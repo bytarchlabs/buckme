@@ -250,7 +250,17 @@ class ExtensionManifest {
       return (const ExtensionContributions(), 'contributes must be an object');
     }
     final rawItems = raw['items'];
-    if (rawItems == null) return (const ExtensionContributions(), null);
+    if (rawItems == null) {
+      for (final key in raw.keys) {
+        if (key != 'items') {
+          return (
+            const ExtensionContributions(),
+            'unknown contributes field "$key" (only items is supported)'
+          );
+        }
+      }
+      return (const ExtensionContributions(), null);
+    }
     if (rawItems is! List) {
       return (const ExtensionContributions(), 'contributes.items must be a list');
     }

@@ -19,6 +19,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/services/navigator_key.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/no_spend.dart';
@@ -531,6 +532,28 @@ class ExtensionHostApi {
     return [
       for (final m in AppData.instance.messages
           .where((m) => m.groupId.isEmpty && m.peerId == clean)
+          .toList()
+        ..sort((a, b) => a.timestamp.compareTo(b.timestamp)))
+        {
+          'id': m.id,
+          'authorName': m.authorName,
+          'text': m.text,
+          'timestamp': m.timestamp,
+          'mine': m.mine,
+          'read': m.read,
+          'attachmentKind': m.attachmentKind,
+        }
+    ];
+  }
+
+  /// The messages in one group chat, oldest first (same message shape as
+  /// [conversations]).
+  List<Map<String, dynamic>> groupMessages(String groupId) {
+    grants.require(ExtensionPermission.chat);
+    final clean = groupId.trim();
+    return [
+      for (final m in AppData.instance.messages
+          .where((m) => m.groupId == clean)
           .toList()
         ..sort((a, b) => a.timestamp.compareTo(b.timestamp)))
         {
@@ -1538,6 +1561,51 @@ class ExtensionHostApi {
           remaining.fold<double>(0.0, (s, t) => s + t.minutes * t.count),
     );
     return commute();
+  }
+
+  // ---- navigation ----
+  //
+  // Extensions cannot push arbitrary routes: only the allowlist below is
+  // reachable, each entry a native screen that reads no user data beyond
+  // what its own screen shows. Only with the `navigation` permission.
+
+  /// Host routes an extension may open, with what they show.
+  static const Map<String, String> navigableRoutes = {
+    '/messages': 'Your message threads',
+    '/friends': 'Friends over the peer network',
+    '/extensions': 'Installed extensions',
+    '/marketplace': 'The extension marketplace',
+    '/tips': 'Money tips',
+    '/scan-receipt': 'Scan a receipt',
+    '/checking': 'Checking account',
+    '/savings': 'Family Savings',
+  };
+
+  /// Opens one allowlisted host route. Returns false when the route is not
+  /// in [navigableRoutes]. The route opens through the app's navigator, so
+  /// the extension's own screen stays underneath it.
+  Future<bool> navigate(String route) async {
+    grants.require(ExtensionPermission.navigation);
+    final clean = route.trim();
+    final nav = appNavigatorKey.currentState;
+    if (!navigableRoutes.containsKey(clean) || nav == null) return false;
+    await nav.pushNamed(clean);
+    return true;
+  }
+
+  /// Opens a chat with a friend ([peerId]) or a group ([groupId]). This is
+  /// the only navigation with an argument besides the route itself, so the
+  /// peer/group is validated by the chat screen, not trusted from here.
+  Future<bool> openChat({String peerId = '', String groupId = ''}) async {
+    grants.require(ExtensionPermission.navigation);
+    final nav = appNavigatorKey.currentState;
+    if (nav == null) return false;
+    if (peerId.trim().isEmpty && groupId.trim().isEmpty) return false;
+    await nav.pushNamed('/chat', arguments: {
+      if (peerId.trim().isNotEmpty) 'peer': peerId.trim(),
+      if (groupId.trim().isNotEmpty) 'group': groupId.trim(),
+    });
+    return true;
   }
 
   /// Runs a one-shot prompt through the user's selected local chat model.

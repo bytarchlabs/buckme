@@ -129,6 +129,8 @@ List<Map<String, dynamic>> hostConversations() =>
     buckmeHostCall($id, 'conversations');
 List<Map<String, dynamic>> hostMessages(String peerId) =>
     buckmeHostCall($id, 'messages', peerId);
+List<Map<String, dynamic>> hostGroupMessages(String groupId) =>
+    buckmeHostCall($id, 'groupMessages', groupId);
 Future<bool> hostSendMessage(String peerId, String text) =>
     buckmeHostCall($id, 'sendMessage', peerId, text);
 List<Map<String, dynamic>> hostGroups() => buckmeHostCall($id, 'groups');
@@ -141,6 +143,10 @@ Future<void> hostLeaveGroup(String groupId) =>
     buckmeHostCall($id, 'leaveGroup', groupId);
 List<Map<String, dynamic>> hostNearbyFriends() =>
     buckmeHostCall($id, 'nearbyFriends');
+Future<bool> hostNavigate(String route) =>
+    buckmeHostCall($id, 'navigate', route);
+Future<bool> hostOpenChat({String peerId = '', String groupId = ''}) =>
+    buckmeHostCall($id, 'openChat', peerId, groupId);
 Future<Map<String, dynamic>?> hostLocationSnapshot() =>
     buckmeHostCall($id, 'locationSnapshot');
 double hostDistanceMeters(
@@ -592,6 +598,9 @@ class ExtensionRuntime {
       case 'messages':
         return api.messages(D4.getRequiredArg<String>(
             positional, 2, 'peerId', 'hostMessages'));
+      case 'groupMessages':
+        return api.groupMessages(D4.getRequiredArg<String>(
+            positional, 2, 'groupId', 'hostGroupMessages'));
       case 'sendMessage':
         return () async => api.sendMessage(
             D4.getRequiredArg<String>(
@@ -626,6 +635,17 @@ class ExtensionRuntime {
         }();
       case 'nearbyFriends':
         return api.nearbyFriends();
+      case 'navigate':
+        return () async => api.navigate(D4.getRequiredArg<String>(
+            positional, 2, 'route', 'hostNavigate'));
+      case 'openChat':
+        final peerId = positional.length > 2 && positional[2] is String
+            ? positional[2] as String
+            : '';
+        final groupId = positional.length > 3 && positional[3] is String
+            ? positional[3] as String
+            : '';
+        return () async => api.openChat(peerId: peerId, groupId: groupId);
       case 'locationSnapshot':
         return () async => api.locationSnapshot();
       case 'distanceMeters':

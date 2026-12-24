@@ -58,9 +58,10 @@ import 'package:buckme_savings/services/tip_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/services/deep_links.dart';
 import 'package:buckme_savings/services/receipt_store.dart';
+import 'package:buckme_savings/services/navigator_key.dart';
 
-/// Lets the background update checker show dialogs on the running app.
-final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+export 'package:buckme_savings/services/navigator_key.dart'
+    show appNavigatorKey;
 
 /// Lets deep links report a link whose content is gone.
 final GlobalKey<ScaffoldMessengerState> appMessengerKey =
