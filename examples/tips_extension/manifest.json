@@ -1,0 +1,15 @@
+{
+  "id": "com.example.tips",
+  "name": "Tips",
+  "version": "1.0.0",
+  "description": "Money tips as an extension: the AI-written savings tips inbox with read/unread state, a daily auto-tip toggle and on-demand generation from your local model.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["tips"],
+  "contributes": {
+    "items": [
+      {"slot": "feed.appBarAction", "label": "Tips", "icon": "lightbulb_outline"}
+    ]
+  }
+}

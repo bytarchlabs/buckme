@@ -50,6 +50,10 @@ enum ExtensionPermission {
 
   /// Read the user's location and nearby friends (hostLocation*).
   location,
+
+  /// Read and generate the AI-written savings tips (hostTips*). Generating
+  /// spends the user's local model, so it is a separate grant from `ai`.
+  tips,
 }
 
 extension ExtensionPermissionX on ExtensionPermission {
@@ -66,6 +70,7 @@ extension ExtensionPermissionX on ExtensionPermission {
         ExtensionPermission.feed => 'feed',
         ExtensionPermission.chat => 'chat',
         ExtensionPermission.location => 'location',
+        ExtensionPermission.tips => 'tips',
       };
 
   /// What the user is told this permission means.
@@ -89,6 +94,8 @@ extension ExtensionPermissionX on ExtensionPermission {
           'Read your messages and send messages as you',
         ExtensionPermission.location =>
           'See your location and which friends are nearby',
+        ExtensionPermission.tips =>
+          'Read your money tips and ask your local AI model for new ones',
       };
 }
 

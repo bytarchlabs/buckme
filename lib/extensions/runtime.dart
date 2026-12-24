@@ -371,6 +371,15 @@ Future<double> hostSweepRoundUpPot() =>
     buckmeHostCall($id, 'sweepRoundUpPot');
 Map<String, dynamic> hostSavingsProgress() =>
     buckmeHostCall($id, 'savingsProgress');
+List<Map<String, dynamic>> hostTips() => buckmeHostCall($id, 'tips');
+bool get hostTipsAutoEnabled => buckmeHostCall($id, 'tipsAutoEnabled');
+Future<void> hostSetTipsAuto(bool on) =>
+    buckmeHostCall($id, 'setTipsAuto', on);
+Future<void> hostMarkTipRead(int id) => buckmeHostCall($id, 'markTipRead', id);
+Future<void> hostRemoveTip(int id) => buckmeHostCall($id, 'removeTip', id);
+Future<void> hostClearTips() => buckmeHostCall($id, 'clearTips');
+Future<String> hostGenerateTip() => buckmeHostCall($id, 'generateTip');
+Future<bool> get hostTipsModelReady => buckmeHostCall($id, 'tipsModelReady');
 ''';
 }
 
@@ -1212,6 +1221,38 @@ class ExtensionRuntime {
         return () async => api.sweepRoundUpPot();
       case 'savingsProgress':
         return api.savingsProgress;
+      case 'tips':
+        return api.tips();
+      case 'tipsAutoEnabled':
+        return api.tipsAutoEnabled;
+      case 'setTipsAuto':
+        return () async {
+          await api.setTipsAuto(positional.length > 2 && positional[2] == true);
+          return null;
+        }();
+      case 'markTipRead':
+        return () async {
+          await api.markTipRead(positional.length > 2 && positional[2] is num
+              ? (positional[2] as num).toInt()
+              : 0);
+          return null;
+        }();
+      case 'removeTip':
+        return () async {
+          await api.removeTip(positional.length > 2 && positional[2] is num
+              ? (positional[2] as num).toInt()
+              : 0);
+          return null;
+        }();
+      case 'clearTips':
+        return () async {
+          await api.clearTips();
+          return null;
+        }();
+      case 'generateTip':
+        return () async => api.generateTip();
+      case 'tipsModelReady':
+        return api.tipsModelReady;
       default:
         throw StateError('Unknown host API operation "$op"');
     }

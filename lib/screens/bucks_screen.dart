@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
-import 'package:buckme_savings/services/tip_store.dart';
 import 'package:buckme_savings/widgets/quick_add_sheet.dart';
 import 'package:buckme_savings/extensions/icon_names.dart';
 import 'package:buckme_savings/extensions/manager.dart';
@@ -54,23 +53,6 @@ class BucksScreen extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
-                ListenableBuilder(
-                  listenable: TipStore.instance,
-                  builder: (context, _) {
-                    final unread = TipStore.instance.unreadCount;
-                    return IconButton(
-                      onPressed: () => Navigator.pushNamed(context, '/tips'),
-                      tooltip: 'Tips',
-                      icon: Badge(
-                        isLabelVisible: unread > 0,
-                        label: Text('$unread'),
-                        backgroundColor: AppTheme.primary,
-                        child: const Icon(Icons.lightbulb_outline,
-                            color: AppTheme.textDark),
-                      ),
-                    );
-                  },
-                ),
                 IconButton(
                   onPressed: () => Navigator.pushNamed(context, '/settings'),
                   tooltip: 'Settings',

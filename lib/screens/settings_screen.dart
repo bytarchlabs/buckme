@@ -425,14 +425,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => Navigator.pushNamed(context, '/chat-model'),
             ),
             const SizedBox(height: 8),
-            _Section(title: 'AI features'),
-            _Tile(
-              icon: Icons.lightbulb_outline,
-              title: 'AI tips',
-              subtitle: 'Daily money tips written by your local model',
-              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-              onTap: () => Navigator.pushNamed(context, '/tips'),
-            ),
             const SizedBox(height: 8),
             _Section(title: 'Cloud AI (bytarch)'),
             _SwitchTile(

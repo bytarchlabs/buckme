@@ -101,7 +101,7 @@ class TipService {
           title: 'BuckMe tip: ${_titleFor(tip)}',
           body: tip.length > 180 ? '${tip.substring(0, 180)}…' : tip,
           id: tipNotificationId,
-          payload: '/tips',
+          payload: '/extensions',
         );
       }
       if (automatic) {

@@ -972,6 +972,24 @@ Widget build(BuildContext context) {
       expect(granted.savingsProgress['streakDays'], isA<int>());
     });
 
+    test('tips read, manage and generate with the tips grant', () async {
+      final api = buildApi({});
+      expect(() => api.tips(),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.tips});
+      expect(granted.tips(), isEmpty);
+      expect(granted.tipsAutoEnabled, isA<bool>());
+      await granted.setTipsAuto(true);
+      expect(granted.tipsAutoEnabled, isTrue);
+      await granted.setTipsAuto(false);
+      expect(granted.tipsAutoEnabled, isFalse);
+      // No chat model is loaded in tests: generation reports that instead
+      // of inventing a tip.
+      expect(await granted.tipsModelReady, isFalse);
+      expect(await granted.generateTip(), 'no_model');
+      await granted.clearTips();
+    });
+
     test('location snapshot and distance with the location grant', () {
       final api = buildApi({});
       expect(() => api.locationSnapshot(),
