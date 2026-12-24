@@ -218,6 +218,10 @@ class _WithBackButton extends StatelessWidget {
       _inject(child, context) ?? const SizedBox.shrink();
 }
 
+/// Like [_inject], for a child slot that must not be null.
+Widget _injectChild(Widget child, BuildContext context) =>
+    _inject(child, context) ?? child;
+
 Widget? _inject(Widget? widget, BuildContext context) {
   if (widget == null) return null;
   if (widget is AppBar) {
@@ -282,7 +286,7 @@ Widget? _inject(Widget? widget, BuildContext context) {
       textDirection: widget.textDirection,
       verticalDirection: widget.verticalDirection,
       textBaseline: widget.textBaseline,
-      children: [for (final c in widget.children) _inject(c, context)],
+      children: [for (final c in widget.children) _injectChild(c, context)],
     );
   }
   if (widget is Row) {
@@ -294,26 +298,26 @@ Widget? _inject(Widget? widget, BuildContext context) {
       textDirection: widget.textDirection,
       verticalDirection: widget.verticalDirection,
       textBaseline: widget.textBaseline,
-      children: [for (final c in widget.children) _inject(c, context)],
+      children: [for (final c in widget.children) _injectChild(c, context)],
     );
   }
   if (widget is Padding) {
     return Padding(
       padding: widget.padding,
-      child: _inject(widget.child, context),
+      child: _injectChild(widget.child, context),
     );
   }
   if (widget is Expanded) {
     return Expanded(
       flex: widget.flex,
-      child: _inject(widget.child, context),
+      child: _injectChild(widget.child, context),
     );
   }
   if (widget is Flexible) {
     return Flexible(
       flex: widget.flex,
       fit: widget.fit,
-      child: _inject(widget.child, context),
+      child: _injectChild(widget.child, context),
     );
   }
   if (widget is SizedBox) {
@@ -323,7 +327,7 @@ Widget? _inject(Widget? widget, BuildContext context) {
         : SizedBox(
             width: widget.width,
             height: widget.height,
-            child: _inject(c, context),
+            child: _injectChild(c, context),
           );
   }
   if (widget is Container) {
@@ -340,7 +344,7 @@ Widget? _inject(Widget? widget, BuildContext context) {
             decoration: widget.decoration,
             constraints: constraints,
             margin: widget.margin,
-            child: _inject(c, context),
+            child: _injectChild(c, context),
           );
   }
   if (widget is SafeArea) {
@@ -351,7 +355,7 @@ Widget? _inject(Widget? widget, BuildContext context) {
       left: widget.left,
       right: widget.right,
       minimum: widget.minimum,
-      child: _inject(widget.child, context),
+      child: _injectChild(widget.child, context),
     );
   }
   if (widget is KeyedSubtree) {
