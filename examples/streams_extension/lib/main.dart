@@ -390,14 +390,15 @@ class _TitleScreenState extends State<TitleScreen> {
       return;
     }
     final resume = widget.library.resumeSeconds[links.videoUrl] ?? 0;
+    final videoUrl = links.videoUrl;
+    final subtitleUrl = links.subtitleUrl;
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => PlayerScreen(
         title: widget.title.name,
-        videoUrl: links!.videoUrl,
-        subtitleUrl: links.subtitleUrl,
+        videoUrl: videoUrl,
+        subtitleUrl: subtitleUrl,
         startAt: resume,
-        onProgress: (seconds) =>
-            widget.onResumeChanged(links.videoUrl, seconds),
+        onProgress: (seconds) => widget.onResumeChanged(videoUrl, seconds),
       ),
     ));
   }
