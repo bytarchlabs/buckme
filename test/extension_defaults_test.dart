@@ -109,7 +109,8 @@ void main() {
     // The user uninstalls it on purpose...
     await ExtensionManager.instance.uninstall('com.example.messages');
     await ExtensionDefaultsService.instance.optOut('com.example.messages');
-    // ...and the next app start does not bring it back.
+    // ...and a later app start (marker cleared, prefs kept) does not bring
+    // it back.
     await ExtensionDefaultsService.instance.debugReset();
     final installed =
         await ExtensionDefaultsService.instance.installDefaultsIfNeeded();

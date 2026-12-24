@@ -49,43 +49,44 @@ class ExtensionDefaultsService {
       final (entries, _) =
           await ExtensionRegistry.instance.fetchCatalog();
       final wanted = entries.where((e) => e.installByDefault).toList();
-      if (wanted.isNotEmpty) {
-        final manager = ExtensionManager.instance;
-        await manager.reload();
-        final optedOut = await optOuts();
-        final (listings, _) = await ExtensionRegistry.instance.fetchListings();
-        for (final entry in wanted) {
-          if (optedOut.contains(entry.id)) continue;
-          if (manager.byId(entry.id) != null) continue;
-          final candidates =
-              listings.where((l) => l.manifest.id == entry.id).toList()
-                ..sort((a, b) => ExtensionRegistry.compareVersions(
-                    b.manifest.version, a.manifest.version));
-          if (candidates.isEmpty) continue;
-          try {
-            final sources = await ExtensionRegistry.instance
-                .downloadBundle(candidates.first);
-            final error = await manager.install(sources: sources);
-            if (error == null) installed++;
-          } catch (_) {
-            // One failed default must not block the others.
+      // An empty catalog means the fetch failed (fetchCatalog returns empty
+      // on error), so leave the marker unwritten and retry next start.
+      if (entries.isNotEmpty) {
+        if (wanted.isNotEmpty) {
+          final manager = ExtensionManager.instance;
+          await manager.reload();
+          final optedOut = await optOuts();
+          final (listings, _) = await ExtensionRegistry.instance.fetchListings();
+          for (final entry in wanted) {
+            if (optedOut.contains(entry.id)) continue;
+            if (manager.byId(entry.id) != null) continue;
+            final candidates =
+                listings.where((l) => l.manifest.id == entry.id).toList()
+                  ..sort((a, b) => ExtensionRegistry.compareVersions(
+                      b.manifest.version, a.manifest.version));
+            if (candidates.isEmpty) continue;
+            try {
+              final sources = await ExtensionRegistry.instance
+                  .downloadBundle(candidates.first);
+              final error = await manager.install(sources: sources);
+              if (error == null) installed++;
+            } catch (_) {
+              // One failed default must not block the others.
+            }
           }
         }
+        await prefs.setBool(_doneKey, true);
       }
-      // Mark done even when the catalog was empty: a network failure simply
-      // leaves the defaults for the next start, since the marker is only
-      // written after a successful catalog read.
-      await prefs.setBool(_doneKey, true);
     } catch (_) {
       // Offline or a bad catalog: try again next start.
     }
     return installed;
   }
 
-  /// Test-only: clears the once-per-phone marker and the opt-out list.
+  /// Test-only: clears the once-per-phone marker (the opt-out list is left
+  /// alone; a test that wants a clean slate resets the prefs).
   Future<void> debugReset() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_doneKey);
-    await prefs.remove(_optOutKey);
   }
 }
