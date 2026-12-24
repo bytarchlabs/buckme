@@ -525,6 +525,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _save;
   bool _controls = true;
   bool _subsOn = false;
+  bool _started = false;
   String? _error;
 
   double get _position => ((_state['position'] as num?) ?? 0).toDouble();
@@ -534,28 +535,37 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
-    _open();
-  }
-
-  Future<void> _open() async {
+    // Everything here is synchronous: the player widget loads the stream on
+    // its own, so no host future has to be awaited before the UI appears.
     try {
       final id = hostVideoCreate(widget.videoUrl);
-      if (!mounted) return;
-      setState(() => _playerId = id);
-      if (widget.startAt > 0) await hostVideoSeek(id, widget.startAt.toDouble());
-      if ((widget.subtitleUrl ?? '').isNotEmpty) {
-        try {
-          await hostVideoSetSubtitles(id, widget.subtitleUrl!);
-          _subsOn = true;
-        } catch (_) {}
-      }
+      _playerId = id;
       _poll = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
       _save = Timer.periodic(const Duration(seconds: 5), (_) {
         if (_position > 0) widget.onProgress(_position.round());
       });
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      _error = e.toString().replaceFirst('Exception: ', '');
+    }
+  }
+
+  /// Runs once the first frame is up, when seeking and subtitles have a
+  /// player to talk to.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final id = _playerId;
+    if (id == null || _started) return;
+    _started = true;
+    if (widget.startAt > 0) {
+      hostVideoSeek(id, widget.startAt.toDouble()).catchError((_) {});
+    }
+    if ((widget.subtitleUrl ?? '').isNotEmpty) {
+      hostVideoSetSubtitles(id, widget.subtitleUrl!)
+          .then((_) {
+            if (mounted) setState(() => _subsOn = true);
+          })
+          .catchError((_) {});
     }
   }
 

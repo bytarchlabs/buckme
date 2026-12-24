@@ -1097,14 +1097,18 @@ Widget build(BuildContext context) {
 
     test('media ops need the media grant', () {
       final api = buildApi({});
-      expect(() => api.openVideo('https://example.com/a.m3u8'),
+      expect(() => api.createVideo('https://example.com/a.m3u8'),
           throwsA(isA<ExtensionPermissionException>()));
       expect(() => api.videoState('vid-1'),
           throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.videoPlayer('vid-1'),
+          throwsA(isA<ExtensionPermissionException>()));
       final granted = buildApi({ExtensionPermission.media});
-      expect(() => granted.openVideo('file:///x'),
+      expect(() => granted.createVideo('file:///x'),
           throwsA(isA<ArgumentError>()));
-      expect(() => granted.videoState('vid-1'),
+      final id = granted.createVideo('https://example.com/a.m3u8');
+      expect(granted.videoState(id)['position'], 0);
+      expect(() => granted.videoPlayer('vid-404'),
           throwsA(isA<ArgumentError>()));
     });
 

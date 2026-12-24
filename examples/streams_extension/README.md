@@ -18,8 +18,9 @@ titles, the app plays them, and this extension ties the two together.
 ## Why the player is a bridge
 
 Video is native. The interpreter cannot hold an ExoPlayer controller, so
-the host owns it: `hostVideoOpen(url)` returns an id,
-`hostVideoPlayer(id)` is the widget, `hostVideoState(id)` is the
+the host owns it: `hostVideoCreate(url)` returns an id synchronously,
+`hostVideoPlayer(id)` is the widget (it loads the stream itself, with its
+own spinner and error text), `hostVideoState(id)` is the
 snapshot, and the controls are separate calls. Subtitles are side-loaded
 (`hostVideoSetSubtitles(id, url)`).
 

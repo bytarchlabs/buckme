@@ -1,7 +1,7 @@
 {
   "id": "com.example.streams",
   "name": "Streams",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "A media center as an extension: browse provider catalogs, open a title, watch it with a custom player overlay (progress, play/pause, seek, subtitles), and keep a watchlist and continue-watching list.",
   "publisher": "BytArch Officials",
   "entrypoint": "lib/main.dart",

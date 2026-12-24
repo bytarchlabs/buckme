@@ -638,14 +638,16 @@ class ExtensionHostApi {
     await _player(id).pause();
   }
 
-  /// Seeks [id] to [seconds].
+  /// Seeks [id] to [seconds]. The seek is queued on the player, so it also
+  /// works before the stream has finished loading.
   Future<void> videoSeek(String id, double seconds) async {
     grants.require(ExtensionPermission.media);
     if (!seconds.isFinite || seconds < 0) {
       throw ArgumentError('seconds must be positive');
     }
-    await _player(id)
-        .seekTo(Duration(milliseconds: (seconds * 1000).round()));
+    final c = _players[id];
+    if (c == null) throw ArgumentError('no such player: $id');
+    await c.seekTo(Duration(milliseconds: (seconds * 1000).round()));
   }
 
   /// Sets the playback speed of [id].
@@ -667,7 +669,8 @@ class ExtensionHostApi {
   /// are chosen by the player itself; this is for side-loaded files.
   Future<void> videoSetSubtitles(String id, String url) async {
     grants.require(ExtensionPermission.media);
-    final c = _player(id);
+    final c = _players[id];
+    if (c == null) throw ArgumentError('no such player: $id');
     final clean = url.trim();
     if (clean.isEmpty) {
       await c.setClosedCaptionFile(Future.value(_EmptyCaptionFile()));
