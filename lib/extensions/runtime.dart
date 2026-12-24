@@ -674,8 +674,7 @@ class ExtensionRuntime {
         final category = positional.length > 4 && positional[4] is String
             ? positional[4] as String
             : 'other';
-        return () async =>
-            api.addTransaction(title: title, amount: amount, category: category);
+        return api.addTransaction(title: title, amount: amount, category: category);
       case 'log':
         api.log(
             D4.getRequiredArg<String>(positional, 2, 'message', 'hostLog'));
@@ -745,7 +744,7 @@ class ExtensionRuntime {
         return api.momentCheerCount(D4.getRequiredArg<String>(
             positional, 2, 'momentId', 'hostMomentCheerCount'));
       case 'toggleCheer':
-        return () async => api.toggleCheer(D4.getRequiredArg<String>(
+        return api.toggleCheer(D4.getRequiredArg<String>(
             positional, 2, 'momentId', 'hostToggleCheer'));
       case 'storyImage':
         final base64 = D4.getRequiredArg<String>(
@@ -765,8 +764,7 @@ class ExtensionRuntime {
         final photo = positional.length > 4 && positional[4] is String
             ? positional[4] as String
             : null;
-        return () async =>
-            api.publishPost(text, photo: photo);
+        return api.publishPost(text, photo: photo);
       case 'deletePost':
         return () async {
           await api.deletePost(D4.getRequiredArg<String>(
@@ -789,7 +787,7 @@ class ExtensionRuntime {
         final photo = positional.length > 7 && positional[7] is String
             ? positional[7] as String
             : null;
-        return () async => api.publishStory(
+        return api.publishStory(
               placeName: placeName,
               address: address,
               lat: rawLat is num ? rawLat.toDouble() : 0,
@@ -811,7 +809,7 @@ class ExtensionRuntime {
         final name = positional.length > 3 && positional[3] is String
             ? positional[3] as String
             : null;
-        return () async => api.addFriend(peerId, name: name);
+        return api.addFriend(peerId, name: name);
       case 'myPeerId':
         return api.myPeerId;
       case 'nearbyPeers':
@@ -837,7 +835,7 @@ class ExtensionRuntime {
           return null;
         }();
       case 'nudge':
-        return () async => api.nudge(D4.getRequiredArg<String>(
+        return api.nudge(D4.getRequiredArg<String>(
             positional, 2, 'peerId', 'hostNudge'));
       case 'conversations':
         return api.conversations();
@@ -848,7 +846,7 @@ class ExtensionRuntime {
         return api.groupMessages(D4.getRequiredArg<String>(
             positional, 2, 'groupId', 'hostGroupMessages'));
       case 'sendMessage':
-        return () async => api.sendMessage(
+        return api.sendMessage(
             D4.getRequiredArg<String>(
                 positional, 2, 'peerId', 'hostSendMessage'),
             D4.getRequiredArg<String>(
@@ -865,10 +863,9 @@ class ExtensionRuntime {
             positional.length > 4 && positional[4] is String
                 ? positional[4] as String
                 : '';
-        return () async =>
-            api.createGroup(name, members: rawMembers, description: description);
+        return api.createGroup(name, members: rawMembers, description: description);
       case 'sendGroupMessage':
-        return () async => api.sendGroupMessage(
+        return api.sendGroupMessage(
             D4.getRequiredArg<String>(
                 positional, 2, 'groupId', 'hostSendGroupMessage'),
             D4.getRequiredArg<String>(
@@ -891,15 +888,15 @@ class ExtensionRuntime {
         final groupId = positional.length > 3 && positional[3] is String
             ? positional[3] as String
             : '';
-        return () async => api.openChat(peerId: peerId, groupId: groupId);
+        return api.openChat(peerId: peerId, groupId: groupId);
       case 'openStoryViewer':
-        return () async => api.openStoryViewer(D4.getRequiredArg<String>(
+        return api.openStoryViewer(D4.getRequiredArg<String>(
             positional, 2, 'groupKey', 'hostOpenStoryViewer'));
       case 'openPostViewer':
-        return () async => api.openPostViewer(D4.getRequiredArg<String>(
+        return api.openPostViewer(D4.getRequiredArg<String>(
             positional, 2, 'postId', 'hostOpenPostViewer'));
       case 'locationSnapshot':
-        return () async => api.locationSnapshot();
+        return api.locationSnapshot();
       case 'distanceMeters':
         return api.distanceMeters(
           fromLat:
@@ -937,7 +934,7 @@ class ExtensionRuntime {
         final lng = positional.length > 7 && positional[7] is num
             ? (positional[7] as num).toDouble()
             : null;
-        return () async => api.postErrand(
+        return api.postErrand(
             title: title,
             place: place,
             reward: reward,
@@ -945,13 +942,13 @@ class ExtensionRuntime {
             lat: lat,
             lng: lng);
       case 'acceptErrand':
-        return () async => api.acceptErrand(D4.getRequiredArg<String>(
+        return api.acceptErrand(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostAcceptErrand'));
       case 'completeErrand':
-        return () async => api.completeErrand(D4.getRequiredArg<String>(
+        return api.completeErrand(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostCompleteErrand'));
       case 'reopenErrand':
-        return () async => api.reopenErrand(D4.getRequiredArg<String>(
+        return api.reopenErrand(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostReopenErrand'));
       case 'removeErrand':
         return () async {
@@ -987,7 +984,7 @@ class ExtensionRuntime {
         final note = positional.length > 10 && positional[10] is String
             ? positional[10] as String
             : '';
-        return () async => api.offerRide(
+        return api.offerRide(
             fromLabel: fromLabel,
             toLabel: toLabel,
             fromLat: fromLat,
@@ -998,10 +995,10 @@ class ExtensionRuntime {
             seats: seats,
             note: note);
       case 'claimSeat':
-        return () async => api.claimSeat(D4.getRequiredArg<String>(
+        return api.claimSeat(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostClaimSeat'));
       case 'releaseSeat':
-        return () async => api.releaseSeat(D4.getRequiredArg<String>(
+        return api.releaseSeat(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostReleaseSeat'));
       case 'removeCarpool':
         return () async {
@@ -1035,7 +1032,7 @@ class ExtensionRuntime {
         final note = positional.length > 9 && positional[9] is String
             ? positional[9] as String
             : '';
-        return () async => api.createPool(
+        return api.createPool(
             title: title,
             unitPrice: unitPrice,
             targetQty: targetQty,
@@ -1045,16 +1042,16 @@ class ExtensionRuntime {
             deadline: deadline,
             note: note);
       case 'joinPool':
-        return () async => api.joinPool(
+        return api.joinPool(
             D4.getRequiredArg<String>(positional, 2, 'id', 'hostJoinPool'),
             positional.length > 3 && positional[3] is num
                 ? (positional[3] as num).toInt()
                 : 0);
       case 'leavePool':
-        return () async => api.leavePool(D4.getRequiredArg<String>(
+        return api.leavePool(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostLeavePool'));
       case 'closePool':
-        return () async => api.closePool(D4.getRequiredArg<String>(
+        return api.closePool(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostClosePool'));
       case 'removePool':
         return () async {
@@ -1078,8 +1075,7 @@ class ExtensionRuntime {
         final note = positional.length > 6 && positional[6] is String
             ? positional[6] as String
             : '';
-        return () async =>
-            api.sharePrice(item: item, store: store, price: price, size: size, note: note);
+        return api.sharePrice(item: item, store: store, price: price, size: size, note: note);
       case 'removePrice':
         return () async {
           await api.removePrice(D4.getRequiredArg<String>(
@@ -1100,23 +1096,22 @@ class ExtensionRuntime {
         final period = positional.length > 5 && positional[5] is String
             ? positional[5] as String
             : 'weekly';
-        return () async =>
-            api.createSouSou(name: name, amount: amount, members: members, period: period);
+        return api.createSouSou(name: name, amount: amount, members: members, period: period);
       case 'setSouSouMemberPaid':
-        return () async => api.setSouSouMemberPaid(
+        return api.setSouSouMemberPaid(
             D4.getRequiredArg<String>(positional, 2, 'id',
                 'hostSetSouSouMemberPaid'),
             D4.getRequiredArg<String>(positional, 3, 'memberId',
                 'hostSetSouSouMemberPaid'),
             positional.length > 4 && positional[4] == true);
       case 'markSouSouAllPaid':
-        return () async => api.markSouSouAllPaid(D4.getRequiredArg<String>(
+        return api.markSouSouAllPaid(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostMarkSouSouAllPaid'));
       case 'recordSouSouPayout':
-        return () async => api.recordSouSouPayout(D4.getRequiredArg<String>(
+        return api.recordSouSouPayout(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostRecordSouSouPayout'));
       case 'setSouSouArchived':
-        return () async => api.setSouSouArchived(
+        return api.setSouSouArchived(
             D4.getRequiredArg<String>(positional, 2, 'id',
                 'hostSetSouSouArchived'),
             positional.length > 3 && positional[3] == true);
@@ -1153,7 +1148,7 @@ class ExtensionRuntime {
         final note = positional.length > 6 && positional[6] is String
             ? positional[6] as String
             : '';
-        return () async => api.addSpendZone(
+        return api.addSpendZone(
             name: name, lat: lat, lng: lng, radius: radius, note: note);
       case 'removeSpendZone':
         return () async {
@@ -1174,10 +1169,9 @@ class ExtensionRuntime {
         final cost = positional.length > 5 && positional[5] is num
             ? (positional[5] as num).toDouble()
             : 0.0;
-        return () async =>
-            api.logCommuteTrip(from: from, to: to, minutes: minutes, cost: cost);
+        return api.logCommuteTrip(from: from, to: to, minutes: minutes, cost: cost);
       case 'removeCommuteTrip':
-        return () async => api.removeCommuteTrip(D4.getRequiredArg<String>(
+        return api.removeCommuteTrip(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostRemoveCommuteTrip'));
       case 'budgets':
         return api.budgets;
@@ -1204,13 +1198,13 @@ class ExtensionRuntime {
         final intervalDays = positional.length > 5 && positional[5] is num
             ? (positional[5] as num).toInt()
             : 30;
-        return () async => api.addRecurring(
+        return api.addRecurring(
             title: title,
             amount: amount,
             category: category,
             intervalDays: intervalDays);
       case 'payRecurring':
-        return () async => api.payRecurring(D4.getRequiredArg<String>(
+        return api.payRecurring(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostPayRecurring'));
       case 'removeRecurring':
         return () async {
@@ -1229,8 +1223,7 @@ class ExtensionRuntime {
         final kind = positional.length > 4 && positional[4] is String
             ? positional[4] as String
             : 'custom';
-        return () async =>
-            api.addChallenge(title: title, target: target, kind: kind);
+        return api.addChallenge(title: title, target: target, kind: kind);
       case 'removeChallenge':
         return () async {
           await api.removeChallenge(D4.getRequiredArg<String>(
@@ -1248,10 +1241,9 @@ class ExtensionRuntime {
         final note = positional.length > 4 && positional[4] is String
             ? positional[4] as String
             : '';
-        return () async =>
-            api.addWish(title: title, price: price, note: note);
+        return api.addWish(title: title, price: price, note: note);
       case 'toggleWishBought':
-        return () async => api.toggleWishBought(D4.getRequiredArg<String>(
+        return api.toggleWishBought(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostToggleWishBought'));
       case 'removeWish':
         return () async {
@@ -1262,14 +1254,14 @@ class ExtensionRuntime {
       case 'pledges':
         return api.pledges();
       case 'addPledge':
-        return () async => api.addPledge(
+        return api.addPledge(
             name: D4.getRequiredArg<String>(
                 positional, 2, 'name', 'hostAddPledge'),
             pledged: positional.length > 3 && positional[3] is num
                 ? (positional[3] as num).toDouble()
                 : 0.0);
       case 'givePledge':
-        return () async => api.givePledge(
+        return api.givePledge(
             D4.getRequiredArg<String>(positional, 2, 'id', 'hostGivePledge'),
             positional.length > 3 && positional[3] is num
                 ? (positional[3] as num).toDouble()
@@ -1296,7 +1288,7 @@ class ExtensionRuntime {
           return null;
         }();
       case 'sweepRoundUpPot':
-        return () async => api.sweepRoundUpPot();
+        return api.sweepRoundUpPot();
       case 'savingsProgress':
         return api.savingsProgress;
       case 'setCheckingBalance':
@@ -1329,7 +1321,7 @@ class ExtensionRuntime {
           return null;
         }();
       case 'buckYourself':
-        return () async => api.buckYourself(
+        return api.buckYourself(
             positional.length > 2 && positional[2] is num
                 ? (positional[2] as num).toDouble()
                 : 0.0);
@@ -1362,11 +1354,11 @@ class ExtensionRuntime {
           return null;
         }();
       case 'generateTip':
-        return () async => api.generateTip();
+        return api.generateTip();
       case 'tipsModelReady':
         return api.tipsModelReady;
       case 'receipts':
-        return () async => api.receipts();
+        return api.receipts();
       case 'receiptImage':
         return api.receiptImage(
             D4.getRequiredArg<String>(
@@ -1411,7 +1403,7 @@ class ExtensionRuntime {
                   if (e is String) e
               ]
             : <String>[];
-        return () async => api.createReceiptSplit(
+        return api.createReceiptSplit(
             merchant: merchant,
             total: total,
             receiptId: receiptId,
@@ -1419,14 +1411,14 @@ class ExtensionRuntime {
             includeMe: includeMe,
             friendPeerIds: friendPeerIds);
       case 'markReceiptSplitPaid':
-        return () async => api.markReceiptSplitPaid(
+        return api.markReceiptSplitPaid(
             D4.getRequiredArg<String>(
                 positional, 2, 'id', 'hostMarkReceiptSplitPaid'),
             D4.getRequiredArg<String>(
                 positional, 3, 'sharePeerId', 'hostMarkReceiptSplitPaid'),
             positional.length > 4 && positional[4] == true);
       case 'removeReceiptSplit':
-        return () async => api.removeReceiptSplit(D4.getRequiredArg<String>(
+        return api.removeReceiptSplit(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostRemoveReceiptSplit'));
       case 'dismissReceiptSplit':
         return () async {
@@ -1437,7 +1429,7 @@ class ExtensionRuntime {
       case 'helpRequests':
         return api.helpRequests();
       case 'postHelpRequest':
-        return () async => api.postHelpRequest(
+        return api.postHelpRequest(
             title: D4.getRequiredArg<String>(
                 positional, 2, 'title', 'hostPostHelpRequest'),
             kind: positional.length > 3 && positional[3] is String
@@ -1447,13 +1439,13 @@ class ExtensionRuntime {
                 ? positional[4] as String
                 : '');
       case 'offerHelp':
-        return () async => api.offerHelp(D4.getRequiredArg<String>(
+        return api.offerHelp(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostOfferHelp'));
       case 'completeHelp':
-        return () async => api.completeHelp(D4.getRequiredArg<String>(
+        return api.completeHelp(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostCompleteHelp'));
       case 'reopenHelp':
-        return () async => api.reopenHelp(D4.getRequiredArg<String>(
+        return api.reopenHelp(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostReopenHelp'));
       case 'removeHelp':
         return () async {
@@ -1476,10 +1468,10 @@ class ExtensionRuntime {
         final note = positional.length > 4 && positional[4] is String
             ? positional[4] as String
             : '';
-        return () async => api.armSafety(
+        return api.armSafety(
             minutes: minutes, contactPeerIds: contacts, note: note);
       case 'confirmSafety':
-        return () async => api.confirmSafety(D4.getRequiredArg<String>(
+        return api.confirmSafety(D4.getRequiredArg<String>(
             positional, 2, 'id', 'hostConfirmSafety'));
       case 'clearSafety':
         return () async {
@@ -1488,7 +1480,7 @@ class ExtensionRuntime {
           return null;
         }();
       case 'busReminders':
-        return () async => api.busReminders();
+        return api.busReminders();
       case 'cancelBusReminder':
         return () async {
           await api.cancelBusReminder(positional.length > 2 && positional[2] is num
@@ -1502,13 +1494,13 @@ class ExtensionRuntime {
           return null;
         }();
       case 'installedVersion':
-        return () async => api.installedVersion();
+        return api.installedVersion();
       case 'latestUpdate':
-        return () async => api.latestUpdate();
+        return api.latestUpdate();
       case 'downloadUpdate':
-        return () async => api.downloadUpdate();
+        return api.downloadUpdate();
       case 'canInstallUpdate':
-        return () async => api.canInstallUpdate();
+        return api.canInstallUpdate();
       case 'openUpdateSettings':
         return () async {
           await api.openUpdateSettings();
