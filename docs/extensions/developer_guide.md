@@ -94,6 +94,33 @@ against the importing file's folder (`lib/main.dart` + `ext_api.dart` ->
 | `hostNoSpendStats()` / `hostSpendZones()` / `hostAddSpendZone({name, lat, lng, radius, note})` / `hostRemoveSpendZone(id)` | `transactions` | No-spend streaks and spend zones |
 | `hostSpendZoneAlerts` / `hostSetSpendZoneAlerts(on)` | `transactions` | The spend-zone warning toggle |
 | `hostCommute()` / `hostLogCommuteTrip({from, to, minutes, cost})` / `hostRemoveCommuteTrip(id)` | `transactions` | The commute cost tracker |
+| `hostBudgets` / `hostSetBudget(category, limit)` | `transactions` | Monthly category caps |
+| `hostRecurring()` / `hostAddRecurring({title, amount, category, intervalDays})` | `transactions` | Recurring expenses |
+| `hostPayRecurring(id)` / `hostRemoveRecurring(id)` | `transactions` | Pays (ledger + checking) or removes one |
+| `hostChallenges()` / `hostAddChallenge({title, target, kind})` / `hostRemoveChallenge(id)` | `transactions` | Saving challenges |
+| `hostWishlist()` / `hostAddWish({title, price, note})` / `hostToggleWishBought(id)` / `hostRemoveWish(id)` | `transactions` | The wishlist |
+| `hostPledges()` / `hostAddPledge({name, pledged})` / `hostGivePledge(id, amount)` / `hostRemovePledge(id)` | `transactions` | Family pledges (contributions go to savings) |
+| `hostRoundUp()` / `hostSetRoundUpEnabled(on)` / `hostSetRoundUpStep(step)` / `hostSweepRoundUpPot()` | `transactions` | Round-up savings |
+| `hostSavingsProgress()` | `transactions` | The streak in days and the all-time saved total |
+| `hostSetCheckingBalance(value, {title})` / `hostSetSavingsBalance(value, {title})` | `transactions` | Sets a balance (records a ledger row) |
+| `hostSetSavingsGoal(value)` | `transactions` | Sets the Family Savings goal |
+| `hostBuckYourself(amount)` | `transactions` | Moves money from checking into savings |
+| `hostTips()` / `hostTipsAutoEnabled` / `hostSetTipsAuto(on)` | `tips` | The AI tip inbox and its daily toggle |
+| `hostMarkTipRead(id)` / `hostRemoveTip(id)` / `hostClearTips()` | `tips` | Manages tips |
+| `hostGenerateTip()` / `hostTipsModelReady` | `tips` | Asks the local model for a tip |
+| `hostReceipts()` / `hostRemoveReceipt(id)` / `hostClearReceipts()` | `receipts` | The scanned-receipt archive |
+| `hostReceiptImage(path, {width, height})` | `receipts` | A receipt image as a widget (the host builds it) |
+| `hostSplitFriends()` | `receipts` | Friends you can split with |
+| `hostReceiptSplits()` / `hostCreateReceiptSplit({merchant, total, …})` | `receipts` | Receipt splits over the peer channel |
+| `hostMarkReceiptSplitPaid(id, sharePeerId, paid)` / `hostRemoveReceiptSplit(id)` / `hostDismissReceiptSplit(id)` | `receipts` | Marks, deletes and hides splits |
+| `hostHelpRequests()` / `hostPostHelpRequest({title, kind, detail})` | `help` | Help requests and asking for help |
+| `hostOfferHelp(id)` / `hostCompleteHelp(id)` / `hostReopenHelp(id)` / `hostRemoveHelp(id)` | `help` | Answers and manages them |
+| `hostSafetyCheckIns()` / `hostArmSafety({minutes, contactPeerIds, note})` | `safety` | Safety timers |
+| `hostConfirmSafety(id)` / `hostClearSafety(id)` | `safety` | Confirms you are safe or clears one |
+| `hostBusReminders()` / `hostCancelBusReminder(id)` / `hostCancelAllBusReminders()` | `reminders` | The scheduled bus reminders |
+| `hostInstalledVersion()` / `hostLatestUpdate()` | `updates` | The installed and latest release |
+| `hostDownloadUpdate()` / `hostInstallUpdate(path)` | `updates` | Downloads and installs an update |
+| `hostCanInstallUpdate()` / `hostOpenUpdateSettings()` | `updates` | The "install unknown apps" detour |
 
 Every call checks the extension's granted permissions. A call without its
 permission throws `ExtensionPermissionException`, which the host logs.
