@@ -1,0 +1,10 @@
+{
+  "id": "com.example.insights",
+  "name": "Insights",
+  "version": "1.0.0",
+  "description": "Money insights as an extension: a savings goal forecast from your recent deposits, a savings simulator and an 18-week spending heatmap, all derived from your ledger.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions", "profile"]
+}

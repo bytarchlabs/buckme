@@ -405,7 +405,13 @@ Widget build(BuildContext context) {
       expect(find.text('Write the first post'), findsOneWidget);
     });
 
-    for (final name in const ['profile', 'friends']) {
+    for (final name in const [
+      'profile',
+      'friends',
+      'spending',
+      'add_spending',
+      'insights',
+    ]) {
       testWidgets('the $name example renders', (tester) async {
         final manifestRaw =
             File('examples/${name}_extension/manifest.json').readAsStringSync();

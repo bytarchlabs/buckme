@@ -27,12 +27,9 @@ import 'package:buckme_savings/screens/transactions_screen.dart';
 import 'package:buckme_savings/screens/atm_screen.dart';
 import 'package:buckme_savings/screens/settings_screen.dart';
 import 'package:buckme_savings/screens/scan_receipt_screen.dart';
-import 'package:buckme_savings/screens/spending_screen.dart';
-import 'package:buckme_savings/screens/add_spending_screen.dart';
 import 'package:buckme_savings/screens/backup_screen.dart';
 import 'package:buckme_savings/screens/reminders_screen.dart';
 import 'package:buckme_savings/screens/updates_screen.dart';
-import 'package:buckme_savings/screens/insights_screen.dart';
 import 'package:buckme_savings/screens/receipt_archive_screen.dart';
 import 'package:buckme_savings/screens/goals_plus_screen.dart';
 import 'package:buckme_savings/screens/budget_screen.dart';
@@ -258,12 +255,6 @@ class BuckMeApp extends StatelessWidget {
           case '/scan-receipt':
             page = const ScanReceiptScreen();
             break;
-          case '/spending':
-            page = const SpendingScreen();
-            break;
-          case '/add-spending':
-            page = const AddSpendingScreen();
-            break;
           case '/backup':
             page = const BackupScreen();
             break;
@@ -272,9 +263,6 @@ class BuckMeApp extends StatelessWidget {
             break;
           case '/updates':
             page = const UpdatesScreen();
-            break;
-          case '/insights':
-            page = const InsightsScreen();
             break;
           case '/receipts':
             page = const ReceiptArchiveScreen();

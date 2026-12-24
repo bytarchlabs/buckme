@@ -1,0 +1,10 @@
+{
+  "id": "com.example.spending",
+  "name": "Spending",
+  "version": "1.0.0",
+  "description": "The spending tracker as an extension: total spending, a per-category breakdown and your expense list with category filters. Adds new spending straight to the ledger.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions", "navigation"]
+}

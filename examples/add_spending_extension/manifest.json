@@ -1,0 +1,10 @@
+{
+  "id": "com.example.add_spending",
+  "name": "Add spending",
+  "version": "1.0.0",
+  "description": "Quick entry for new spending as an extension: one item or a bulk list, each with a category, written straight to the ledger.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions", "navigation"]
+}
