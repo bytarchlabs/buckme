@@ -47,6 +47,7 @@ import 'package:buckme_savings/services/tip_service.dart';
 import 'package:buckme_savings/services/tip_store.dart';
 import 'package:buckme_savings/services/update_service.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
 
 /// One extension's view of the host. All calls are permission-checked and
@@ -641,34 +642,41 @@ class ExtensionHostApi {
     await _player(id).setVolume(volume);
   }
 
-  /// The subtitle tracks the stream offers: `index`, `label`, `language`,
-  /// `mimeType`.
-  List<Map<String, dynamic>> videoSubtitleTracks(String id) {
-    grants.require(ExtensionPermission.media);
-    final tracks = _player(id).value.caption.embeddedOptions;
-    return [
-      for (var i = 0; i < tracks.length; i++)
-        {
-          'index': i,
-          'label': tracks[i].label,
-          'language': tracks[i].language,
-          'mimeType': tracks[i].mimeType,
-        }
-    ];
-  }
-
-  /// Turns on subtitle track [index] of [id], or all of them off with a
-  /// negative index.
-  Future<void> videoSetSubtitleTrack(String id, int index) async {
+  /// Loads a subtitle file (.vtt, .srt, .ttml) from [url] into [id] and shows
+  /// it. An empty url removes the subtitles. Text tracks embedded in the
+  /// stream are chosen by the player itself; this is for side-loaded files.
+  Future<void> videoSetSubtitles(String id, String url) async {
     grants.require(ExtensionPermission.media);
     final c = _player(id);
-    final tracks = c.value.caption.embeddedOptions;
-    if (index < 0) {
-      await c.setClosedCaptionFile(const _EmptyCaptionFile());
+    final clean = url.trim();
+    if (clean.isEmpty) {
+      await c.setClosedCaptionFile(Future.value(const _EmptyCaptionFile()));
       return;
     }
-    if (index >= tracks.length) throw ArgumentError('no such track');
-    await c.setClosedCaptionFile(const _EmptyCaptionFile());
+    if (!clean.startsWith('https://') && !clean.startsWith('http://')) {
+      throw ArgumentError('url must be http(s)');
+    }
+    await c.setClosedCaptionFile(SubRipCaptionFile.fromBytes(
+        await _fetchSubtitleBytes(clean),
+        fileExtension: _subtitleExtension(clean)));
+  }
+
+  static String _subtitleExtension(String url) {
+    final path = Uri.tryParse(url)?.path.toLowerCase() ?? '';
+    if (path.endsWith('.vtt')) return 'vtt';
+    if (path.endsWith('.ttml') || path.endsWith('.xml')) return 'ttml';
+    return 'srt';
+  }
+
+  Future<Uint8List> _fetchSubtitleBytes(String url) async {
+    final res = await http.get(Uri.parse(url));
+    if (res.statusCode != 200) {
+      throw StateError('Subtitle download failed (${res.statusCode})');
+    }
+    if (res.bodyBytes.length > 2 * 1024 * 1024) {
+      throw StateError('Subtitle file is too large');
+    }
+    return res.bodyBytes;
   }
 
   /// Closes [id] and frees its player.
@@ -3174,7 +3182,7 @@ class ExtensionLog {
   void clear(String extensionId) => _lines.remove(extensionId);
 }
 
-/// An empty caption file: used to switch embedded subtitle tracks off.
+/// An empty caption file: used to switch subtitles off.
 class _EmptyCaptionFile extends ClosedCaptionFile {
   const _EmptyCaptionFile();
 

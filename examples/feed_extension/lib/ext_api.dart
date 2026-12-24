@@ -360,9 +360,7 @@ Future<void> hostVideoSetSpeed(String playerId, double speed) =>
     throw UnimplementedError();
 Future<void> hostVideoSetVolume(String playerId, double volume) =>
     throw UnimplementedError();
-List<Map<String, dynamic>> hostVideoSubtitleTracks(String playerId) =>
-    throw UnimplementedError();
-Future<void> hostVideoSetSubtitleTrack(String playerId, int index) =>
+Future<void> hostVideoSetSubtitles(String playerId, String url) =>
     throw UnimplementedError();
 Future<void> hostVideoClose(String playerId) => throw UnimplementedError();
 Future<List<Map<String, dynamic>>> hostListFiles() =>

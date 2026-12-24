@@ -474,10 +474,8 @@ Future<void> hostVideoSetSpeed(String playerId, double speed) =>
     buckmeHostCall($id, 'videoSetSpeed', playerId, speed);
 Future<void> hostVideoSetVolume(String playerId, double volume) =>
     buckmeHostCall($id, 'videoSetVolume', playerId, volume);
-List<Map<String, dynamic>> hostVideoSubtitleTracks(String playerId) =>
-    buckmeHostCall($id, 'videoSubtitleTracks', playerId);
-Future<void> hostVideoSetSubtitleTrack(String playerId, int index) =>
-    buckmeHostCall($id, 'videoSetSubtitleTrack', playerId, index);
+Future<void> hostVideoSetSubtitles(String playerId, String url) =>
+    buckmeHostCall($id, 'videoSetSubtitles', playerId, url);
 Future<void> hostVideoClose(String playerId) =>
     buckmeHostCall($id, 'videoClose', playerId);
 Future<List<Map<String, dynamic>>> hostListFiles() =>
@@ -1599,17 +1597,14 @@ class ExtensionRuntime {
                   : 1.0);
           return null;
         }();
-      case 'videoSubtitleTracks':
-        return api.videoSubtitleTracks(D4.getRequiredArg<String>(
-            positional, 2, 'playerId', 'hostVideoSubtitleTracks'));
-      case 'videoSetSubtitleTrack':
+      case 'videoSetSubtitles':
         return () async {
-          await api.videoSetSubtitleTrack(
+          await api.videoSetSubtitles(
               D4.getRequiredArg<String>(
-                  positional, 2, 'playerId', 'hostVideoSetSubtitleTrack'),
-              positional.length > 3 && positional[3] is num
-                  ? (positional[3] as num).toInt()
-                  : -1);
+                  positional, 2, 'playerId', 'hostVideoSetSubtitles'),
+              positional.length > 3 && positional[3] is String
+                  ? positional[3] as String
+                  : '');
           return null;
         }();
       case 'videoClose':
