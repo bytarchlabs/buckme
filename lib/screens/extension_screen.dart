@@ -22,6 +22,9 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
   String? _error;
   Widget? _extensionWidget;
   String _title = 'Extension';
+  // The extension draws its own full screen (app bar included), so the host
+  // must not add a second one on top.
+  bool _extensionOwnsChrome = false;
 
   @override
   void initState() {
@@ -59,6 +62,7 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
       if (!mounted) return;
       setState(() {
         _extensionWidget = widget;
+        _extensionOwnsChrome = ExtensionRuntime.instance.lastBuildOwnsChrome;
         _loading = false;
       });
     } on ExtensionLoadException catch (e) {
@@ -78,21 +82,24 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final showHostBar = !_extensionOwnsChrome || _loading || _error != null;
     return Scaffold(
       backgroundColor: AppTheme.bg,
-      appBar: AppBar(
-        backgroundColor: AppTheme.bg,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        foregroundColor: AppTheme.textDark,
-        title: Text(_title,
-            style: const TextStyle(
-                color: AppTheme.textDark,
-                fontSize: 17,
-                fontWeight: FontWeight.w800)),
-      ),
+      appBar: showHostBar
+          ? AppBar(
+              backgroundColor: AppTheme.bg,
+              elevation: 0,
+              scrolledUnderElevation: 0,
+              foregroundColor: AppTheme.textDark,
+              title: Text(_title,
+                  style: const TextStyle(
+                      color: AppTheme.textDark,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800)),
+            )
+          : null,
       body: SafeArea(
-        top: false,
+        top: !showHostBar,
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : _error != null
