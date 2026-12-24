@@ -84,8 +84,7 @@ class _AtmScreenState extends State<AtmScreen> {
   /// Rides on the carpool radar.
   List<CarpoolRide> _carpools = [];
   StreamSubscription<List<CarpoolRide>>? _carpoolSub;
-  /// When true, the next map tap places a spend zone.
-  bool  /// Local spend zones shown as warning circles and pins.
+  /// Local spend zones shown as warning circles and pins.
   List<SpendZone> _spendZones = [];
   /// A saved trail being replayed on the map.
   List<LatLng> _replayPoints = [];
