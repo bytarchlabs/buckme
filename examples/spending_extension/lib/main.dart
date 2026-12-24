@@ -245,7 +245,7 @@ class _SpendingScreenState extends State<SpendingScreen> {
           ),
           const SizedBox(height: 12),
           InkWell(
-            onTap: () => hostNavigate('/budgets'),
+            onTap: () => hostNavigate('/extensions'),
             borderRadius: BorderRadius.circular(14),
             child: Container(
               padding: const EdgeInsets.all(14),

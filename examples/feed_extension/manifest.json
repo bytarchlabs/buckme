@@ -1,7 +1,7 @@
 {
   "id": "com.example.feed",
   "name": "Feed",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "The home feed as an extension: your savings moments and what friends share, with filters, cheers and the story tray. Stories and posts open in the full viewer through the host.",
   "publisher": "BuckMe Examples",
   "entrypoint": "lib/main.dart",

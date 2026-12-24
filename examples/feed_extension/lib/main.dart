@@ -6,7 +6,8 @@
 // with `hostFeedStoryGroups`, and cheers with `hostIsMomentCheered` /
 // `hostMomentCheerCount` / `hostToggleCheer`. Stories and public posts open
 // in the full viewers through the `navigation` surface
-// (`hostOpenStoryViewer` / `hostOpenPostViewer`).
+// (`hostOpenStoryViewer` / `hostOpenPostViewer`), and new ones are composed
+// right here with `hostPublishStory` / `hostPublishPost`.
 //
 // AppTheme is not bridged, so the app colors are inlined as constants. The
 // sliver-based layout and Image.memory are not in the bridged widget set
@@ -108,6 +109,176 @@ class _FeedScreenState extends State<FeedScreen> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// Story or post, composed right here: both go through the `feed` surface
+  /// (`hostPublishStory` / `hostPublishPost`), the same calls the host used.
+  Future<void> _compose() async {
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: kCard,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Share something',
+                  style: TextStyle(
+                      color: kTextDark,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold)),
+              const SizedBox(height: 12),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.auto_stories_outlined,
+                    color: kAccent),
+                title: const Text('Story',
+                    style: TextStyle(color: kTextDark, fontSize: 14)),
+                subtitle: const Text('Shared for 24h with friends and peers',
+                    style: TextStyle(color: kTextMuted, fontSize: 11)),
+                onTap: () => Navigator.pop(ctx, 'story'),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading:
+                    const Icon(Icons.dynamic_feed_outlined, color: kPrimary),
+                title: const Text('Post',
+                    style: TextStyle(color: kTextDark, fontSize: 14)),
+                subtitle: const Text('Public text for 24h',
+                    style: TextStyle(color: kTextMuted, fontSize: 11)),
+                onTap: () => Navigator.pop(ctx, 'post'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 'story') {
+      await _composeStory();
+    } else {
+      await _composePost();
+    }
+  }
+
+  Future<void> _composeStory() async {
+    final caption = TextEditingController();
+    final place = TextEditingController(text: 'Here');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kCard,
+        title: const Text('New story',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: place,
+              style: const TextStyle(color: kTextDark),
+              decoration: const InputDecoration(
+                  labelText: 'Place',
+                  labelStyle: TextStyle(color: kTextMuted)),
+            ),
+            TextField(
+              controller: caption,
+              autofocus: true,
+              maxLength: 200,
+              maxLines: 3,
+              minLines: 1,
+              style: const TextStyle(color: kTextDark),
+              decoration: const InputDecoration(
+                  labelText: 'What happened?',
+                  counterText: '',
+                  labelStyle: TextStyle(color: kTextMuted)),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              if (caption.text.trim().isEmpty) {
+                _snack('Write something first');
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('Share'),
+          ),
+        ],
+      ),
+    );
+    final text = caption.text.trim();
+    final where = place.text.trim();
+    caption.dispose();
+    place.dispose();
+    if (ok != true) return;
+    try {
+      final sent = await hostPublishStory(
+        placeName: where.isEmpty ? 'Somewhere' : where,
+        address: where,
+        lat: 0,
+        lng: 0,
+        caption: text,
+      );
+      _reload();
+      _snack(sent == 0
+          ? 'Story saved · add friends to share it'
+          : 'Story shared with $sent phone${sent == 1 ? '' : 's'}');
+    } catch (e) {
+      _snack(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  Future<void> _composePost() async {
+    final text = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: kCard,
+        title: const Text('New post',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: text,
+          autofocus: true,
+          maxLength: 500,
+          maxLines: 5,
+          minLines: 2,
+          style: const TextStyle(color: kTextDark),
+          decoration: const InputDecoration(
+              hintText: 'Say something public',
+              counterText: '',
+              hintStyle: TextStyle(color: kTextMuted)),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Post')),
+        ],
+      ),
+    );
+    final body = text.text.trim();
+    text.dispose();
+    if (ok != true || body.isEmpty) return;
+    try {
+      final sent = await hostPublishPost(body);
+      _reload();
+      _snack(sent == 0
+          ? 'Post is live for 24 hours'
+          : 'Post shared with $sent phone${sent == 1 ? '' : 's'} · 24h');
+    } catch (e) {
+      _snack(e.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
   List<Map<String, dynamic>> _filtered() {
     return _moments.where((m) {
       // Stories live in the tray at the top, not in the feed.
@@ -165,14 +336,14 @@ class _FeedScreenState extends State<FeedScreen> {
           ),
           const Spacer(),
           IconButton(
-            onPressed: () => _snack('Compose from the host app for now'),
+            onPressed: _compose,
             tooltip: 'Create story or post',
             icon: const Icon(Icons.add_circle_outline_rounded,
                 color: kTextDark, size: 26),
           ),
           IconButton(
-            onPressed: () => hostNavigate('/tips'),
-            tooltip: 'Tips',
+            onPressed: () => hostNavigate('/extensions'),
+            tooltip: 'Extensions (Tips lives there)',
             icon: const Icon(Icons.lightbulb_outline,
                 color: kTextDark, size: 25),
           ),
@@ -183,16 +354,16 @@ class _FeedScreenState extends State<FeedScreen> {
 
   Widget _storiesTray() {
     final keys = _storyGroups.keys.toList();
-    if (keys.isEmpty) return const SizedBox.shrink();
     return SizedBox(
       height: 96,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
-        itemCount: keys.length,
+        itemCount: keys.length + 1,
         separatorBuilder: (_, __) => const SizedBox(width: 12),
         itemBuilder: (_, i) {
-          final key = keys[i];
+          if (i == 0) return _addStoryBubble();
+          final key = keys[i - 1];
           final list = _storyGroups[key] ?? const [];
           final last = list.isEmpty ? null : list.last;
           final label = key == 'me'
@@ -236,6 +407,42 @@ class _FeedScreenState extends State<FeedScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _addStoryBubble() {
+    return GestureDetector(
+      onTap: _composeStory,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 72,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 62,
+              height: 62,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: kCard,
+                border: Border.all(color: kLocked, width: 2),
+              ),
+              child: const Icon(Icons.add, color: kTextDark, size: 26),
+            ),
+            const SizedBox(height: 5),
+            const Text(
+              'Add story',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: kTextDark,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500),
+            ),
+          ],
+        ),
       ),
     );
   }

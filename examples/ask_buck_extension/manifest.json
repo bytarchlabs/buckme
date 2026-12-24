@@ -1,10 +1,10 @@
 {
   "id": "com.example.ask_buck",
   "name": "Ask BuckMe",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "The AI savings coach as an extension: a text chat with your local BuckMe model about your spending and savings. Answers never leave the phone.",
   "publisher": "BuckMe Examples",
   "entrypoint": "lib/main.dart",
   "extensionApiVersion": 1,
-  "permissions": ["ai"]
+  "permissions": ["ai", "storage"]
 }

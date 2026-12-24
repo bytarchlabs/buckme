@@ -10,7 +10,6 @@ import 'dart:typed_data';
 import 'package:uuid/uuid.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
-import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/models/post.dart';
 
 import 'friend_service.dart';

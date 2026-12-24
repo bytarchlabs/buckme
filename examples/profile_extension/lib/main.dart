@@ -373,7 +373,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: () => hostNavigate('/friends'),
+                    onPressed: () => hostNavigate('/extensions'),
                     icon: const Icon(Icons.people_outline, size: 17),
                     label: const Text('Friends'),
                     style: FilledButton.styleFrom(
