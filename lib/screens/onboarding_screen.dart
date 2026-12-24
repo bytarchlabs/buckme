@@ -4,6 +4,9 @@ import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/manager.dart';
+import 'package:buckme_savings/extensions/registry.dart';
+import 'package:buckme_savings/services/extension_installer.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -15,16 +18,46 @@ class OnboardingScreen extends StatefulWidget {
 class _OnboardingScreenState extends State<OnboardingScreen> {
   final _pageCtrl = PageController();
   int _page = 0;
-  final _total = 4;
+  final _total = 5;
 
   final _bankCtrl = TextEditingController();
   String? _selectedBank;
 
   bool _saving = false;
 
+  // Extensions step: the catalog, and which ones the user wants.
+  List<CatalogEntry> _catalog = [];
+  bool _catalogLoading = true;
+  final Set<String> _wanted = {};
+
   static const List<String> _banks = [
     'Belize Bank',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCatalog();
+  }
+
+  Future<void> _loadCatalog() async {
+    List<CatalogEntry> entries = [];
+    try {
+      (entries, _) = await ExtensionRegistry.instance.fetchCatalog();
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() {
+      _catalog = entries;
+      _catalogLoading = false;
+      // Everything is suggested by default; the user unchecks what they
+      // do not want. Already-installed ones are not offered again.
+      _wanted
+        ..clear()
+        ..addAll(entries
+            .where((e) => ExtensionManager.instance.byId(e.id) == null)
+            .map((e) => e.id));
+    });
+  }
 
   Future<void> _finish() async {
     if (_selectedBank == null) {
@@ -36,6 +69,12 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final data = context.read<AppData>();
     await data.setBank(_selectedBank!);
     await data.setOnboarded(true);
+    // Install the chosen extensions; failures never block onboarding.
+    for (final id in _wanted) {
+      try {
+        await ExtensionInstaller.instance.installFromCatalog(id);
+      } catch (_) {}
+    }
     if (!mounted) return;
     Navigator.of(context).pushReplacementNamed('/');
   }
@@ -107,6 +146,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   _WelcomePage(),
                   _BankPage(selectedBank: _selectedBank, banks: _banks, onChanged: (v) => setState(() => _selectedBank = v)),
                   const _AiFeaturesPage(),
+                  _ExtensionsPage(
+                    loading: _catalogLoading,
+                    entries: _catalog,
+                    wanted: _wanted,
+                    onToggle: (id, on) => setState(() {
+                      if (on) {
+                        _wanted.add(id);
+                      } else {
+                        _wanted.remove(id);
+                      }
+                    }),
+                  ),
                   _SuccessPage(bank: _selectedBank),
                 ],
               ),
@@ -446,7 +497,114 @@ class _FeatureRow extends StatelessWidget {
   }
 }
 
-// ---------- Page 4: Success ----------
+// ---------- Page 4: Extensions ----------
+class _ExtensionsPage extends StatelessWidget {
+  const _ExtensionsPage({
+    required this.loading,
+    required this.entries,
+    required this.wanted,
+    required this.onToggle,
+  });
+
+  final bool loading;
+  final List<CatalogEntry> entries;
+  final Set<String> wanted;
+  final void Function(String id, bool on) onToggle;
+
+  IconData _icon(String category) => switch (category) {
+        'finance' => Icons.savings_outlined,
+        'social' => Icons.people_outline,
+        'community' => Icons.forum_outlined,
+        'ai' => Icons.auto_awesome,
+        'utility' => Icons.build_outlined,
+        'weather' => Icons.cloud_outlined,
+        _ => Icons.extension_outlined,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 8),
+          const Text('Make it yours',
+              style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 24,
+                  fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          const Text(
+            'Pick the extras you want. The core app already works without them, '
+            'and you can install or remove anything later from Extensions.',
+            style: TextStyle(color: AppTheme.textMuted, fontSize: 13, height: 1.45),
+          ),
+          const SizedBox(height: 16),
+          if (loading)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 40),
+              child: Center(
+                  child: CircularProgressIndicator(color: AppTheme.primary)),
+            )
+          else if (entries.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppTheme.card,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Text(
+                'Could not reach the extension catalog right now. You can '
+                'install extensions later from the Extensions tab.',
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 12, height: 1.4),
+              ),
+            )
+          else
+            for (final e in entries)
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: AppTheme.card,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: wanted.contains(e.id)
+                        ? AppTheme.primary.withValues(alpha: 0.5)
+                        : Colors.transparent,
+                  ),
+                ),
+                child: CheckboxListTile(
+                  dense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                  activeColor: AppTheme.primary,
+                  checkColor: Colors.white,
+                  secondary: Icon(_icon(e.category),
+                      color: wanted.contains(e.id)
+                          ? AppTheme.primary
+                          : AppTheme.textMuted,
+                      size: 22),
+                  value: wanted.contains(e.id),
+                  onChanged: (on) => onToggle(e.id, on == true),
+                  title: Text(e.name,
+                      style: const TextStyle(
+                          color: AppTheme.textDark,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600)),
+                  subtitle: Text(e.description,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: AppTheme.textMuted, fontSize: 11.5)),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
+// ---------- Page 5: Success ----------
 class _SuccessPage extends StatelessWidget {
   final String? bank;
   const _SuccessPage({required this.bank});
