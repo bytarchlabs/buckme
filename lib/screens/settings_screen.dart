@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
 import 'package:buckme_savings/services/friend_service.dart';
@@ -39,12 +40,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
   double _roadGraphProgress = 0;
   String _roadGraphMessage = '';
 
+  int? _installedExtensions;
+
   @override
   void initState() {
     super.initState();
     _loadVersion();
     _loadRoadGraph();
     _loadMediaBytes();
+    _loadExtensionCount();
+  }
+
+  /// How many extensions are installed, for the Extensions tile.
+  Future<void> _loadExtensionCount() async {
+    await ExtensionManager.instance.reload();
+    if (!mounted) return;
+    setState(() =>
+        _installedExtensions = ExtensionManager.instance.installed.length);
   }
 
   /// Total bytes of chat media on this phone.
@@ -480,12 +492,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             _Tile(
               icon: Icons.extension_outlined,
               title: 'Extensions',
-              subtitle: 'Small Dart apps that run inside BuckMe',
+              subtitle: _installedExtensions == null
+                  ? 'Small Dart apps that run inside BuckMe'
+                  : _installedExtensions == 0
+                      ? 'No extensions installed · browse the marketplace'
+                      : '$_installedExtensions installed · manage or browse the marketplace',
               trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
               onTap: () => Navigator.pushNamed(context, '/extensions'),
             ),
-            const SizedBox(height: 8),
-            const SizedBox(height: 8),
             const SizedBox(height: 8),
             _Section(title: 'About'),
             _Tile(

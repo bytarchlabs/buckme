@@ -66,15 +66,9 @@ class _AtmScreenState extends State<AtmScreen> {
   List<LatLng> _route = [];
   int _routeRequestId = 0;
   bool _placingNote = false;
-  /// When true, the next map tap drops the meetup pin.
-  bool _placingMeetup = false;
   List<BusLocation> _terminals = [];
   MeetupPin? _meetup;
-  Map<String, MeetupEta> _meetupEtas = {};
-  List<MeetupEvent> _meetupEvents = [];
   StreamSubscription<MeetupPin?>? _meetupSub;
-  StreamSubscription<Map<String, MeetupEta>>? _meetupEtaSub;
-  StreamSubscription<MeetupEvent>? _meetupEventSub;
   /// Temporary event rooms and live member pins per room code.
   List<EventRoom> _rooms = [];
   Map<String, Map<String, RoomMember>> _roomMembers = {};
@@ -91,8 +85,7 @@ class _AtmScreenState extends State<AtmScreen> {
   List<CarpoolRide> _carpools = [];
   StreamSubscription<List<CarpoolRide>>? _carpoolSub;
   /// When true, the next map tap places a spend zone.
-  bool _placingSpendZone = false;
-  /// Local spend zones shown as warning circles and pins.
+  bool  /// Local spend zones shown as warning circles and pins.
   List<SpendZone> _spendZones = [];
   /// A saved trail being replayed on the map.
   List<LatLng> _replayPoints = [];
@@ -136,7 +129,6 @@ class _AtmScreenState extends State<AtmScreen> {
     super.initState();
     _position = _location.current;
     _meetup = AppData.instance.meetup;
-    _meetupEtas = FriendService.instance.meetupEtasNow;
     _meetupSub = FriendService.instance.meetupUpdates.listen((pin) {
       if (!mounted) return;
       setState(() => _meetup = pin);
@@ -145,19 +137,6 @@ class _AtmScreenState extends State<AtmScreen> {
           _mapCtrl.move(LatLng(pin.lat, pin.lng), 14);
         } catch (_) {}
       }
-    });
-    _meetupEtaSub =
-        FriendService.instance.meetupEtaUpdates.listen((etas) {
-      if (mounted) setState(() => _meetupEtas = etas);
-    });
-    _meetupEventSub = FriendService.instance.meetupEvents.listen((event) {
-      if (!mounted) return;
-      setState(() => _meetupEvents.insert(0, event));
-      AppToast.info(
-          context,
-          event.arrived
-              ? '${event.name} arrived at the meetup'
-              : '${event.name} left the meetup');
     });
     _rooms = AppData.instance.rooms.where((r) => r.isLive).toList();
     _roomMembers = FriendService.instance.roomMembersNow;
@@ -235,8 +214,6 @@ class _AtmScreenState extends State<AtmScreen> {
     _connSub?.cancel();
     _suggestionTimer?.cancel();
     _meetupSub?.cancel();
-    _meetupEtaSub?.cancel();
-    _meetupEventSub?.cancel();
     _roomMembersSub?.cancel();
     _roomUpdateSub?.cancel();
     _dealSub?.cancel();
@@ -255,55 +232,6 @@ class _AtmScreenState extends State<AtmScreen> {
     try {
       _mapCtrl.move(LatLng(pin.lat, pin.lng), 14);
     } catch (_) {}
-  }
-
-  /// Drops a meetup pin (after the user taps the map) and shares it.
-  Future<void> _saveMeetup(LatLng point) async {
-    final label = await _askMeetupLabel();
-    if (label == null || !mounted) return;
-    final pin = MeetupPin(
-      id: DateTime.now().microsecondsSinceEpoch.toString(),
-      label: label.isEmpty ? 'Meetup' : label,
-      lat: point.latitude,
-      lng: point.longitude,
-      createdBy: FriendService.instance.peerId ?? AppData.instance.peerId,
-      createdByName: AppData.instance.userName,
-      createdAt: DateTime.now().millisecondsSinceEpoch,
-    );
-    await FriendService.instance.shareMeetup(pin);
-    if (!mounted) return;
-    setState(() => _meetup = pin);
-    AppToast.success(context, 'Meetup shared with your friends');
-  }
-
-  Future<String?> _askMeetupLabel() {
-    final ctrl = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.card,
-        title: const Text('Meetup pin',
-            style: TextStyle(color: AppTheme.textDark)),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          style: const TextStyle(color: AppTheme.textDark),
-          decoration: const InputDecoration(
-            hintText: 'Where are we meeting? (e.g. BTL Park)',
-            hintStyle: TextStyle(color: AppTheme.textMuted),
-          ),
-          onSubmitted: (v) => Navigator.pop(ctx, v),
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel')),
-          FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-              child: const Text('Share pin')),
-        ],
-      ),
-    );
   }
 
   Future<void> _clearMeetup() async {
@@ -1478,9 +1406,7 @@ class _AtmScreenState extends State<AtmScreen> {
             onPressed: () => setState(() {
               _placingNote = !_placingNote;
               if (_placingNote) {
-                _placingMeetup = false;
                 _placingDeal = false;
-                _placingSpendZone = false;
               }
             }),
             tooltip: 'Map note',
@@ -1502,13 +1428,10 @@ class _AtmScreenState extends State<AtmScreen> {
         initialCenter: center,
         initialZoom: focus == null ? 13 : 16,
         userPoint: _userLatLng,
-        placingNote: _placingNote || _placingSpendZone,
-        placingNoteLabel: _placingSpendZone
-            ? 'Tap the map to place the spend zone'
-            : 'Tap the map to drop a note',
+        placingNote: _placingNote,
+        placingNoteLabel: 'Tap the map to drop a note',
         onCancelPlacing: () => setState(() {
           _placingNote = false;
-          _placingSpendZone = false;
         }),
         onNoteTap: _showNote,
         onMapLongPress: _showSpotSheet,
@@ -1518,19 +1441,9 @@ class _AtmScreenState extends State<AtmScreen> {
             _savePendingNote(point);
             return;
           }
-          if (_placingMeetup) {
-            setState(() => _placingMeetup = false);
-            _saveMeetup(point);
-            return;
-          }
           if (_placingDeal) {
             setState(() => _placingDeal = false);
             _saveDealPin(point);
-            return;
-          }
-          if (_placingSpendZone) {
-            setState(() => _placingSpendZone = false);
-            _saveSpendZone(point);
             return;
           }
           setState(() {
@@ -1670,7 +1583,8 @@ class _AtmScreenState extends State<AtmScreen> {
                   width: 40,
                   height: 40,
                   child: GestureDetector(
-                    onTap: () => _showErrand(e),
+                    onTap: () => AppToast.info(context,
+                        'Errand pings are in the Errands extension'),
                     child: Container(
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
@@ -1695,7 +1609,8 @@ class _AtmScreenState extends State<AtmScreen> {
                     width: 40,
                     height: 40,
                     child: GestureDetector(
-                      onTap: () => _showCarpool(c),
+                      onTap: () => AppToast.info(context,
+                          'Carpool rides are in the Carpool extension'),
                       child: Container(
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
@@ -1717,7 +1632,8 @@ class _AtmScreenState extends State<AtmScreen> {
                     width: 40,
                     height: 40,
                     child: GestureDetector(
-                      onTap: () => _showCarpool(c),
+                      onTap: () => AppToast.info(context,
+                          'Carpool rides are in the Carpool extension'),
                       child: Container(
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
@@ -1741,7 +1657,8 @@ class _AtmScreenState extends State<AtmScreen> {
                     width: 40,
                     height: 40,
                     child: GestureDetector(
-                      onTap: () => _showSpendZone(z),
+                      onTap: () => AppToast.info(context,
+                        'Spend zones are managed in the No-spend extension'),
                       child: Container(
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
@@ -2031,229 +1948,6 @@ class _AtmScreenState extends State<AtmScreen> {
           ],
         ),
       ),
-    );
-  }
-
-  /// Meetup tab: drop a temporary pin everyone can see, with each friend's
-  /// live distance and ETA to it.
-  Widget _buildMeetupTab() {
-    final pin = _meetup;
-    final etas = _meetupEtas.values.toList()
-      ..sort((a, b) => a.distanceMeters.compareTo(b.distanceMeters));
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            const Icon(Icons.people_alt, color: AppTheme.accent, size: 18),
-            const SizedBox(width: 8),
-            const Expanded(
-              child: Text('Meetup',
-                  style: TextStyle(
-                      color: AppTheme.textDark,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16)),
-            ),
-            TextButton.icon(
-              onPressed: _showTrails,
-              icon: const Icon(Icons.timeline, size: 14, color: AppTheme.accent),
-              label: const Text('Trails',
-                  style: TextStyle(color: AppTheme.accent, fontSize: 12)),
-            ),
-            if (pin != null)
-              TextButton.icon(
-                onPressed: _clearMeetup,
-                icon: const Icon(Icons.close, size: 14, color: AppTheme.warning),
-                label: const Text('Clear',
-                    style: TextStyle(color: AppTheme.warning, fontSize: 12)),
-              ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        if (pin == null) ...[
-          const Text(
-            'Drop a pin where you\'re meeting and every friend sees it on '
-            'their map, with their own distance and ETA. Pins expire after '
-            '12 hours.',
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: () {
-              setState(() {
-                _placingMeetup = true;
-                _placingNote = false;
-                _placingDeal = false;
-                _placingSpendZone = false;
-              });
-              if (_sheetCtrl.isAttached) {
-                _sheetCtrl.animateTo(0.16,
-                    duration: const Duration(milliseconds: 260),
-                    curve: Curves.easeOutCubic);
-              }
-              AppToast.info(context, 'Tap the map to place the meetup pin');
-            },
-            icon: const Icon(Icons.add_location_alt, size: 16),
-            label: const Text('Drop meetup pin'),
-          ),
-        ] else ...[
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-                color: AppTheme.card,
-                borderRadius: BorderRadius.circular(12)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Icon(Icons.people_alt, color: AppTheme.accent, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(pin.label,
-                          style: const TextStyle(
-                              color: AppTheme.textDark,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14)),
-                    ),
-                    Text(
-                      pin.createdBy == (FriendService.instance.peerId ?? AppData.instance.peerId)
-                          ? 'You'
-                          : pin.createdByName,
-                      style: const TextStyle(
-                          color: AppTheme.textMuted, fontSize: 10),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '${pin.lat.toStringAsFixed(5)}, ${pin.lng.toStringAsFixed(5)}',
-                  style:
-                      const TextStyle(color: AppTheme.textMuted, fontSize: 10),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    ActionChip(
-                      avatar: const Icon(Icons.my_location,
-                          color: AppTheme.savings, size: 13),
-                      label: const Text('Center', style: TextStyle(fontSize: 10)),
-                      backgroundColor: AppTheme.savings.withValues(alpha: 0.10),
-                      side: BorderSide.none,
-                      onPressed: _focusMeetup,
-                    ),
-                    const SizedBox(width: 6),
-                    ActionChip(
-                      avatar: const Icon(Icons.sync,
-                          color: AppTheme.primary, size: 13),
-                      label: const Text('Share my ETA',
-                          style: TextStyle(fontSize: 10)),
-                      backgroundColor: AppTheme.primary.withValues(alpha: 0.10),
-                      side: BorderSide.none,
-                      onPressed: () {
-                        unawaited(FriendService.instance.publishMyEta());
-                        AppToast.success(context, 'ETA shared');
-                      },
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          const Text('Who\'s close',
-              style: TextStyle(
-                  color: AppTheme.textDark,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13)),
-          const SizedBox(height: 6),
-          if (etas.isEmpty)
-            const Text('No ETAs yet. Friends get them as they connect.',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 12))
-          else
-            ...etas.map((e) => Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 8),
-                  decoration: BoxDecoration(
-                      color: AppTheme.card,
-                      borderRadius: BorderRadius.circular(12)),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.person_pin_circle,
-                          color: AppTheme.savings, size: 18),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(e.name,
-                            style: const TextStyle(
-                                color: AppTheme.textDark,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600)),
-                      ),
-                      Text(
-                        e.distanceMeters < 950
-                            ? '${e.distanceMeters.toStringAsFixed(0)} m'
-                            : '${(e.distanceMeters / 1000).toStringAsFixed(2)} km',
-                        style: const TextStyle(
-                            color: AppTheme.textMuted, fontSize: 11),
-                      ),
-                      const SizedBox(width: 10),
-                      Text(
-                        '${e.driveMinutes} min drive · ${e.walkMinutes} min walk',
-                        style: const TextStyle(
-                            color: AppTheme.primary, fontSize: 10),
-                      ),
-                    ],
-                  ),
-                )),
-          if (_meetupEvents.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            const Text('Arrivals',
-                style: TextStyle(
-                    color: AppTheme.textDark,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13)),
-            const SizedBox(height: 4),
-            ..._meetupEvents.take(6).map((e) => Padding(
-                  padding: const EdgeInsets.only(bottom: 3),
-                  child: Row(
-                    children: [
-                      Icon(
-                        e.arrived ? Icons.check_circle : Icons.directions_run,
-                        size: 13,
-                        color: e.arrived
-                            ? AppTheme.savings
-                            : AppTheme.textMuted,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          '${e.name} ${e.arrived ? 'arrived' : 'left'}',
-                          style: const TextStyle(
-                              color: AppTheme.textMuted, fontSize: 11),
-                        ),
-                      ),
-                      Text(
-                        _clock(DateTime.fromMillisecondsSinceEpoch(e.at)),
-                        style: const TextStyle(
-                            color: AppTheme.textMuted, fontSize: 10),
-                      ),
-                    ],
-                  ),
-                )),
-          ],
-        ],
-        const SizedBox(height: 16),
-        ..._buildRoomsSection(),
-        const SizedBox(height: 16),
-        ..._buildDealsSection(),
-        const SizedBox(height: 16),
-        ..._buildErrandsSection(),
-        const SizedBox(height: 16),
-        ..._buildCarpoolsSection(),
-        const SizedBox(height: 16),
-        ..._buildSpendZonesSection(),
-      ],
     );
   }
 
@@ -2590,9 +2284,7 @@ class _AtmScreenState extends State<AtmScreen> {
             onPressed: () {
               setState(() {
                 _placingDeal = true;
-                _placingMeetup = false;
                 _placingNote = false;
-                _placingSpendZone = false;
               });
               if (_sheetCtrl.isAttached) {
                 _sheetCtrl.animateTo(0.16,
@@ -2728,1186 +2420,6 @@ class _AtmScreenState extends State<AtmScreen> {
     ];
   }
 
-  // ---- errand pings ----
-
-  void _refreshErrands() {
-    if (mounted) setState(() => _errands = FriendService.instance.errandsNow);
-  }
-
-  double? _errandDistance(Errand e) {
-    if (!e.hasPin) return null;
-    return const Distance()
-        .as(LengthUnit.Meter, _userLatLng, LatLng(e.lat!, e.lng!))
-        .toDouble();
-  }
-
-  Future<void> _errandAccept(Errand e) async {
-    final ok = await FriendService.instance.acceptErrand(e.id);
-    if (!mounted) return;
-    _refreshErrands();
-    if (ok) AppToast.success(context, 'You\'re on it: ${e.title}');
-  }
-
-  Future<void> _errandComplete(Errand e) async {
-    final ok = await FriendService.instance.completeErrand(e.id);
-    if (!mounted) return;
-    _refreshErrands();
-    if (ok) AppToast.success(context, 'Marked done: ${e.title}');
-  }
-
-  Future<void> _errandReopen(Errand e) async {
-    final ok = await FriendService.instance.reopenErrand(e.id);
-    if (!mounted) return;
-    _refreshErrands();
-    if (ok) AppToast.info(context, 'Released: ${e.title}');
-  }
-
-  Future<void> _errandRemove(Errand e) async {
-    await FriendService.instance.removeErrand(e.id);
-    if (!mounted) return;
-    _refreshErrands();
-    AppToast.info(context, 'Errand removed');
-  }
-
-  Future<void> _errandHide(Errand e) async {
-    await FriendService.instance.dismissErrand(e.id);
-    if (!mounted) return;
-    _refreshErrands();
-    AppToast.info(context, 'Errand hidden on this phone');
-  }
-
-  void _showErrand(Errand e) {
-    final mine = e.createdBy == _myPeer;
-    final runner = e.acceptedBy == _myPeer;
-    final statusColor = e.status == ErrandStatus.open
-        ? AppTheme.savings
-        : e.status == ErrandStatus.accepted
-            ? AppTheme.warning
-            : AppTheme.textMuted;
-    final statusLabel = e.status == ErrandStatus.open
-        ? 'Open'
-        : e.status == ErrandStatus.accepted
-            ? 'On it'
-            : 'Done';
-    final runnerName = runner ? 'You' : (e.acceptedByName ?? 'A friend');
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppTheme.card,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                      color: statusColor, shape: BoxShape.circle),
-                  child: Icon(
-                      e.status == ErrandStatus.open
-                          ? Icons.assignment
-                          : e.status == ErrandStatus.accepted
-                              ? Icons.directions_run
-                              : Icons.task_alt,
-                      color: Colors.white,
-                      size: 17),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(e.title,
-                          style: const TextStyle(
-                              color: AppTheme.textDark,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16)),
-                      Text(
-                        '${e.place.isEmpty ? 'Anywhere' : e.place} · '
-                        'asked by ${mine ? 'you' : e.createdByName} · '
-                        '${e.leftLabel}',
-                        style: const TextStyle(
-                            color: AppTheme.textMuted, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: statusColor.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(statusLabel,
-                      style: TextStyle(
-                          color: statusColor,
-                          fontSize: 10,
-                          fontWeight: FontWeight.bold)),
-                ),
-              ],
-            ),
-            if (e.reward > 0) ...[
-              const SizedBox(height: 10),
-              Text('\$${e.reward.toStringAsFixed(2)} thank-you offered',
-                  style: const TextStyle(
-                      color: AppTheme.savings,
-                      fontWeight: FontWeight.w600,
-                      fontSize: 12.5)),
-            ],
-            if (e.note.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(e.note,
-                  style: const TextStyle(
-                      color: AppTheme.textDark, fontSize: 13, height: 1.35)),
-            ],
-            if (e.acceptedBy != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                e.status == ErrandStatus.done
-                    ? 'Done by $runnerName'
-                    : '$runnerName ${runner ? 'are' : 'is'} on it',
-                style: const TextStyle(
-                    color: AppTheme.textDark,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12.5),
-              ),
-            ],
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                if (e.hasPin)
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      try {
-                        _mapCtrl.move(LatLng(e.lat!, e.lng!), 16);
-                      } catch (_) {}
-                    },
-                    icon: const Icon(Icons.my_location, size: 15),
-                    label: const Text('Center'),
-                  ),
-                if (e.status == ErrandStatus.open && !mine)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        backgroundColor: AppTheme.savings,
-                        foregroundColor: Colors.white),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _errandAccept(e);
-                    },
-                    icon: const Icon(Icons.pan_tool_alt, size: 15),
-                    label: const Text('I\'ll do it'),
-                  ),
-                if (e.status == ErrandStatus.accepted && (mine || runner))
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        backgroundColor: AppTheme.savings,
-                        foregroundColor: Colors.white),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _errandComplete(e);
-                    },
-                    icon: const Icon(Icons.check_circle, size: 15),
-                    label: const Text('Mark done'),
-                  ),
-                if (e.status == ErrandStatus.accepted && runner)
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _errandReopen(e);
-                    },
-                    icon: const Icon(Icons.undo, size: 15),
-                    label: const Text('Release'),
-                  ),
-                if (mine)
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _errandRemove(e);
-                    },
-                    icon: const Icon(Icons.delete_outline, size: 15),
-                    label: const Text('Remove'),
-                  )
-                else
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _errandHide(e);
-                    },
-                    icon: const Icon(Icons.visibility_off, size: 15),
-                    label: const Text('Hide'),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  List<Widget> _buildErrandsSection() {
-    final live = _errands.where((e) => e.isLive).toList()
-      ..sort((a, b) {
-        final byStatus = a.status.index.compareTo(b.status.index);
-        if (byStatus != 0) return byStatus;
-        final da = _errandDistance(a);
-        final db = _errandDistance(b);
-        if (da != null && db != null) return da.compareTo(db);
-        return b.updatedAt.compareTo(a.updatedAt);
-      });
-    return [
-      Row(
-        children: [
-          const Icon(Icons.assignment_outlined,
-              color: AppTheme.savings, size: 18),
-          const SizedBox(width: 8),
-          const Expanded(
-            child: Text('Errand pings',
-                style: TextStyle(
-                    color: AppTheme.textDark,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14)),
-          ),
-        ],
-      ),
-      const Text(
-        'Small favors friends can do for each other: pick something up, drop '
-        'a parcel. Pings expire after 24 hours.',
-        style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
-      ),
-      const SizedBox(height: 8),
-      if (live.isEmpty)
-        const Text(
-            'No errand pings right now. Ask for a hand from the Errands screen.',
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 12))
-      else
-        ...live.map((e) {
-          final mine = e.createdBy == _myPeer;
-          final runner = e.acceptedBy == _myPeer;
-          final statusColor = e.status == ErrandStatus.open
-              ? AppTheme.savings
-              : e.status == ErrandStatus.accepted
-                  ? AppTheme.warning
-                  : AppTheme.textMuted;
-          final statusLabel = e.status == ErrandStatus.open
-              ? 'Open'
-              : e.status == ErrandStatus.accepted
-                  ? 'On it'
-                  : 'Done';
-          final distance = _errandDistance(e);
-          return InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => _showErrand(e),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppTheme.card,
-                borderRadius: BorderRadius.circular(12),
-                border: e.status == ErrandStatus.open
-                    ? Border.all(
-                        color: AppTheme.savings.withValues(alpha: 0.35))
-                    : null,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                          e.status == ErrandStatus.open
-                              ? Icons.assignment_outlined
-                              : e.status == ErrandStatus.accepted
-                                  ? Icons.directions_run
-                                  : Icons.task_alt,
-                          color: statusColor,
-                          size: 16),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(e.title,
-                            style: const TextStyle(
-                                color: AppTheme.textDark,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13)),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: statusColor.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(statusLabel,
-                            style: TextStyle(
-                                color: statusColor,
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${e.place.isEmpty ? 'Anywhere' : e.place} · '
-                    '${mine ? 'You' : e.createdByName}'
-                    '${e.reward > 0 ? ' · \$${e.reward.toStringAsFixed(2)} thank-you' : ''}'
-                    '${distance == null ? '' : distance < 950 ? ' · ${distance.toStringAsFixed(0)} m' : ' · ${(distance / 1000).toStringAsFixed(1)} km'}'
-                    ' · ${e.leftLabel}',
-                    style:
-                        const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-                  ),
-                  if (e.note.isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Text(e.note,
-                        style: const TextStyle(
-                            color: AppTheme.textDark, fontSize: 12)),
-                  ],
-                  if (e.acceptedBy != null) ...[
-                    const SizedBox(height: 3),
-                    Text(
-                      e.status == ErrandStatus.done
-                          ? 'Done by ${runner ? 'you' : (e.acceptedByName ?? 'a friend')}'
-                          : '${runner ? 'You' : (e.acceptedByName ?? 'A friend')} '
-                              '${runner ? 'are' : 'is'} on it',
-                      style: const TextStyle(
-                          color: AppTheme.textDark,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      if (e.hasPin)
-                        ActionChip(
-                          avatar: const Icon(Icons.my_location,
-                              color: AppTheme.savings, size: 13),
-                          label: const Text('Center',
-                              style: TextStyle(fontSize: 10)),
-                          backgroundColor:
-                              AppTheme.savings.withValues(alpha: 0.10),
-                          side: BorderSide.none,
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            try {
-                              _mapCtrl.move(LatLng(e.lat!, e.lng!), 16);
-                            } catch (_) {}
-                          },
-                        ),
-                      if (e.hasPin) const SizedBox(width: 6),
-                      if (e.status == ErrandStatus.open && !mine)
-                        ActionChip(
-                          avatar: const Icon(Icons.pan_tool_alt,
-                              color: AppTheme.savings, size: 13),
-                          label: const Text('I\'ll do it',
-                              style: TextStyle(fontSize: 10)),
-                          backgroundColor:
-                              AppTheme.savings.withValues(alpha: 0.10),
-                          side: BorderSide.none,
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _errandAccept(e),
-                        ),
-                      if (e.status == ErrandStatus.accepted &&
-                          (mine || runner))
-                        ActionChip(
-                          avatar: const Icon(Icons.check_circle,
-                              color: AppTheme.savings, size: 13),
-                          label: const Text('Mark done',
-                              style: TextStyle(fontSize: 10)),
-                          backgroundColor:
-                              AppTheme.savings.withValues(alpha: 0.10),
-                          side: BorderSide.none,
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _errandComplete(e),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        }),
-    ];
-  }
-
-  // ---- carpool radar ----
-
-  void _refreshCarpools() {
-    if (mounted) setState(() => _carpools = FriendService.instance.carpoolsNow);
-  }
-
-  double? _carpoolDistance(CarpoolRide c) {
-    if (!c.hasFromPin) return null;
-    return const Distance()
-        .as(LengthUnit.Meter, _userLatLng, LatLng(c.fromLat!, c.fromLng!))
-        .toDouble();
-  }
-
-  Future<void> _carpoolClaim(CarpoolRide c) async {
-    final ok = await FriendService.instance.claimSeat(c.id);
-    if (!mounted) return;
-    _refreshCarpools();
-    if (ok) {
-      AppToast.success(context, 'Seat claimed with ${c.driverName}');
-    } else {
-      AppToast.warning(context, 'No seats left on that ride');
-    }
-  }
-
-  Future<void> _carpoolRelease(CarpoolRide c) async {
-    await FriendService.instance.releaseSeat(c.id);
-    if (!mounted) return;
-    _refreshCarpools();
-    AppToast.info(context, 'Seat released');
-  }
-
-  Future<void> _carpoolCancel(CarpoolRide c) async {
-    await FriendService.instance.removeCarpool(c.id);
-    if (!mounted) return;
-    _refreshCarpools();
-    AppToast.info(context, 'Ride cancelled');
-  }
-
-  Future<void> _carpoolHide(CarpoolRide c) async {
-    await FriendService.instance.dismissCarpool(c.id);
-    if (!mounted) return;
-    _refreshCarpools();
-    AppToast.info(context, 'Ride hidden on this phone');
-  }
-
-  void _showCarpool(CarpoolRide c) {
-    final mine = c.driverPeer == _myPeer;
-    final rider = c.hasRider(_myPeer);
-    final dist = _carpoolDistance(c);
-    final distLabel = dist == null
-        ? ''
-        : dist < 950
-            ? '${dist.toStringAsFixed(0)} m away'
-            : '${(dist / 1000).toStringAsFixed(1)} km away';
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppTheme.card,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: const BoxDecoration(
-                      color: AppTheme.primary, shape: BoxShape.circle),
-                  child: const Icon(Icons.directions_car,
-                      color: Colors.white, size: 17),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(mine ? 'Your ride' : '${c.driverName}\'s ride',
-                          style: const TextStyle(
-                              color: AppTheme.textDark,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 16)),
-                      Text(
-                        '${c.departLabel} · ${c.seatsLeft} of ${c.seats} '
-                        'seat${c.seats == 1 ? '' : 's'} free'
-                        '${distLabel.isEmpty ? '' : ' · $distLabel'}',
-                        style: const TextStyle(
-                            color: AppTheme.textMuted, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.trip_origin,
-                    color: AppTheme.savings, size: 13),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(c.fromLabel,
-                      style: const TextStyle(
-                          color: AppTheme.textDark, fontSize: 13)),
-                ),
-              ],
-            ),
-            const Padding(
-              padding: EdgeInsets.only(left: 5, top: 2, bottom: 2),
-              child: Icon(Icons.more_vert, color: AppTheme.textMuted, size: 12),
-            ),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.flag, color: AppTheme.primary, size: 13),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(c.toLabel,
-                      style: const TextStyle(
-                          color: AppTheme.textDark, fontSize: 13)),
-                ),
-              ],
-            ),
-            if (c.riders.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                'Riding: ${c.riders.map((r) => r.peerId == _myPeer ? 'You' : r.name).join(', ')}',
-                style: const TextStyle(
-                    color: AppTheme.textDark,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 12.5),
-              ),
-            ],
-            if (c.note.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(c.note,
-                  style: const TextStyle(
-                      color: AppTheme.textDark, fontSize: 13, height: 1.35)),
-            ],
-            const SizedBox(height: 8),
-            Text(
-              'Posted by ${mine ? 'you' : c.driverName} · ${c.leftLabel}',
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-            ),
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              runSpacing: 6,
-              children: [
-                if (c.hasFromPin)
-                  OutlinedButton.icon(
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      try {
-                        _mapCtrl.move(LatLng(c.fromLat!, c.fromLng!), 15);
-                      } catch (_) {}
-                    },
-                    icon: const Icon(Icons.my_location, size: 15),
-                    label: const Text('Pickup'),
-                  ),
-                if (!mine && !rider && !c.isFull)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        backgroundColor: AppTheme.savings,
-                        foregroundColor: Colors.white),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _carpoolClaim(c);
-                    },
-                    icon: const Icon(Icons.event_seat, size: 15),
-                    label: const Text('Claim seat'),
-                  ),
-                if (!mine && rider)
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                        backgroundColor: AppTheme.warning,
-                        foregroundColor: Colors.white),
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _carpoolRelease(c);
-                    },
-                    icon: const Icon(Icons.event_seat, size: 15),
-                    label: const Text('Leave seat'),
-                  ),
-                if (mine)
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _carpoolCancel(c);
-                    },
-                    icon: const Icon(Icons.delete_outline, size: 15),
-                    label: const Text('Cancel ride'),
-                  )
-                else
-                  OutlinedButton.icon(
-                    onPressed: () async {
-                      Navigator.pop(ctx);
-                      await _carpoolHide(c);
-                    },
-                    icon: const Icon(Icons.visibility_off, size: 15),
-                    label: const Text('Hide'),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  List<Widget> _buildCarpoolsSection() {
-    final live = _carpools.where((c) => c.isLive).toList()
-      ..sort((a, b) {
-        final da = _carpoolDistance(a);
-        final db = _carpoolDistance(b);
-        if (da != null && db != null) {
-          final byDist = da.compareTo(db);
-          if (byDist != 0) return byDist;
-        } else if (da != null) {
-          return -1;
-        } else if (db != null) {
-          return 1;
-        }
-        final ta = a.departAt ?? (a.createdAt + 86400000);
-        final tb = b.departAt ?? (b.createdAt + 86400000);
-        return ta.compareTo(tb);
-      });
-    return [
-      Row(
-        children: [
-          const Icon(Icons.directions_car, color: AppTheme.primary, size: 18),
-          const SizedBox(width: 8),
-          const Expanded(
-            child: Text('Carpool radar',
-                style: TextStyle(
-                    color: AppTheme.textDark,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14)),
-          ),
-        ],
-      ),
-      const Text(
-        'Friends with empty seats heading your way. Claim a seat or post your '
-        'own ride. Rides leave the radar after 8 hours.',
-        style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
-      ),
-      const SizedBox(height: 8),
-      if (live.isEmpty)
-        const Text(
-            'No rides on the radar right now. Driving somewhere? Offer a seat.',
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 12))
-      else
-        ...live.map((c) {
-          final mine = c.driverPeer == _myPeer;
-          final rider = c.hasRider(_myPeer);
-          final dist = _carpoolDistance(c);
-          return InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => _showCarpool(c),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppTheme.card,
-                borderRadius: BorderRadius.circular(12),
-                border: rider
-                    ? Border.all(color: AppTheme.savings.withValues(alpha: 0.5))
-                    : mine
-                        ? Border.all(
-                            color: AppTheme.accent.withValues(alpha: 0.5))
-                        : null,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.directions_car,
-                          color: AppTheme.primary, size: 16),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(mine ? 'Your ride' : c.driverName,
-                            style: const TextStyle(
-                                color: AppTheme.textDark,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13)),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppTheme.savings.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(c.departLabel,
-                            style: const TextStyle(
-                                color: AppTheme.savings,
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    '${c.fromLabel} → ${c.toLabel} · '
-                    '${c.seatsLeft} of ${c.seats} seat${c.seats == 1 ? '' : 's'} free'
-                    '${dist == null ? '' : dist < 950 ? ' · ${dist.toStringAsFixed(0)} m' : ' · ${(dist / 1000).toStringAsFixed(1)} km'}'
-                    ' · ${c.leftLabel}',
-                    style:
-                        const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-                  ),
-                  if (c.note.isNotEmpty) ...[
-                    const SizedBox(height: 3),
-                    Text(c.note,
-                        style: const TextStyle(
-                            color: AppTheme.textDark, fontSize: 12)),
-                  ],
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      if (c.hasFromPin)
-                        ActionChip(
-                          avatar: const Icon(Icons.my_location,
-                              color: AppTheme.savings, size: 13),
-                          label: const Text('Pickup',
-                              style: TextStyle(fontSize: 10)),
-                          backgroundColor:
-                              AppTheme.savings.withValues(alpha: 0.10),
-                          side: BorderSide.none,
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            try {
-                              _mapCtrl.move(
-                                  LatLng(c.fromLat!, c.fromLng!), 15);
-                            } catch (_) {}
-                          },
-                        ),
-                      if (!mine && !rider && !c.isFull)
-                        ActionChip(
-                          avatar: const Icon(Icons.event_seat,
-                              color: AppTheme.savings, size: 13),
-                          label: const Text('Claim seat',
-                              style: TextStyle(fontSize: 10)),
-                          backgroundColor:
-                              AppTheme.savings.withValues(alpha: 0.10),
-                          side: BorderSide.none,
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _carpoolClaim(c),
-                        ),
-                      if (!mine && rider)
-                        ActionChip(
-                          avatar: const Icon(Icons.event_seat,
-                              color: AppTheme.warning, size: 13),
-                          label: const Text('Leave seat',
-                              style: TextStyle(fontSize: 10)),
-                          backgroundColor:
-                              AppTheme.warning.withValues(alpha: 0.10),
-                          side: BorderSide.none,
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _carpoolRelease(c),
-                        ),
-                      if (!mine && !rider && c.isFull)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 6),
-                          child: Text('Full',
-                              style: TextStyle(
-                                  color: AppTheme.textMuted,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold)),
-                        ),
-                      if (mine)
-                        ActionChip(
-                          avatar: const Icon(Icons.delete_outline,
-                              color: AppTheme.warning, size: 13),
-                          label: const Text('Cancel',
-                              style: TextStyle(fontSize: 10)),
-                          backgroundColor:
-                              AppTheme.warning.withValues(alpha: 0.10),
-                          side: BorderSide.none,
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _carpoolCancel(c),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        }),
-    ];
-  }
-
-  // ---- spend zones ----
-
-  double _spendZoneDistance(SpendZone z) => const Distance()
-      .as(LengthUnit.Meter, _userLatLng, LatLng(z.lat, z.lng))
-      .toDouble();
-
-  void _beginPlacingSpendZone() {
-    setState(() {
-      _placingSpendZone = true;
-      _placingNote = false;
-      _placingMeetup = false;
-      _placingDeal = false;
-    });
-    if (_sheetCtrl.isAttached) {
-      _sheetCtrl.animateTo(0.16,
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeOutCubic);
-    }
-    AppToast.info(context, 'Tap the map to place the spend zone');
-  }
-
-  Future<void> _saveSpendZone(LatLng point) async {
-    final name = TextEditingController();
-    final note = TextEditingController();
-    const radiusOptions = [100.0, 200.0, 300.0, 500.0];
-    var radiusIndex = 1;
-    String? error;
-    final result = await showDialog<
-        ({String name, String note, double radius})>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: AppTheme.card,
-          title: const Text('Pin a spend zone',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Walking into this circle nudges you with your no-spend '
-                  'streak. Zones stay on this phone.',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: name,
-                  autofocus: true,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(
-                    labelText: 'Place name',
-                    hintText: 'e.g. Corner shop, Mall',
-                  ),
-                ),
-                TextField(
-                  controller: note,
-                  textCapitalization: TextCapitalization.sentences,
-                  decoration: const InputDecoration(
-                    labelText: 'Note (optional)',
-                    hintText: 'e.g. snacks after work',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text('Warning radius',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
-                const SizedBox(height: 4),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: [
-                    for (var i = 0; i < radiusOptions.length; i++)
-                      ChoiceChip(
-                        label: Text(
-                            '${radiusOptions[i].toStringAsFixed(0)} m',
-                            style: TextStyle(
-                                fontSize: 11,
-                                color: radiusIndex == i
-                                    ? Colors.white
-                                    : AppTheme.textDark)),
-                        selected: radiusIndex == i,
-                        selectedColor: AppTheme.warning,
-                        backgroundColor: AppTheme.bg,
-                        side: BorderSide.none,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) =>
-                            setLocal(() => radiusIndex = i),
-                      ),
-                  ],
-                ),
-                if (error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(error!,
-                        style: const TextStyle(
-                            color: AppTheme.warning, fontSize: 12)),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () {
-                final n = name.text.trim();
-                if (n.isEmpty) {
-                  setLocal(() => error = 'Give the place a name');
-                  return;
-                }
-                Navigator.pop(ctx, (
-                  name: n,
-                  note: note.text.trim(),
-                  radius: radiusOptions[radiusIndex],
-                ));
-              },
-              child: const Text('Add zone'),
-            ),
-          ],
-        ),
-      ),
-    );
-    name.dispose();
-    note.dispose();
-    if (result == null || !mounted) return;
-    await NoSpendService.instance.addZone(
-      name: result.name,
-      lat: point.latitude,
-      lng: point.longitude,
-      radius: result.radius,
-      note: result.note,
-    );
-    if (!mounted) return;
-    setState(() => _spendZones = AppData.instance.spendZones);
-    AppToast.success(context, 'Spend zone added: ${result.name}');
-  }
-
-  Future<void> _removeSpendZone(SpendZone zone) async {
-    await NoSpendService.instance.removeZone(zone.id);
-    if (!mounted) return;
-    setState(() => _spendZones = AppData.instance.spendZones);
-    AppToast.info(context, 'Spend zone removed');
-  }
-
-  void _showSpendZone(SpendZone zone) {
-    final dist = _spendZoneDistance(zone);
-    final distLabel = dist < 950
-        ? '${dist.toStringAsFixed(0)} m away'
-        : '${(dist / 1000).toStringAsFixed(1)} km away';
-    final streak = NoSpendService.instance.currentStreak;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: AppTheme.card,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: AppTheme.warning.withValues(alpha: 0.16),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(Icons.warning_amber_rounded,
-                        color: AppTheme.warning, size: 20),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(zone.name,
-                            style: const TextStyle(
-                                color: AppTheme.textDark,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16)),
-                        Text(
-                          '${zone.radius.toStringAsFixed(0)} m radius · '
-                          '$distLabel',
-                          style: const TextStyle(
-                              color: AppTheme.textMuted, fontSize: 11),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              if (zone.note.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(zone.note,
-                    style: const TextStyle(
-                        color: AppTheme.textDark, fontSize: 13)),
-              ],
-              const SizedBox(height: 8),
-              Text(
-                'Walking into this circle alerts you once per visit while '
-                'warnings are on. Current streak: $streak '
-                'day${streak == 1 ? '' : 's'}.',
-                style: const TextStyle(
-                    color: AppTheme.textMuted, fontSize: 12, height: 1.3),
-              ),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                children: [
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppTheme.primary,
-                      foregroundColor: Colors.white,
-                    ),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      try {
-                        _mapCtrl.move(LatLng(zone.lat, zone.lng), 16);
-                      } catch (_) {}
-                    },
-                    icon: const Icon(Icons.my_location, size: 15),
-                    label: const Text('Show on map'),
-                  ),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: AppTheme.warning),
-                    onPressed: () {
-                      Navigator.pop(ctx);
-                      unawaited(_removeSpendZone(zone));
-                    },
-                    icon: const Icon(Icons.delete_outline,
-                        size: 15, color: AppTheme.warning),
-                    label: const Text('Remove'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  List<Widget> _buildSpendZonesSection() {
-    final zones = List<SpendZone>.from(_spendZones)
-      ..sort((a, b) {
-        final da = _spendZoneDistance(a);
-        final db = _spendZoneDistance(b);
-        return da.compareTo(db);
-      });
-    final streak = NoSpendService.instance.currentStreak;
-    return [
-      Row(
-        children: [
-          const Icon(Icons.warning_amber_rounded,
-              color: AppTheme.warning, size: 18),
-          const SizedBox(width: 8),
-          const Expanded(
-            child: Text('Spend zones',
-                style: TextStyle(
-                    color: AppTheme.textDark,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14)),
-          ),
-          TextButton.icon(
-            onPressed: _beginPlacingSpendZone,
-            icon: const Icon(Icons.add_location_alt,
-                size: 14, color: AppTheme.warning),
-            label: const Text('Pin zone',
-                style: TextStyle(color: AppTheme.warning, fontSize: 12)),
-          ),
-        ],
-      ),
-      Text(
-        'Places where it is easy to overspend. Walking into a circle nudges '
-        'you once per visit. Current no-spend streak: $streak '
-        'day${streak == 1 ? '' : 's'}.',
-        style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-      ),
-      const SizedBox(height: 8),
-      if (zones.isEmpty)
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: AppTheme.card,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'No spend zones yet. Pin the mall, corner shop or anywhere '
-                  'you tend to overspend.',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 11.5),
-                ),
-              ),
-              const SizedBox(width: 8),
-              TextButton(
-                onPressed: _beginPlacingSpendZone,
-                child: const Text('Pin a zone',
-                    style: TextStyle(color: AppTheme.warning, fontSize: 12)),
-              ),
-            ],
-          ),
-        )
-      else
-        ...zones.map((z) {
-          final dist = _spendZoneDistance(z);
-          final distLabel = dist < 950
-              ? '${dist.toStringAsFixed(0)} m'
-              : '${(dist / 1000).toStringAsFixed(1)} km';
-          return InkWell(
-            borderRadius: BorderRadius.circular(12),
-            onTap: () => _showSpendZone(z),
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: AppTheme.card,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                    color: AppTheme.warning.withValues(alpha: 0.35)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(Icons.warning_amber_rounded,
-                      color: AppTheme.warning, size: 18),
-                  const SizedBox(width: 9),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(z.name,
-                            style: const TextStyle(
-                                color: AppTheme.textDark,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 13)),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${z.radius.toStringAsFixed(0)} m radius · '
-                          '$distLabel away'
-                          '${z.note.isEmpty ? '' : ' · ${z.note}'}',
-                          style: const TextStyle(
-                              color: AppTheme.textMuted, fontSize: 11),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: 'Remove zone',
-                    onPressed: () => _removeSpendZone(z),
-                    icon: const Icon(Icons.delete_outline,
-                        color: AppTheme.textMuted, size: 18),
-                  ),
-                ],
-              ),
-            ),
-          );
-        }),
-    ];
-  }
-
-  // ---- event rooms ----
-
-  String get _myPeer =>
-      FriendService.instance.peerId ?? AppData.instance.peerId;
 
   String _activityText(String raw) {
     if (raw.isEmpty || raw == 'unknown') return '';
@@ -4330,7 +2842,6 @@ class _AtmScreenState extends State<AtmScreen> {
           Expanded(child: _tabButton('ATMs', 0, Icons.atm)),
           Expanded(child: _tabButton('Terminals', 1, Icons.directions_bus)),
           Expanded(child: _tabButton('Bus routes', 2, Icons.route)),
-          Expanded(child: _tabButton('Meetup', 3, Icons.people_alt)),
         ],
       ),
     );
@@ -4342,7 +2853,6 @@ class _AtmScreenState extends State<AtmScreen> {
       onTap: () {
         setState(() => _tab = index);
         if (index == 1) _focusNearestTerminal();
-        if (index == 3) _focusMeetup();
       },
       borderRadius: BorderRadius.circular(9),
       child: AnimatedContainer(
@@ -4856,9 +3366,7 @@ class _AtmScreenState extends State<AtmScreen> {
                             TextButton(
                               onPressed: () => setState(() {
                             _placingNote = true;
-                            _placingMeetup = false;
                             _placingDeal = false;
-                            _placingSpendZone = false;
                           }),
                               child: const Text('New', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
                             ),
@@ -4883,9 +3391,7 @@ class _AtmScreenState extends State<AtmScreen> {
                     child: TextButton.icon(
                       onPressed: () => setState(() {
                         _placingNote = true;
-                        _placingMeetup = false;
                         _placingDeal = false;
-                        _placingSpendZone = false;
                       }),
                       icon: const Icon(Icons.add_location_alt, color: AppTheme.accent, size: 16),
                       label: const Text('Drop a map note', style: TextStyle(color: AppTheme.accent, fontSize: 13)),
@@ -5162,7 +3668,11 @@ class _AtmScreenState extends State<AtmScreen> {
                 }),
               ],
               if (_tab == 2) _buildBusTab(),
-              if (_tab == 3) _buildMeetupTab(),
+              if (_tab == 0) ...[
+                ..._buildRoomsSection(),
+                const SizedBox(height: 16),
+                ..._buildDealsSection(),
+              ],
             ],
           ),
         );
