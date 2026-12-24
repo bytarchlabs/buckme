@@ -58,6 +58,9 @@ enum ExtensionPermission {
   /// Read the scanned-receipt archive and the splits sent between friends
   /// (hostReceipts* / hostReceiptSplits*).
   receipts,
+
+  /// Ask the circle for help and answer their requests (hostHelp*).
+  help,
 }
 
 extension ExtensionPermissionX on ExtensionPermission {
@@ -76,6 +79,7 @@ extension ExtensionPermissionX on ExtensionPermission {
         ExtensionPermission.location => 'location',
         ExtensionPermission.tips => 'tips',
         ExtensionPermission.receipts => 'receipts',
+        ExtensionPermission.help => 'help',
       };
 
   /// What the user is told this permission means.
@@ -103,6 +107,8 @@ extension ExtensionPermissionX on ExtensionPermission {
           'Read your money tips and ask your local AI model for new ones',
         ExtensionPermission.receipts =>
           'See your scanned receipts and split them with friends',
+        ExtensionPermission.help =>
+          'Ask friends for help and answer their requests',
       };
 }
 

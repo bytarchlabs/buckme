@@ -1,17 +1,47 @@
-import 'dart:async';
+// Help requests, rebuilt as an extension.
+//
+// This UI was formerly the app's built-in Help screen and now lives only
+// here, in interpreted Dart, wired to the real peer help system through the
+// host's `help` surface: requests via `hostHelpRequests`, posting with
+// `hostPostHelpRequest`, and offering, completing, reopening and removing
+// with the matching host calls. Requests still travel directly to friends
+// and through the gossip relay, and expire after 48 hours.
+//
+// AppTheme is not bridged, so the app colors are inlined as constants.
 
 import 'package:flutter/material.dart';
 
-import 'package:buckme_savings/data/app_data.dart';
-import 'package:buckme_savings/models/help_request.dart';
-import 'package:buckme_savings/services/friend_service.dart';
-import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/widgets/app_toast.dart';
+import 'ext_api.dart';
 
-/// Help requests: ask the circle for a ride, a borrowed item, a hand or a
-/// recommendation, and whoever can help answers. Requests are shared the
-/// same way as errands: directly to friends and through the gossip relay,
-/// and they expire after 48 hours.
+void main() {}
+
+Widget build(BuildContext context) => const HelpScreen();
+
+// The app's theme colors (lib/theme/app_theme.dart), inlined. AppTheme is
+// not available to extensions.
+const Color kPrimary = Color(0xFF9333EA);
+const Color kBg = Color(0xFF000000);
+const Color kCard = Color(0xFF1A1025);
+const Color kTextDark = Color(0xFFF2F2F7);
+const Color kTextMuted = Color(0xFF98989D);
+const Color kSavings = Color(0xFF34C759);
+const Color kWarning = Color(0xFFFF9500);
+
+const List<Map<String, String>> kKinds = [
+  {'key': 'ride', 'label': 'Ride'},
+  {'key': 'borrow', 'label': 'Borrow'},
+  {'key': 'assist', 'label': 'A hand'},
+  {'key': 'recommend', 'label': 'Recommend'},
+];
+
+IconData _kindIcon(String kind) => switch (kind) {
+      'ride' => Icons.directions_car_outlined,
+      'borrow' => Icons.shopping_bag_outlined,
+      'assist' => Icons.front_hand_outlined,
+      'recommend' => Icons.lightbulb_outline,
+      _ => Icons.volunteer_activism_outlined,
+    };
+
 class HelpScreen extends StatefulWidget {
   const HelpScreen({super.key});
 
@@ -20,29 +50,30 @@ class HelpScreen extends StatefulWidget {
 }
 
 class _HelpScreenState extends State<HelpScreen> {
-  List<HelpRequest> _requests = [];
-  StreamSubscription<List<HelpRequest>>? _sub;
+  List<Map<String, dynamic>> _requests = [];
 
   @override
   void initState() {
     super.initState();
-    _requests = FriendService.instance.helpRequestsNow;
-    _sub = FriendService.instance.helpUpdates.listen((list) {
-      if (mounted) setState(() => _requests = list);
-    });
+    _reload();
   }
 
-  @override
-  void dispose() {
-    _sub?.cancel();
-    super.dispose();
+  void _reload() {
+    try {
+      final requests = hostHelpRequests();
+      if (!mounted) return;
+      setState(() => _requests = requests);
+    } catch (_) {}
   }
 
-  String get _myPeer =>
-      FriendService.instance.peerId ?? AppData.instance.peerId;
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
 
   Future<void> _post() async {
-    var kind = HelpKind.assist;
+    var kind = 'assist';
     final title = TextEditingController();
     final detail = TextEditingController();
     String? error;
@@ -50,7 +81,7 @@ class _HelpScreenState extends State<HelpScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => AlertDialog(
-          backgroundColor: AppTheme.card,
+          backgroundColor: kCard,
           title: const Text('Ask for help',
               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
           content: SingleChildScrollView(
@@ -61,38 +92,33 @@ class _HelpScreenState extends State<HelpScreen> {
                 const Text(
                   'Your friends see this and can offer to help. Requests '
                   'expire after 48 hours.',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                  style: TextStyle(color: kTextMuted, fontSize: 12),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 6,
                   children: [
-                    for (final k in HelpKind.values)
+                    for (final k in kKinds)
                       ChoiceChip(
-                        label: Text(k == HelpKind.ride
-                            ? 'Ride'
-                            : k == HelpKind.borrow
-                                ? 'Borrow'
-                                : k == HelpKind.assist
-                                    ? 'A hand'
-                                    : 'Recommend'),
-                        selected: kind == k,
-                        selectedColor: AppTheme.primary,
-                        backgroundColor: AppTheme.bg,
+                        label: Text(k['label']!),
+                        selected: kind == k['key'],
+                        selectedColor: kPrimary,
+                        backgroundColor: kBg,
                         labelStyle: TextStyle(
-                          color: kind == k
+                          color: kind == k['key']
                               ? Colors.white
-                              : AppTheme.textMuted,
+                              : kTextMuted,
                           fontSize: 12,
                         ),
-                        onSelected: (_) => setLocal(() => kind = k),
+                        onSelected: (_) =>
+                            setLocal(() => kind = k['key']!),
                       ),
                   ],
                 ),
                 TextField(
                   controller: title,
                   autofocus: true,
-                  maxLength: HelpRequest.maxTitleLength,
+                  maxLength: 80,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: const InputDecoration(
                     labelText: 'What do you need?',
@@ -102,7 +128,7 @@ class _HelpScreenState extends State<HelpScreen> {
                 ),
                 TextField(
                   controller: detail,
-                  maxLength: HelpRequest.maxDetailLength,
+                  maxLength: 300,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: const InputDecoration(
                     labelText: 'Details (optional)',
@@ -115,16 +141,15 @@ class _HelpScreenState extends State<HelpScreen> {
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(error!,
                         style: const TextStyle(
-                            color: AppTheme.warning, fontSize: 12)),
+                            color: kWarning, fontSize: 12)),
                   ),
               ],
             ),
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel')),
             FilledButton(
               onPressed: () {
                 if (title.text.trim().isEmpty) {
@@ -133,7 +158,7 @@ class _HelpScreenState extends State<HelpScreen> {
                 }
                 Navigator.pop(ctx, true);
               },
-              style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+              style: FilledButton.styleFrom(backgroundColor: kPrimary),
               child: const Text('Ask friends'),
             ),
           ],
@@ -144,51 +169,64 @@ class _HelpScreenState extends State<HelpScreen> {
     final d = detail.text.trim();
     title.dispose();
     detail.dispose();
-    if (result != true || !mounted) return;
-    if (t.isEmpty) return;
-    await FriendService.instance.postHelpRequest(
-      kind: kind,
-      title: t,
-      detail: d,
-    );
-    if (mounted) AppToast.success(context, 'Asked your friends');
+    if (result != true || t.isEmpty) return;
+    try {
+      await hostPostHelpRequest(title: t, kind: kind, detail: d);
+    } catch (_) {}
+    _reload();
+    _toast('Asked your friends');
   }
 
-  Future<void> _offer(HelpRequest r) async {
-    final ok = await FriendService.instance.offerHelp(r.id);
-    if (!mounted) return;
-    AppToast.success(
-        context, ok ? 'You offered to help' : 'Someone already offered');
+  Future<void> _offer(Map<String, dynamic> r) async {
+    var ok = false;
+    try {
+      ok = await hostOfferHelp(r['id'] as String);
+    } catch (_) {}
+    _reload();
+    _toast(ok ? 'You offered to help' : 'Someone already offered');
   }
 
-  Future<void> _markDone(HelpRequest r) async {
-    await FriendService.instance.completeHelp(r.id);
-    if (mounted) AppToast.success(context, 'Marked done');
+  Future<void> _markDone(Map<String, dynamic> r) async {
+    try {
+      await hostCompleteHelp(r['id'] as String);
+    } catch (_) {}
+    _reload();
+    _toast('Marked done');
   }
 
-  Future<void> _reopen(HelpRequest r) async {
-    await FriendService.instance.reopenHelp(r.id);
-    if (mounted) AppToast.success(context, 'Back up for grabs');
+  Future<void> _reopen(Map<String, dynamic> r) async {
+    try {
+      await hostReopenHelp(r['id'] as String);
+    } catch (_) {}
+    _reload();
+    _toast('Back up for grabs');
+  }
+
+  Future<void> _remove(Map<String, dynamic> r) async {
+    try {
+      await hostRemoveHelp(r['id'] as String);
+    } catch (_) {}
+    _reload();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppTheme.bg,
+      backgroundColor: kBg,
       appBar: AppBar(
-        backgroundColor: AppTheme.bg,
+        backgroundColor: kBg,
         elevation: 0,
         scrolledUnderElevation: 0,
-        foregroundColor: AppTheme.textDark,
+        foregroundColor: kTextDark,
         title: const Text('Help',
             style: TextStyle(
-                color: AppTheme.textDark,
+                color: kTextDark,
                 fontSize: 18,
                 fontWeight: FontWeight.w800)),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _post,
-        backgroundColor: AppTheme.primary,
+        backgroundColor: kPrimary,
         foregroundColor: Colors.white,
         icon: const Icon(Icons.volunteer_activism_outlined, size: 20),
         label: const Text('Ask for help'),
@@ -201,27 +239,7 @@ class _HelpScreenState extends State<HelpScreen> {
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 88),
                 itemCount: _requests.length,
                 separatorBuilder: (_, __) => const SizedBox(height: 8),
-                itemBuilder: (context, i) {
-                  final r = _requests[i];
-                  final mine = r.createdBy == _myPeer;
-                  final offeredByMe = r.offeredBy == _myPeer;
-                  return _HelpCard(
-                    request: r,
-                    mine: mine,
-                    offeredByMe: offeredByMe,
-                    onOffer: r.isOpen && !mine ? () => _offer(r) : null,
-                    onDone: (mine || offeredByMe) &&
-                            r.status != HelpStatus.done
-                        ? () => _markDone(r)
-                        : null,
-                    onReopen: r.status == HelpStatus.offered && mine
-                        ? () => _reopen(r)
-                        : null,
-                    onRemove: mine
-                        ? () => FriendService.instance.removeHelp(r.id)
-                        : () => FriendService.instance.dismissHelp(r.id),
-                  );
-                },
+                itemBuilder: (context, i) => _helpCard(_requests[i]),
               ),
       ),
     );
@@ -235,11 +253,11 @@ class _HelpScreenState extends State<HelpScreen> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(Icons.volunteer_activism_outlined,
-                color: AppTheme.textMuted, size: 48),
+                color: kTextMuted, size: 48),
             const SizedBox(height: 12),
             const Text('No requests right now',
                 style: TextStyle(
-                    color: AppTheme.textDark,
+                    color: kTextDark,
                     fontSize: 16,
                     fontWeight: FontWeight.w700)),
             const SizedBox(height: 6),
@@ -247,47 +265,23 @@ class _HelpScreenState extends State<HelpScreen> {
               'Need a ride, a tool, or a hand with something? Ask here. '
               'Friends can offer to help and you mark it done when they do.',
               textAlign: TextAlign.center,
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              style: TextStyle(color: kTextMuted, fontSize: 12),
             ),
           ],
         ),
       ),
     );
   }
-}
 
-class _HelpCard extends StatelessWidget {
-  const _HelpCard({
-    required this.request,
-    required this.mine,
-    required this.offeredByMe,
-    this.onOffer,
-    this.onDone,
-    this.onReopen,
-    this.onRemove,
-  });
-
-  final HelpRequest request;
-  final bool mine;
-  final bool offeredByMe;
-  final VoidCallback? onOffer;
-  final VoidCallback? onDone;
-  final VoidCallback? onReopen;
-  final VoidCallback? onRemove;
-
-  IconData get _icon => switch (request.kind) {
-        HelpKind.ride => Icons.directions_car_outlined,
-        HelpKind.borrow => Icons.shopping_bag_outlined,
-        HelpKind.assist => Icons.front_hand_outlined,
-        HelpKind.recommend => Icons.lightbulb_outline,
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    final done = request.status == HelpStatus.done;
-    final offered = request.status == HelpStatus.offered;
+  Widget _helpCard(Map<String, dynamic> r) {
+    final done = r['status'] == 'done';
+    final offered = r['status'] == 'offered';
+    final mine = r['mine'] == true;
+    final offeredByMe = r['offeredByMe'] == true;
+    final createdByName = (r['createdByName'] as String? ?? '').trim();
+    final kindLabel = r['kindLabel'] as String? ?? '';
     return Card(
-      color: AppTheme.card.withValues(alpha: done ? 0.5 : 0.9),
+      color: kCard.withValues(alpha: done ? 0.5 : 0.9),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
@@ -298,13 +292,11 @@ class _HelpCard extends StatelessWidget {
               width: 42,
               height: 42,
               decoration: BoxDecoration(
-                color: (done ? AppTheme.textMuted : AppTheme.primary)
-                    .withValues(alpha: 0.15),
+                color: (done ? kTextMuted : kPrimary).withValues(alpha: 0.15),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(_icon,
-                  size: 20,
-                  color: done ? AppTheme.textMuted : AppTheme.primary),
+              child: Icon(_kindIcon(r['kind'] as String? ?? ''),
+                  size: 20, color: done ? kTextMuted : kPrimary),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -315,11 +307,11 @@ class _HelpCard extends StatelessWidget {
                     children: [
                       Expanded(
                         child: Text(
-                          request.title,
+                          r['title'] as String? ?? '',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              color: AppTheme.textDark,
+                              color: kTextDark,
                               fontSize: 14,
                               fontWeight: FontWeight.w700,
                               decoration: done
@@ -331,27 +323,25 @@ class _HelpCard extends StatelessWidget {
                         const Padding(
                           padding: EdgeInsets.only(left: 6),
                           child: Icon(Icons.check_circle_outline_rounded,
-                              color: AppTheme.savings, size: 16),
+                              color: kSavings, size: 16),
                         ),
                     ],
                   ),
-                  if (request.detail.isNotEmpty) ...[
+                  if ((r['detail'] as String? ?? '').isNotEmpty) ...[
                     const SizedBox(height: 3),
                     Text(
-                      request.detail,
+                      r['detail'] as String,
                       style: const TextStyle(
-                          color: AppTheme.textMuted,
-                          fontSize: 12.5,
-                          height: 1.3),
+                          color: kTextMuted, fontSize: 12.5, height: 1.3),
                     ),
                   ],
                   const SizedBox(height: 5),
                   Text(
                     [
-                      '${request.kindLabel} · ${mine ? 'you' : request.createdByName.trim().isEmpty ? 'a friend' : request.createdByName.trim()}',
+                      '$kindLabel · ${mine ? 'you' : createdByName.isEmpty ? 'a friend' : createdByName}',
                       if (offered)
                         mine
-                            ? '${request.offeredByName ?? 'A friend'} offered to help'
+                            ? '${r['offeredByName'] ?? 'A friend'} offered to help'
                             : offeredByMe
                                 ? 'You offered to help'
                                 : 'Help offered',
@@ -359,32 +349,31 @@ class _HelpCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                        color: AppTheme.textMuted, fontSize: 10.5),
+                        color: kTextMuted, fontSize: 10.5),
                   ),
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      if (onOffer != null)
+                      if (r['status'] == 'open' && !mine)
                         FilledButton.tonal(
-                          onPressed: onOffer,
+                          onPressed: () => _offer(r),
                           style: FilledButton.styleFrom(
-                            backgroundColor:
-                                AppTheme.primary.withValues(alpha: 0.15),
-                            foregroundColor: AppTheme.primary,
+                            backgroundColor: kPrimary.withValues(alpha: 0.15),
+                            foregroundColor: kPrimary,
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 4),
                             textStyle: const TextStyle(
                                 fontSize: 12, fontWeight: FontWeight.w700),
                           ),
-                          child: const Text("I can help"),
+                          child: const Text('I can help'),
                         ),
-                      if (onDone != null)
+                      if ((mine || offeredByMe) && !done)
                         FilledButton.tonal(
-                          onPressed: onDone,
+                          onPressed: () => _markDone(r),
                           style: FilledButton.styleFrom(
                             backgroundColor:
-                                AppTheme.savings.withValues(alpha: 0.15),
-                            foregroundColor: AppTheme.savings,
+                                kSavings.withValues(alpha: 0.15),
+                            foregroundColor: kSavings,
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 12, vertical: 4),
                             textStyle: const TextStyle(
@@ -392,12 +381,12 @@ class _HelpCard extends StatelessWidget {
                           ),
                           child: const Text('Done'),
                         ),
-                      if (onReopen != null)
+                      if (offered && mine)
                         TextButton(
-                          onPressed: onReopen,
+                          onPressed: () => _reopen(r),
                           style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 8)),
+                              padding:
+                                  const EdgeInsets.symmetric(horizontal: 8)),
                           child: const Text('Still need it',
                               style: TextStyle(fontSize: 12)),
                         ),
@@ -405,16 +394,13 @@ class _HelpCard extends StatelessWidget {
                       PopupMenuButton<String>(
                         padding: EdgeInsets.zero,
                         iconSize: 18,
-                        color: AppTheme.card,
-                        onSelected: (choice) {
-                          if (choice == 'remove') onRemove?.call();
-                        },
+                        color: kCard,
+                        onSelected: (_) => _remove(r),
                         itemBuilder: (_) => [
                           PopupMenuItem(
                               value: 'remove',
-                              child: Text(mine
-                                  ? 'Delete request'
-                                  : 'Hide request')),
+                              child: Text(
+                                  mine ? 'Delete request' : 'Hide request')),
                         ],
                       ),
                     ],

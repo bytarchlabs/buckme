@@ -501,7 +501,8 @@ class FeedService {
           HelpStatus.offered => 'Help offered',
           HelpStatus.done => 'Done',
         },
-        route: '/help',
+        route: '/extension',
+        routeArgs: 'com.example.help',
         mine: author.mine,
       ));
     }

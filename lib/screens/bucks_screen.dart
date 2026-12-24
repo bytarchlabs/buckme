@@ -82,13 +82,6 @@ class BucksScreen extends StatelessWidget {
             // notes and stories.
             _MapCard(onTap: () => Navigator.pushNamed(context, '/atm')),
             const _SectionHeader('Together'),
-            _ToolCard(
-              icon: Icons.volunteer_activism_outlined,
-              color: AppTheme.savings,
-              title: 'Help requests',
-              subtitle: 'Ask for a ride, a hand or a recommendation',
-              onTap: () => Navigator.pushNamed(context, '/help'),
-            ),
             const SizedBox(height: 10),
             if (data.kiddoMode) ...[
               const SizedBox(height: 10),

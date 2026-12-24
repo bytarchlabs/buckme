@@ -294,6 +294,8 @@ Widget hostReceiptImage(String imagePath,
 Future<void> hostRemoveReceipt(String id) => throw UnimplementedError();
 Future<void> hostClearReceipts() => throw UnimplementedError();
 List<Map<String, dynamic>> hostReceiptSplits() => throw UnimplementedError();
+List<Map<String, dynamic>> hostSplitFriends() =>
+    throw UnimplementedError();
 Future<Map<String, dynamic>?> hostCreateReceiptSplit(
         {required String merchant,
         required double total,
@@ -307,3 +309,14 @@ Future<bool> hostMarkReceiptSplitPaid(
     throw UnimplementedError();
 Future<bool> hostRemoveReceiptSplit(String id) => throw UnimplementedError();
 Future<void> hostDismissReceiptSplit(String id) => throw UnimplementedError();
+List<Map<String, dynamic>> hostHelpRequests() =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostPostHelpRequest(
+        {required String title,
+        String kind = 'assist',
+        String detail = ''}) =>
+    throw UnimplementedError();
+Future<bool> hostOfferHelp(String id) => throw UnimplementedError();
+Future<bool> hostCompleteHelp(String id) => throw UnimplementedError();
+Future<bool> hostReopenHelp(String id) => throw UnimplementedError();
+Future<void> hostRemoveHelp(String id) => throw UnimplementedError();

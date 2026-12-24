@@ -408,6 +408,19 @@ Future<bool> hostRemoveReceiptSplit(String id) =>
     buckmeHostCall($id, 'removeReceiptSplit', id);
 Future<void> hostDismissReceiptSplit(String id) =>
     buckmeHostCall($id, 'dismissReceiptSplit', id);
+List<Map<String, dynamic>> hostHelpRequests() =>
+    buckmeHostCall($id, 'helpRequests');
+Future<Map<String, dynamic>> hostPostHelpRequest(
+        {required String title,
+        String kind = 'assist',
+        String detail = ''}) =>
+    buckmeHostCall($id, 'postHelpRequest', title, kind, detail);
+Future<bool> hostOfferHelp(String id) => buckmeHostCall($id, 'offerHelp', id);
+Future<bool> hostCompleteHelp(String id) =>
+    buckmeHostCall($id, 'completeHelp', id);
+Future<bool> hostReopenHelp(String id) => buckmeHostCall($id, 'reopenHelp', id);
+Future<void> hostRemoveHelp(String id) =>
+    buckmeHostCall($id, 'removeHelp', id);
 ''';
 }
 
@@ -1348,6 +1361,33 @@ class ExtensionRuntime {
         return () async {
           await api.dismissReceiptSplit(D4.getRequiredArg<String>(
               positional, 2, 'id', 'hostDismissReceiptSplit'));
+          return null;
+        }();
+      case 'helpRequests':
+        return api.helpRequests();
+      case 'postHelpRequest':
+        return () async => api.postHelpRequest(
+            title: D4.getRequiredArg<String>(
+                positional, 2, 'title', 'hostPostHelpRequest'),
+            kind: positional.length > 3 && positional[3] is String
+                ? positional[3] as String
+                : 'assist',
+            detail: positional.length > 4 && positional[4] is String
+                ? positional[4] as String
+                : '');
+      case 'offerHelp':
+        return () async => api.offerHelp(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostOfferHelp'));
+      case 'completeHelp':
+        return () async => api.completeHelp(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostCompleteHelp'));
+      case 'reopenHelp':
+        return () async => api.reopenHelp(D4.getRequiredArg<String>(
+            positional, 2, 'id', 'hostReopenHelp'));
+      case 'removeHelp':
+        return () async {
+          await api.removeHelp(D4.getRequiredArg<String>(
+              positional, 2, 'id', 'hostRemoveHelp'));
           return null;
         }();
       default:

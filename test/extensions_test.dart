@@ -991,6 +991,25 @@ Widget build(BuildContext context) {
       await granted.clearTips();
     });
 
+    test('help requests post and answer with the help grant', () async {
+      final api = buildApi({});
+      expect(() => api.helpRequests(),
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(
+          () => api.postHelpRequest(title: 'x', kind: 'ride'),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.help});
+      expect(granted.helpRequests(), isEmpty);
+      final posted = await granted.postHelpRequest(
+          title: 'Ride to the airport', kind: 'ride', detail: 'Friday 6am');
+      expect(posted['title'], 'Ride to the airport');
+      expect(posted['kind'], 'ride');
+      expect(posted['status'], 'open');
+      expect(granted.helpRequests(), hasLength(1));
+      await granted.removeHelp(posted['id'] as String);
+      expect(granted.helpRequests(), isEmpty);
+    });
+
     test('receipt archive and splits with the receipts grant', () async {
       final api = buildApi({});
       expect(() => api.receiptSplits(),

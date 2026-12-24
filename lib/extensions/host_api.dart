@@ -25,6 +25,7 @@ import 'package:buckme_savings/services/navigator_key.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/feed.dart';
+import 'package:buckme_savings/models/help_request.dart';
 import 'package:buckme_savings/models/message.dart';
 import 'package:buckme_savings/models/no_spend.dart';
 import 'package:buckme_savings/models/price_entry.dart';
@@ -2472,6 +2473,109 @@ class ExtensionHostApi {
   /// Hides a split I am part of from my list.
   Future<void> dismissReceiptSplit(String id) =>
       FriendService.instance.dismissSplit(id);
+
+  // ---- help requests ----
+  //
+  // Asking the circle for a ride, a borrowed item, a hand or a
+  // recommendation. Requests travel over the peer network like errands. Only
+  // with the `help` permission.
+
+  /// Live help requests, newest first: `id`, `kind` (ride, borrow, assist,
+  /// recommend), `kindLabel`, `title`, `detail`, `createdBy`,
+  /// `createdByName`, `createdAt`, `status` (open, offered, done),
+  /// `offeredBy`, `offeredByName`, `mine` and `offeredByMe`.
+  List<Map<String, dynamic>> helpRequests() {
+    grants.require(ExtensionPermission.help);
+    final me = _myPeerId;
+    return [
+      for (final h in FriendService.instance.helpRequestsNow)
+        {
+          'id': h.id,
+          'kind': h.kind.name,
+          'kindLabel': h.kindLabel,
+          'title': h.title,
+          'detail': h.detail,
+          'createdBy': h.createdBy,
+          'createdByName': h.createdByName,
+          'createdAt': h.createdAt,
+          'status': h.status.name,
+          'offeredBy': h.offeredBy,
+          'offeredByName': h.offeredByName,
+          'mine': h.createdBy == me,
+          'offeredByMe': h.offeredBy == me,
+        }
+    ];
+  }
+
+  /// Asks friends for help. [kind] is `ride`, `borrow`, `assist` or
+  /// `recommend`. Returns the created request (same shape as
+  /// [helpRequests]).
+  Future<Map<String, dynamic>> postHelpRequest({
+    required String title,
+    required String kind,
+    String detail = '',
+  }) async {
+    grants.require(ExtensionPermission.help);
+    final clean = title.trim();
+    if (clean.isEmpty) throw ArgumentError('title must not be empty');
+    final k = HelpKind.values.firstWhere(
+      (x) => x.name == kind.trim(),
+      orElse: () => HelpKind.assist,
+    );
+    final request = await FriendService.instance.postHelpRequest(
+      kind: k,
+      title: clean,
+      detail: detail.trim(),
+    );
+    final me = _myPeerId;
+    return {
+      'id': request.id,
+      'kind': request.kind.name,
+      'kindLabel': request.kindLabel,
+      'title': request.title,
+      'detail': request.detail,
+      'createdBy': request.createdBy,
+      'createdByName': request.createdByName,
+      'createdAt': request.createdAt,
+      'status': request.status.name,
+      'offeredBy': request.offeredBy,
+      'offeredByName': request.offeredByName,
+      'mine': request.createdBy == me,
+      'offeredByMe': request.offeredBy == me,
+    };
+  }
+
+  /// Offers to help with a request. False when someone else already did.
+  Future<bool> offerHelp(String id) {
+    grants.require(ExtensionPermission.help);
+    return FriendService.instance.offerHelp(id.trim());
+  }
+
+  /// Marks a request done. False when it was already done or gone.
+  Future<bool> completeHelp(String id) {
+    grants.require(ExtensionPermission.help);
+    return FriendService.instance.completeHelp(id.trim());
+  }
+
+  /// Puts a done/offered request back up for grabs. False when it is not
+  /// in a state that can be reopened.
+  Future<bool> reopenHelp(String id) {
+    grants.require(ExtensionPermission.help);
+    return FriendService.instance.reopenHelp(id.trim());
+  }
+
+  /// Deletes my request, or hides one I cannot delete.
+  Future<void> removeHelp(String id) async {
+    grants.require(ExtensionPermission.help);
+    final clean = id.trim();
+    final mine = FriendService.instance.helpRequestsNow
+        .any((h) => h.id == clean && h.createdBy == _myPeerId);
+    if (mine) {
+      await FriendService.instance.removeHelp(clean);
+    } else {
+      await FriendService.instance.dismissHelp(clean);
+    }
+  }
 
   // ---- navigation ----
   //

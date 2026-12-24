@@ -1,0 +1,10 @@
+{
+  "id": "com.example.help",
+  "name": "Help requests",
+  "version": "1.0.0",
+  "description": "Ask the circle for a ride, a borrowed item, a hand or a recommendation, and answer their requests, as an extension over the peer network.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["help"]
+}
