@@ -265,6 +265,24 @@ void main() {
       expect(entries, isEmpty);
       expect(categories, isEmpty);
     });
+    test('an index saved with a UTF-8 BOM still parses', () async {
+      // Some editors prepend a BOM; jsonDecode rejects it, which used to
+      // make the whole marketplace look empty.
+      const body =
+          '{"format": 1, "categories": ["weather"], "extensions": ['
+          '{"id": "com.example.weather", "name": "Weather", '
+          '"version": "1.0.0", "description": "Forecast.", '
+          '"publisher": "BuckMe", "category": "weather", "official": true, '
+          '"rating": 4, "repo": "bytarchlabs/buckme-extensions", '
+          '"tag": "com.example.weather@1.0.0", '
+          '"manifestUrl": "https://example.com/manifest.json"}]}';
+      final bytes = [0xEF, 0xBB, 0xBF, ...utf8.encode(body)];
+      final client = StubClient({ExtensionRegistry.officialIndexUrl: bytes});
+      final (entries, _) =
+          await ExtensionRegistry.instance.fetchCatalog(client: client);
+      expect(entries, hasLength(1));
+      expect(entries.first.id, 'com.example.weather');
+    });
   });
 
   group('listing', () {

@@ -256,8 +256,8 @@ class ExtensionRegistry {
       if (res.statusCode != 200) {
         return (<CatalogEntry>[], <String>[]);
       }
-      final decoded = jsonDecode(utf8.decode(res.bodyBytes,
-          allowMalformed: true));
+      final decoded = jsonDecode(_stripBom(utf8.decode(res.bodyBytes,
+          allowMalformed: true)));
       if (decoded is! Map<String, dynamic>) {
         return (<CatalogEntry>[], <String>[]);
       }
@@ -319,7 +319,7 @@ class ExtensionRegistry {
     if (res.statusCode != 200) {
       throw Exception('HTTP ${res.statusCode}');
     }
-    final decoded = jsonDecode(res.body);
+    final decoded = jsonDecode(_stripBom(res.body));
     if (decoded is! List) return const [];
     final out = <RegistryListing>[];
     for (final raw in decoded) {
@@ -396,6 +396,11 @@ class ExtensionRegistry {
     // corrupts non-ASCII characters in the source.
     return utf8.decode(res.bodyBytes, allowMalformed: true);
   }
+
+  /// Drops a leading UTF-8 BOM: `jsonDecode` rejects it, and a catalog saved
+  /// by an editor that adds one would otherwise look like an empty catalog.
+  static String _stripBom(String text) =>
+      text.startsWith('\uFEFF') ? text.substring(1) : text;
 }
 
 /// One entry from the curated catalog index (extension-registry repo).

@@ -155,7 +155,7 @@ class ExtensionManifest {
   static (ExtensionManifest?, String?) parse(String raw) {
     dynamic decoded;
     try {
-      decoded = jsonDecode(raw);
+      decoded = jsonDecode(raw.startsWith('\uFEFF') ? raw.substring(1) : raw);
     } catch (_) {
       return (null, 'Manifest is not valid JSON');
     }
