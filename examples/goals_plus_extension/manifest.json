@@ -1,0 +1,10 @@
+{
+  "id": "com.example.goals_plus",
+  "name": "Goals & Challenges",
+  "version": "1.0.0",
+  "description": "Goal home as an extension: your saving streak, round-up savings, challenges, wishlist and family pledges, wired to the real app data.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["transactions"]
+}

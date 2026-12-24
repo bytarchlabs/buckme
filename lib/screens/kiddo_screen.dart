@@ -101,11 +101,6 @@ class KiddoScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              TextButton.icon(
-                onPressed: () => Navigator.pushNamed(context, '/goals-plus'),
-                icon: const Icon(Icons.emoji_events, color: AppTheme.primary),
-                label: const Text('See my challenges', style: TextStyle(color: AppTheme.primary, fontSize: 16)),
-              ),
             ],
           ),
         ),

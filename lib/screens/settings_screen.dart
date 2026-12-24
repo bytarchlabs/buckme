@@ -389,13 +389,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => _configurePin(context, data),
             ),
             const SizedBox(height: 8),
-            _Section(title: 'Goals'),
-            _Tile(
-              icon: Icons.emoji_events,
-              title: 'Goals & challenges',
-              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-              onTap: () => Navigator.pushNamed(context, '/goals-plus'),
-            ),
             _SwitchTile(
               icon: Icons.child_care,
               title: 'Kiddo mode',

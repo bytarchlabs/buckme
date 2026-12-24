@@ -121,13 +121,6 @@ class SavingsScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 16),
-          // Action buttons
-          _ActionTile(
-            icon: Icons.emoji_events,
-            title: 'Goals & Challenges',
-            subtitle: 'Streak, wishlist, pledges, round-ups',
-            onTap: () => Navigator.pushNamed(context, '/goals-plus'),
-          ),
           _ActionTile(
             icon: Icons.savings_outlined,
             title: 'Buck Yourself',
