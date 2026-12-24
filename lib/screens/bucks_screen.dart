@@ -105,8 +105,6 @@ class BucksScreen extends StatelessWidget {
             _SpendingCard(onTap: () => Navigator.pushNamed(context, '/spending')),
             const SizedBox(height: 10),
             _GoalsCard(onTap: () => Navigator.pushNamed(context, '/goals-plus')),
-            const _SectionHeader('AI & friends'),
-            _FriendsCard(onTap: () => Navigator.pushNamed(context, '/friends')),
             const _SectionHeader('Together'),
             _ToolCard(
               icon: Icons.volunteer_activism_outlined,
@@ -482,43 +480,6 @@ class _OfflinePacksCard extends StatelessWidget {
                   Text('Offline Map Packs', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
                   SizedBox(height: 2),
                   Text('Download tiles for offline exploring', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
-                ],
-              ),
-            ),
-            const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _FriendsCard extends StatelessWidget {
-  final VoidCallback onTap;
-  const _FriendsCard({required this.onTap});
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(16),
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(color: AppTheme.card, borderRadius: BorderRadius.circular(16)),
-        child: Row(
-          children: [
-            Container(
-              width: 44, height: 44,
-              decoration: BoxDecoration(color: AppTheme.warning.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(12)),
-              child: const Icon(Icons.people_outline, color: AppTheme.warning),
-            ),
-            const SizedBox(width: 12),
-            const Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Friends', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: AppTheme.textDark)),
-                  SizedBox(height: 2),
-                  Text('Add friends, chat & nudges', style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
                 ],
               ),
             ),

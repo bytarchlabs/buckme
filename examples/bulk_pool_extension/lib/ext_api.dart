@@ -19,6 +19,13 @@ String get hostUserName => throw UnimplementedError();
 String get hostUserHandle => throw UnimplementedError();
 double get hostCheckingBalance => throw UnimplementedError();
 double get hostSavingsBalance => throw UnimplementedError();
+double get hostSavingsGoal => throw UnimplementedError();
+Future<void> hostSetUserHandle(String handle) => throw UnimplementedError();
+Future<void> hostSetUserName(String name) => throw UnimplementedError();
+String get hostAvailability => throw UnimplementedError();
+Future<void> hostSetAvailability(String availability) =>
+    throw UnimplementedError();
+String get hostInviteLink => throw UnimplementedError();
 List<Map<String, dynamic>> hostRecentTransactions({int limit = 20}) =>
     throw UnimplementedError();
 Future<Map<String, dynamic>> hostAddTransaction(
@@ -82,6 +89,12 @@ Future<void> hostDeleteStory(String id) => throw UnimplementedError();
 List<Map<String, dynamic>> hostFriends() => throw UnimplementedError();
 Future<bool> hostAddFriend(String peerId, {String? name}) =>
     throw UnimplementedError();
+String get hostMyPeerId => throw UnimplementedError();
+List<Map<String, dynamic>> hostNearbyPeers() => throw UnimplementedError();
+List<Map<String, dynamic>> hostFriendPresence() => throw UnimplementedError();
+Future<void> hostProbeFriends() => throw UnimplementedError();
+int get hostRelayPending => throw UnimplementedError();
+Future<void> hostLoadRelay() => throw UnimplementedError();
 Future<void> hostRemoveFriend(String peerId) => throw UnimplementedError();
 Future<bool> hostNudge(String peerId) => throw UnimplementedError();
 List<Map<String, dynamic>> hostConversations() => throw UnimplementedError();

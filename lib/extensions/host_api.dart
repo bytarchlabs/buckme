@@ -137,6 +137,59 @@ class ExtensionHostApi {
     return AppData.instance.savingsBalance;
   }
 
+  /// The savings goal, when the extension may see the profile.
+  double get savingsGoal {
+    grants.require(ExtensionPermission.profile);
+    return AppData.instance.savingsGoal;
+  }
+
+  /// Sets the handle friends see (without the leading @) and re-publishes
+  /// presence so they see it right away. Empty clears it.
+  Future<void> setUserHandle(String handle) async {
+    grants.require(ExtensionPermission.profile);
+    final clean = handle.trim().replaceFirst(RegExp(r'^@'), '');
+    if (clean.length > 30) throw ArgumentError('handle too long (max 30)');
+    if (clean.isNotEmpty && !RegExp(r'^[a-zA-Z0-9_.]+$').hasMatch(clean)) {
+      throw ArgumentError(
+          'a handle can only use letters, numbers, dots and underscores');
+    }
+    await AppData.instance.setUserHandle(clean);
+    await FriendService.instance.publishPresence();
+  }
+
+  /// Sets the display name friends see.
+  Future<void> setUserName(String name) async {
+    grants.require(ExtensionPermission.profile);
+    final clean = name.trim();
+    if (clean.isEmpty) throw ArgumentError('name must not be empty');
+    if (clean.length > 40) throw ArgumentError('name too long (max 40)');
+    await AppData.instance.setUserName(clean);
+    await FriendService.instance.publishPresence();
+  }
+
+  /// The user's availability line (what friends see as "free" status).
+  String get availability {
+    grants.require(ExtensionPermission.profile);
+    return AppData.instance.availability;
+  }
+
+  /// Sets the availability line (empty clears it) and re-publishes presence.
+  Future<void> setAvailability(String availability) async {
+    grants.require(ExtensionPermission.profile);
+    final clean = availability.trim();
+    if (clean.length > 80) throw ArgumentError('availability too long (max 80)');
+    await AppData.instance.setAvailability(clean);
+    await FriendService.instance.publishPresence();
+  }
+
+  /// The invite link friends use to add this user, for the extension to show
+  /// or copy with its own UI (the host has no share/browser widget to offer
+  /// here). Only with the `profile` permission.
+  String get inviteLink {
+    grants.require(ExtensionPermission.profile);
+    return FriendService.instance.inviteLink();
+  }
+
   /// The most recent transactions, newest first, capped. Only with the
   /// transactions permission, and never the full raw store.
   List<Map<String, dynamic>> recentTransactions({int limit = 20}) {
@@ -625,6 +678,67 @@ class ExtensionHostApi {
     final clean = peerId.trim();
     if (clean.isEmpty) throw ArgumentError('peerId must not be empty');
     return FriendService.instance.addFriend(clean, name: name);
+  }
+
+  /// This phone's peer id (its friend code), or empty before the peer
+  /// network starts.
+  String get myPeerId {
+    grants.require(ExtensionPermission.chat);
+    return FriendService.instance.peerId ?? '';
+  }
+
+  /// The friends currently nearby on the same network (fresh beacons).
+  /// Each map carries `peerId`, `name`, `username`, `seenAt`.
+  List<Map<String, dynamic>> nearbyPeers() {
+    grants.require(ExtensionPermission.chat);
+    return [
+      for (final n in FriendService.instance.nearbyNow)
+        {
+          'peerId': n.peerId,
+          'name': n.name,
+          'username': n.username,
+          'seenAt': n.seenAt.millisecondsSinceEpoch,
+        }
+    ];
+  }
+
+  /// Live presence of every friend this phone knows about: `peerId`,
+  /// `online`, `activity` (unknown | stationary | walking | biking |
+  /// driving), `battery` (null when unknown), `charging`, `noSpendStreak`,
+  /// `availability`.
+  List<Map<String, dynamic>> friendPresence() {
+    grants.require(ExtensionPermission.chat);
+    return [
+      for (final p in FriendService.instance.presenceNow.values)
+        {
+          'peerId': p.peerId,
+          'online': p.online,
+          'activity': p.activity.name,
+          'battery': p.battery,
+          'charging': p.charging,
+          'noSpendStreak': p.noSpendStreak,
+          'availability': p.availability,
+        }
+    ];
+  }
+
+  /// Asks every saved friend whether they are online right now.
+  Future<void> probeFriends() async {
+    grants.require(ExtensionPermission.chat);
+    await FriendService.instance.probeFriends();
+  }
+
+  /// How many gossiped updates are waiting for offline friends (after
+  /// [loadRelay]).
+  int get relayPending {
+    grants.require(ExtensionPermission.chat);
+    return FriendService.instance.relayPending;
+  }
+
+  /// Loads the gossip relay history so [relayPending] is accurate.
+  Future<void> loadRelay() async {
+    grants.require(ExtensionPermission.chat);
+    await FriendService.instance.loadRelay();
   }
 
   /// Removes a friend by peer id.
@@ -1737,7 +1851,6 @@ class ExtensionHostApi {
 
   /// Host routes an extension may open, with what they show.
   static const Map<String, String> navigableRoutes = {
-    '/friends': 'Friends over the peer network',
     '/extensions': 'Installed extensions',
     '/marketplace': 'The extension marketplace',
     '/tips': 'Money tips',

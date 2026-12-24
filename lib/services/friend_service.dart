@@ -2233,7 +2233,7 @@ class FriendService {
         title: '$name is safe',
         body: 'They confirmed their safety check-in.',
         id: ('safe-$peer').hashCode.remainder(100000),
-        payload: Uri(path: '/friends').toString(),
+        payload: Uri(path: '/extensions').toString(),
       ));
       return;
     }

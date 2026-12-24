@@ -32,7 +32,9 @@ bool openBuckmeLink(
     case 'add':
       final invite = FriendService.parseInvite(link);
       if (invite == null) return false;
-      navigator.pushNamed('/friends', arguments: invite);
+      // The Friends screen is an extension now: land on the Marketplace,
+      // where the Friends extension is listed and can be installed.
+      navigator.pushNamed('/marketplace');
       return true;
     case 'post':
       final id = Post.idFromLink(link);

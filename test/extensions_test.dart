@@ -404,6 +404,40 @@ Widget build(BuildContext context) {
       expect(find.text('No posts yet'), findsOneWidget);
       expect(find.text('Write the first post'), findsOneWidget);
     });
+
+    for (final name in const ['profile', 'friends']) {
+      testWidgets('the $name example renders', (tester) async {
+        final manifestRaw =
+            File('examples/${name}_extension/manifest.json').readAsStringSync();
+        final manifest = ExtensionManifest.parse(manifestRaw).$1!;
+        final sources = <String, String>{
+          'manifest.json': manifestRaw,
+          'lib/main.dart':
+              File('examples/${name}_extension/lib/main.dart').readAsStringSync(),
+          'lib/ext_api.dart': File('examples/${name}_extension/lib/ext_api.dart')
+              .readAsStringSync(),
+        };
+        await tester.pumpWidget(MaterialApp(
+          home: Builder(builder: (context) {
+            final Widget widget;
+            try {
+              widget = ExtensionRuntime.instance.build(
+                manifest: manifest,
+                sources: sources,
+                grants: ExtensionGrants(manifest.permissions.toSet()),
+                context: context,
+              );
+            } catch (e) {
+              throw StateError('build failed: $e\n'
+                  '${ExtensionLog.instance.forExtension(manifest.id).join('\n')}');
+            }
+            return Scaffold(body: widget);
+          }),
+        ));
+        await tester.pump();
+        expect(find.byType(Scaffold), findsWidgets);
+      });
+    }
   });
 
   group('host api permissions', () {
@@ -623,6 +657,43 @@ Widget build(BuildContext context) {
       final api = buildApi({ExtensionPermission.chat});
       expect(() => api.createGroup('  '), throwsA(isA<ArgumentError>()));
       expect(() => api.createGroup('name'), throwsA(isA<ArgumentError>()));
+    });
+
+    test('peer identity, nearby peers and presence with the chat grant',
+        () async {
+      final api = buildApi({});
+      expect(() => api.myPeerId,
+          throwsA(isA<ExtensionPermissionException>()));
+      expect(() => api.nearbyPeers(),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.chat});
+      expect(granted.myPeerId, isA<String>());
+      expect(granted.nearbyPeers(), isEmpty);
+      expect(granted.friendPresence(), isEmpty);
+      expect(granted.relayPending, isA<int>());
+      await granted.probeFriends();
+      await granted.loadRelay();
+    });
+
+    test('profile writes: handle, name and availability', () async {
+      final api = buildApi({});
+      expect(() => api.setUserHandle('x'),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.profile});
+      await granted.setUserHandle('@maria.saves');
+      expect(granted.userHandle, 'maria.saves');
+      await granted.setUserName('Maria');
+      expect(granted.userName, 'Maria');
+      await granted.setAvailability('Working');
+      expect(granted.availability, 'Working');
+      expect(granted.inviteLink, contains('buckme'));
+      expect(granted.savingsGoal, isA<double>());
+      // Validation.
+      expect(() => granted.setUserHandle('bad handle!'),
+          throwsA(isA<ArgumentError>()));
+      expect(() => granted.setUserName('  '), throwsA(isA<ArgumentError>()));
+      expect(() => granted.setAvailability('x' * 81),
+          throwsA(isA<ArgumentError>()));
     });
 
     test('location without the grant throws', () {

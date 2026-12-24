@@ -73,6 +73,15 @@ String get hostUserName => buckmeHostCall($id, 'userName');
 String get hostUserHandle => buckmeHostCall($id, 'userHandle');
 double get hostCheckingBalance => buckmeHostCall($id, 'checkingBalance');
 double get hostSavingsBalance => buckmeHostCall($id, 'savingsBalance');
+double get hostSavingsGoal => buckmeHostCall($id, 'savingsGoal');
+Future<void> hostSetUserHandle(String handle) =>
+    buckmeHostCall($id, 'setUserHandle', handle);
+Future<void> hostSetUserName(String name) =>
+    buckmeHostCall($id, 'setUserName', name);
+String get hostAvailability => buckmeHostCall($id, 'availability');
+Future<void> hostSetAvailability(String availability) =>
+    buckmeHostCall($id, 'setAvailability', availability);
+String get hostInviteLink => buckmeHostCall($id, 'inviteLink');
 List<Map<String, dynamic>> hostRecentTransactions({int limit = 20}) =>
     buckmeHostCall($id, 'recentTransactions', limit);
 Future<Map<String, dynamic>> hostAddTransaction(
@@ -138,6 +147,14 @@ Future<void> hostDeleteStory(String id) =>
 List<Map<String, dynamic>> hostFriends() => buckmeHostCall($id, 'friends');
 Future<bool> hostAddFriend(String peerId, {String? name}) =>
     buckmeHostCall($id, 'addFriend', peerId, name);
+String get hostMyPeerId => buckmeHostCall($id, 'myPeerId');
+List<Map<String, dynamic>> hostNearbyPeers() =>
+    buckmeHostCall($id, 'nearbyPeers');
+List<Map<String, dynamic>> hostFriendPresence() =>
+    buckmeHostCall($id, 'friendPresence');
+Future<void> hostProbeFriends() => buckmeHostCall($id, 'probeFriends');
+int get hostRelayPending => buckmeHostCall($id, 'relayPending');
+Future<void> hostLoadRelay() => buckmeHostCall($id, 'loadRelay');
 Future<void> hostRemoveFriend(String peerId) =>
     buckmeHostCall($id, 'removeFriend', peerId);
 Future<bool> hostNudge(String peerId) => buckmeHostCall($id, 'nudge', peerId);
@@ -485,6 +502,30 @@ class ExtensionRuntime {
         return api.checkingBalance;
       case 'savingsBalance':
         return api.savingsBalance;
+      case 'savingsGoal':
+        return api.savingsGoal;
+      case 'setUserHandle':
+        return () async {
+          await api.setUserHandle(D4.getRequiredArg<String>(
+              positional, 2, 'handle', 'hostSetUserHandle'));
+          return null;
+        }();
+      case 'setUserName':
+        return () async {
+          await api.setUserName(D4.getRequiredArg<String>(
+              positional, 2, 'name', 'hostSetUserName'));
+          return null;
+        }();
+      case 'availability':
+        return api.availability;
+      case 'setAvailability':
+        return () async {
+          await api.setAvailability(D4.getRequiredArg<String>(
+              positional, 2, 'availability', 'hostSetAvailability'));
+          return null;
+        }();
+      case 'inviteLink':
+        return api.inviteLink;
       case 'recentTransactions':
         final rawLimit = positional.length > 2 ? positional[2] : 20;
         final limit = rawLimit is num ? rawLimit.toInt() : 20;
@@ -636,6 +677,24 @@ class ExtensionRuntime {
             ? positional[3] as String
             : null;
         return () async => api.addFriend(peerId, name: name);
+      case 'myPeerId':
+        return api.myPeerId;
+      case 'nearbyPeers':
+        return api.nearbyPeers();
+      case 'friendPresence':
+        return api.friendPresence();
+      case 'probeFriends':
+        return () async {
+          await api.probeFriends();
+          return null;
+        }();
+      case 'relayPending':
+        return api.relayPending;
+      case 'loadRelay':
+        return () async {
+          await api.loadRelay();
+          return null;
+        }();
       case 'removeFriend':
         return () async {
           await api.removeFriend(D4.getRequiredArg<String>(

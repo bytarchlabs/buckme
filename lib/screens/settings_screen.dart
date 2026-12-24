@@ -422,15 +422,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => Navigator.pushNamed(context, '/tips'),
             ),
             const SizedBox(height: 8),
-            _Section(title: 'Friends & sharing'),
-            _Tile(
-              icon: Icons.people_outline,
-              title: 'Friends',
-              subtitle: 'Share stories at ATMs & terminals over peer-to-peer',
-              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
-              onTap: () => Navigator.pushNamed(context, '/friends'),
-            ),
-            const SizedBox(height: 8),
             _Section(title: 'Cloud AI (bytarch)'),
             _SwitchTile(
               icon: Icons.currency_exchange,

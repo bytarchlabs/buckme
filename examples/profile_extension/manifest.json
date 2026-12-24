@@ -1,0 +1,10 @@
+{
+  "id": "com.example.profile",
+  "name": "Profile",
+  "version": "1.0.0",
+  "description": "Your profile as an extension: avatar, stats, your bucks strip and a grid of your own moments. Edit your handle, set your availability and copy your invite link.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["profile", "feed", "chat", "navigation"]
+}

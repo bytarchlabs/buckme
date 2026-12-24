@@ -11,15 +11,13 @@ import 'package:buckme_savings/screens/atm_screen.dart';
 import 'package:buckme_savings/screens/bucks_screen.dart';
 import 'package:buckme_savings/screens/extensions_screen.dart';
 import 'package:buckme_savings/screens/extension_screen.dart';
-import 'package:buckme_savings/screens/friends_screen.dart';
-import 'package:buckme_savings/screens/profile_screen.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
-import 'package:buckme_savings/widgets/user_avatar.dart';
 
-/// App shell: the tab host with the map hub, the Bucks money hub, friends,
-/// extensions and the profile. The Feed is an extension now: when one
-/// contributes a nav item it becomes a tab here like any other.
+/// App shell: the tab host with the map hub, the Bucks money hub and the
+/// extensions manager. Feed, Messages, Friends and Profile are extensions
+/// now: when one contributes a nav item it becomes a tab here like any
+/// other.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -31,29 +29,27 @@ class _HomeScreenState extends State<HomeScreen> {
   static const int _mapTab = 0;
   static const int _bucksTab = 1;
   static const int _extensionsTab = 2;
-  static const int _friendsTab = 3;
-  static const int _profileTab = 4;
 
   int _index = _mapTab;
   final Map<int, Widget> _pages = {};
   final List<StreamSubscription<dynamic>> _subs = [];
-  int _friendsBadge = 0;
 
   /// Extension ids contributing a nav item, in install order. The base
   /// tabs keep their indexes; contributions are appended after them.
   List<String> _navExtensionIds = [];
 
-  static const int _baseTabCount = 5;
+  static const int _baseTabCount = 3;
 
   @override
   void initState() {
     super.initState();
     final svc = FriendService.instance;
-    // New social activity leaves a dot on the Friends tab until it's opened.
-    _subs.add(svc.incomingStories.listen((_) => _bumpFriendsBadge()));
-    _subs.add(svc.incomingMessages.listen((_) => _bumpFriendsBadge()));
-    _subs.add(svc.nudges.listen((_) => _bumpFriendsBadge()));
-    _subs.add(svc.cheerUpdates.listen((_) => _bumpFriendsBadge()));
+    // Keep the shell listening for social activity so the manager's
+    // notification badge stays live.
+    _subs.add(svc.incomingStories.listen((_) {}));
+    _subs.add(svc.incomingMessages.listen((_) {}));
+    _subs.add(svc.nudges.listen((_) {}));
+    _subs.add(svc.cheerUpdates.listen((_) {}));
     ExtensionManager.instance.revision
         .addListener(_syncNavContributions);
     ExtensionManager.instance.reload().then((_) => _syncNavContributions());
@@ -84,18 +80,9 @@ class _HomeScreenState extends State<HomeScreen> {
     super.dispose();
   }
 
-  void _bumpFriendsBadge() {
-    if (!mounted) return;
-    if (_index == _friendsTab) return;
-    setState(() => _friendsBadge++);
-  }
-
   void _select(int index) {
     if (index == _index) return;
-    setState(() {
-      _index = index;
-      if (index == _friendsTab) _friendsBadge = 0;
-    });
+    setState(() => _index = index);
   }
 
   Widget _pageFor(int index) {
@@ -110,15 +97,8 @@ class _HomeScreenState extends State<HomeScreen> {
       switch (index) {
         case _bucksTab:
           return const BucksScreen();
-        case _friendsTab:
-          return const FriendsScreen(embedded: true);
         case _extensionsTab:
           return const ExtensionsScreen(embedded: true);
-        case _profileTab:
-          return ProfileScreen(
-            onOpenBucks: () => _select(_bucksTab),
-            onOpenFriends: () => _select(_friendsTab),
-          );
         case _mapTab:
         default:
           return const AtmScreen(embedded: true);
@@ -128,7 +108,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final data = context.watch<AppData>();
+    context.watch<AppData>();
     return Scaffold(
       backgroundColor: AppTheme.bg,
       body: IndexedStack(
@@ -142,11 +122,11 @@ class _HomeScreenState extends State<HomeScreen> {
           return _pageFor(i);
         }),
       ),
-      bottomNavigationBar: _bottomNav(data),
+      bottomNavigationBar: _bottomNav(),
     );
   }
 
-  Widget _bottomNav(AppData data) {
+  Widget _bottomNav() {
     return Container(
       decoration: BoxDecoration(
         color: const Color(0xFF050208),
@@ -203,29 +183,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
               _navItem(
-                tab: _friendsTab,
-                tooltip: 'Friends',
-                icon: _index == _friendsTab
-                    ? Icons.group_rounded
-                    : Icons.group_outlined,
-                dot: _friendsBadge > 0,
-              ),
-              _navItem(
                 tab: _extensionsTab,
                 tooltip: 'Extensions',
                 icon: _index == _extensionsTab
                     ? Icons.extension_rounded
                     : Icons.extension_outlined,
-              ),
-              _navItem(
-                tab: _profileTab,
-                tooltip: 'Profile',
-                icon: Icons.person_outline_rounded,
-                custom: UserAvatar(
-                  name: data.userName,
-                  size: 26,
-                  ring: _index == _profileTab,
-                ),
               ),
               for (var i = 0; i < _navExtensionIds.length; i++)
                 _navItem(
@@ -264,35 +226,8 @@ class _HomeScreenState extends State<HomeScreen> {
     required int tab,
     required String tooltip,
     required IconData icon,
-    bool dot = false,
-    Widget? custom,
   }) {
     final selected = _index == tab;
-    final child = custom ??
-        Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Icon(
-              icon,
-              size: 27,
-              color: selected ? AppTheme.textDark : AppTheme.textMuted,
-            ),
-            if (dot)
-              Positioned(
-                right: -3,
-                top: -2,
-                child: Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFF3040),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: const Color(0xFF050208), width: 1.5),
-                  ),
-                ),
-              ),
-          ],
-        );
     return Expanded(
       child: Tooltip(
         message: tooltip,
@@ -303,8 +238,12 @@ class _HomeScreenState extends State<HomeScreen> {
             height: 60,
             child: Center(
               child: Opacity(
-                opacity: selected || custom != null || dot ? 1 : 0.72,
-                child: child,
+                opacity: selected ? 1 : 0.72,
+                child: Icon(
+                  icon,
+                  size: 27,
+                  color: selected ? AppTheme.textDark : AppTheme.textMuted,
+                ),
               ),
             ),
           ),

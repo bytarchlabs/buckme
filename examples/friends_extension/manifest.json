@@ -1,0 +1,10 @@
+{
+  "id": "com.example.friends",
+  "name": "Friends",
+  "version": "1.0.0",
+  "description": "Friends over the peer network as an extension: your friend code, nearby people on the same network, live presence (online, activity, battery, no-spend streak) and your friend list with message, nudge and remove.",
+  "publisher": "BuckMe Examples",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["chat", "navigation"]
+}

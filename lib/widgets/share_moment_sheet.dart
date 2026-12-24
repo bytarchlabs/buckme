@@ -313,7 +313,7 @@ class _ShareMomentSheetState extends State<_ShareMomentSheet> {
                       onPressed: () {
                         final nav = Navigator.of(context);
                         nav.pop();
-                        nav.pushNamed('/friends');
+                        nav.pushNamed('/extensions');
                       },
                       icon: const Icon(Icons.person_add_alt_1, size: 17),
                       label: const Text('Find friends'),
