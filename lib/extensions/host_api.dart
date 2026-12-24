@@ -18,6 +18,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -533,6 +534,70 @@ class ExtensionHostApi {
       gaplessPlayback: true,
       errorBuilder: (_, __, ___) => const SizedBox.shrink(),
     );
+  }
+
+  /// A network image as a widget (the interpreter cannot build
+  /// Image.network itself), with a placeholder while it loads and an icon
+  /// when it fails. Only https URLs with a host are accepted.
+  Widget poster(String url,
+      {double? width, double? height, double radius = 0}) {
+    grants.require(ExtensionPermission.network);
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.fragment.isNotEmpty) {
+      throw ArgumentError('only https:// URLs are allowed');
+    }
+    final image = Image.network(
+      uri.toString(),
+      width: width,
+      height: height,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      errorBuilder: (_, __, ___) => SizedBox(
+        width: width,
+        height: height,
+        child: const ColoredBox(
+          color: Color(0xFF161616),
+          child: Center(
+              child: Icon(Icons.movie_outlined, color: Color(0xFF9BA0A4))),
+        ),
+      ),
+      loadingBuilder: (context, child, progress) => progress == null
+          ? child
+          : SizedBox(
+              width: width,
+              height: height,
+              child: const ColoredBox(
+                color: Color(0xFF161616),
+                child: Center(
+                  child: SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: Color(0xFF9BA0A4)),
+                  ),
+                ),
+              ),
+            ),
+    );
+    if (radius <= 0) return image;
+    return ClipRRect(
+        borderRadius: BorderRadius.circular(radius), child: image);
+  }
+
+  /// Opens an http(s) link outside the app (the browser). Only with the
+  /// `navigation` permission. Returns whether the link opened.
+  Future<bool> openUrl(String url) async {
+    grants.require(ExtensionPermission.navigation);
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.host.isEmpty) {
+      throw ArgumentError('url must be http(s)');
+    }
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   // ---- media playback ----

@@ -477,6 +477,10 @@ Future<void> hostVideoSetSubtitles(String playerId, String url) =>
     buckmeHostCall($id, 'videoSetSubtitles', playerId, url);
 Future<void> hostVideoClose(String playerId) =>
     buckmeHostCall($id, 'videoClose', playerId);
+Widget hostPoster(String url, {double? width, double? height, double radius = 0}) =>
+    buckmeHostCall($id, 'poster', url, width, height, radius);
+Future<bool> hostOpenUrl(String url) =>
+    buckmeHostCall($id, 'openUrl', url);
 Future<List<Map<String, dynamic>>> hostListFiles() =>
     buckmeHostCall($id, 'listFiles');
 Future<String?> hostReadFile(String name) =>
@@ -1611,6 +1615,22 @@ class ExtensionRuntime {
               positional, 2, 'playerId', 'hostVideoClose'));
           return null;
         }();
+      case 'poster':
+        final url = D4.getRequiredArg<String>(
+            positional, 2, 'url', 'hostPoster');
+        final width = positional.length > 3 && positional[3] is num
+            ? (positional[3] as num).toDouble()
+            : null;
+        final height = positional.length > 4 && positional[4] is num
+            ? (positional[4] as num).toDouble()
+            : null;
+        final radius = positional.length > 5 && positional[5] is num
+            ? (positional[5] as num).toDouble()
+            : 0.0;
+        return api.poster(url, width: width, height: height, radius: radius);
+      case 'openUrl':
+        return api.openUrl(
+            D4.getRequiredArg<String>(positional, 2, 'url', 'hostOpenUrl'));
       case 'listFiles':
         return () async => api.listFiles();
       case 'readFile':

@@ -1112,6 +1112,33 @@ Widget build(BuildContext context) {
           throwsA(isA<ArgumentError>()));
     });
 
+    test('network images need the network grant and an https url', () {
+      final api = buildApi({});
+      expect(() => api.poster('https://example.com/a.png'),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.network});
+      for (final bad in [
+        'http://example.com/a.png',
+        'file:///x',
+        'not a url',
+        'https://example.com/a.png#frag',
+      ]) {
+        expect(() => granted.poster(bad), throwsA(isA<ArgumentError>()));
+      }
+    });
+
+    test('opening links needs the navigation grant and an http(s) url',
+        () async {
+      final api = buildApi({});
+      await expectLater(api.openUrl('https://example.com'),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.navigation});
+      for (final bad in ['file:///x', 'javascript:alert(1)', 'nope']) {
+        await expectLater(
+            granted.openUrl(bad), throwsA(isA<ArgumentError>()));
+      }
+    });
+
     test('location snapshot and distance with the location grant', () {
       final api = buildApi({});
       expect(() => api.locationSnapshot(),

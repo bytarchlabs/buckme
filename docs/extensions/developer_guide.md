@@ -121,6 +121,8 @@ against the importing file's folder (`lib/main.dart` + `ext_api.dart` ->
 | `hostInstalledVersion()` / `hostLatestUpdate()` | `updates` | The installed and latest release |
 | `hostDownloadUpdate()` / `hostInstallUpdate(path)` | `updates` | Downloads and installs an update |
 | `hostCanInstallUpdate()` / `hostOpenUpdateSettings()` | `updates` | The "install unknown apps" detour |
+| `hostPoster(url, {width, height, radius})` | `network` | A network poster as a widget (https only, with loading and error states) |
+| `hostOpenUrl(url)` | `navigation` | Opens an http(s) link in the browser |
 
 Every call checks the extension's granted permissions. A call without its
 permission throws `ExtensionPermissionException`, which the host logs.

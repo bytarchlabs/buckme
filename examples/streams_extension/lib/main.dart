@@ -1,19 +1,20 @@
-// Streams, a media center built as an extension.
+// Streams, a media center built as an extension, laid out like CloudStream 3.
 //
 // The provider interface mirrors CloudStream's MainAPI lifecycle:
-//   search(query)  -> a list of titles
-//   load(title)    -> the title's playable entries (episodes/channels)
+//   search(query)    -> a list of titles
+//   load(title)      -> the title's playable entries (episodes/movies)
 //   loadLinks(entry) -> stream links (+ optional subtitle files)
 // Each provider is a small Dart class in this bundle using hostFetch.
 //
+// The UI is CloudStream's: a Home with a hero preview and poster rails, a
+// Search screen with filters, a Library with the watch-status tabs, the
+// title page (result) and the full-screen player with its gesture overlay.
+// The colors and pieces are in ui.dart.
+//
 // Playback is the host's media bridge: the video is native, so the host
-// owns the player and this UI draws its own overlay (progress, play/pause,
-// seek, subtitle toggle) and polls hostVideoState.
-//
-// The library (watchlist, continue watching, resume position) lives in this
-// extension's private folder through the host's file bridge.
-//
-// AppTheme is not bridged, so the app colors are inlined as constants.
+// owns the player and this UI draws its own overlay and polls
+// hostVideoState. The library (watchlist, watch status, resume position)
+// lives in this extension's private folder through the host's file bridge.
 
 import 'dart:async';
 
@@ -21,100 +22,139 @@ import 'package:flutter/material.dart';
 
 import 'ext_api.dart';
 import 'providers.dart';
+import 'ui.dart';
 
 void main() {}
 
-Widget build(BuildContext context) => const StreamsScreen();
-
-// The app's theme colors (lib/theme/app_theme.dart), inlined.
-const Color kPrimary = Color(0xFF9333EA);
-const Color kBg = Color(0xFF000000);
-const Color kCard = Color(0xFF1A1025);
-const Color kLine = Color(0xFF2C1D3D);
-const Color kTextDark = Color(0xFFF2F2F7);
-const Color kTextMuted = Color(0xFF98989D);
-const Color kSavings = Color(0xFF34C759);
-const Color kAccent = Color(0xFF00D9C0);
+Widget build(BuildContext context) => const StreamsApp();
 
 const String kLibraryFile = 'library.json';
+const String kHistoryFile = 'history.json';
+
+/// CloudStream's watch statuses (WatchType), by name.
+const List<String> kWatchTypes = [
+  'Watching',
+  'Completed',
+  'On-Hold',
+  'Dropped',
+  'Plan to Watch',
+];
 
 // ---- library (private files) ----
 
 class Library {
-  final List<Map<String, dynamic>> watchlist;
+  final List<Map<String, dynamic>> favorites;
   final Map<String, int> resumeSeconds;
+  // Watch status per title url ("Watching", "Completed", ...).
+  final Map<String, String> watchStatus;
 
-  Library({required this.watchlist, required this.resumeSeconds});
+  Library({
+    required this.favorites,
+    required this.resumeSeconds,
+    required this.watchStatus,
+  });
 
-  factory Library.empty() => Library(watchlist: [], resumeSeconds: {});
+  factory Library.empty() =>
+      Library(favorites: [], resumeSeconds: {}, watchStatus: {});
 
   factory Library.fromJson(Map<String, dynamic> j) => Library(
-        watchlist: [
-          for (final e in (j['watchlist'] as List? ?? const []))
+        favorites: [
+          for (final e in (j['favorites'] as List? ?? const []))
             if (e is Map) Map<String, dynamic>.from(e)
         ],
         resumeSeconds: {
           for (final e in (j['resume'] as Map? ?? const {}).entries)
             e.key.toString(): (e.value as num?)?.toInt() ?? 0
         },
+        watchStatus: {
+          for (final e in (j['status'] as Map? ?? const {}).entries)
+            e.key.toString(): e.value.toString()
+        },
       );
 
   Map<String, dynamic> toJson() => {
-        'watchlist': watchlist,
+        'favorites': favorites,
         'resume': resumeSeconds,
+        'status': watchStatus,
       };
 
-  bool has(String url) => watchlist.any((e) => e['url'] == url);
+  bool has(String url) => favorites.any((e) => e['url'] == url);
 
-  Library toggle(Map<String, dynamic> entry) {
+  String statusOf(String url) => watchStatus[url] ?? '';
+
+  Library toggleFavorite(Map<String, dynamic> entry) {
     final next = [
-      for (final e in watchlist)
+      for (final e in favorites)
         if (e['url'] != entry['url']) e
     ];
-    if (next.length == watchlist.length) next.insert(0, entry);
-    return Library(watchlist: next, resumeSeconds: resumeSeconds);
+    if (next.length == favorites.length) next.insert(0, entry);
+    return Library(
+        favorites: next,
+        resumeSeconds: resumeSeconds,
+        watchStatus: watchStatus);
   }
 
+  Library withStatus(String url, String status) => Library(
+        favorites: favorites,
+        resumeSeconds: resumeSeconds,
+        watchStatus: Map.of(watchStatus)..[url] = status,
+      );
+
   Library withResume(String url, int seconds) => Library(
-        watchlist: watchlist,
+        favorites: favorites,
         resumeSeconds: Map.of(resumeSeconds)..[url] = seconds,
+        watchStatus: watchStatus,
       );
 }
 
-class StreamsScreen extends StatefulWidget {
-  const StreamsScreen({super.key});
+// ---- app ----
+
+class StreamsApp extends StatefulWidget {
+  const StreamsApp({super.key});
 
   @override
-  State<StreamsScreen> createState() => _StreamsScreenState();
+  State<StreamsApp> createState() => _StreamsAppState();
 }
 
-class _StreamsScreenState extends State<StreamsScreen> {
+class _StreamsAppState extends State<StreamsApp> {
   Library _library = Library.empty();
-  final TextEditingController _search = TextEditingController();
-  List<MediaTitle> _results = [];
-  bool _busy = false;
-  String? _error;
-  MediaTitle? _openTitle;
+  final List<MediaTitle> _history = [];
+  int _page = 0;
 
   @override
   void initState() {
     super.initState();
-    _loadLibrary();
+    _load();
   }
 
-  @override
-  void dispose() {
-    _search.dispose();
-    super.dispose();
-  }
-
-  Future<void> _loadLibrary() async {
+  Future<void> _load() async {
     try {
       final raw = await hostReadFile(kLibraryFile);
-      if (raw == null) return;
-      final decoded = hostJsonDecode(raw);
-      if (decoded is Map<String, dynamic> && mounted) {
-        setState(() => _library = Library.fromJson(decoded));
+      if (raw != null) {
+        final decoded = hostJsonDecode(raw);
+        if (decoded is Map<String, dynamic> && mounted) {
+          setState(() => _library = Library.fromJson(decoded));
+        }
+      }
+      final histRaw = await hostReadFile(kHistoryFile);
+      if (histRaw != null) {
+        final decoded = hostJsonDecode(histRaw);
+        if (decoded is List && mounted) {
+          setState(() {
+            _history
+              ..clear()
+              ..addAll([
+                for (final e in decoded)
+                  if (e is Map)
+                    MediaTitle(
+                      name: (e['name'] ?? '').toString(),
+                      url: (e['url'] ?? '').toString(),
+                      providerId: (e['providerId'] ?? '').toString(),
+                      providerName: (e['provider'] ?? '').toString(),
+                    )
+              ]);
+          });
+        }
       }
     } catch (_) {}
   }
@@ -126,13 +166,269 @@ class _StreamsScreenState extends State<StreamsScreen> {
     } catch (_) {}
   }
 
-  Future<void> _search_(String query) async {
+  Future<void> _remember(MediaTitle title) async {
+    setState(() {
+      _history.removeWhere((e) => e.url == title.url);
+      _history.insert(0, title);
+      if (_history.length > 30) _history.removeLast();
+    });
+    try {
+      await hostWriteFile(
+          kHistoryFile,
+          hostJsonEncode([
+            for (final e in _history)
+              {
+                'name': e.name,
+                'url': e.url,
+                'providerId': e.providerId,
+                'provider': e.providerName,
+              }
+          ]));
+    } catch (_) {}
+  }
+
+  Future<void> _open(MediaTitle title) async {
+    await _remember(title);
+    if (!mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => TitleScreen(
+        title: title,
+        library: _library,
+        onToggleFavorite: (entry) => _saveLibrary(_library.toggleFavorite(entry)),
+        onStatusChanged: (url, status) =>
+            _saveLibrary(_library.withStatus(url, status)),
+        onResumeChanged: (url, seconds) =>
+            _saveLibrary(_library.withResume(url, seconds)),
+      ),
+    ));
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pages = [
+      HomeScreen(
+        library: _library,
+        history: _history,
+        onOpen: _open,
+      ),
+      SearchScreen(onOpen: _open),
+      LibraryScreen(
+        library: _library,
+        onOpen: _open,
+      ),
+    ];
+    return Scaffold(
+      backgroundColor: csGrayBackground,
+      body: pages[_page],
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: csGrayBackground,
+        indicatorColor: csPrimary,
+        selectedIndex: _page,
+        onDestinationSelected: (i) => setState(() => _page = i),
+        destinations: const [
+          NavigationDestination(
+              icon: Icon(Icons.home_outlined, color: csGrayText),
+              selectedIcon: Icon(Icons.home, color: csText),
+              label: 'Home'),
+          NavigationDestination(
+              icon: Icon(Icons.search, color: csGrayText),
+              selectedIcon: Icon(Icons.search, color: csText),
+              label: 'Search'),
+          NavigationDestination(
+              icon: Icon(Icons.video_library_outlined, color: csGrayText),
+              selectedIcon: Icon(Icons.video_library, color: csText),
+              label: 'Library'),
+        ],
+      ),
+    );
+  }
+}
+
+// ---- home ----
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({
+    super.key,
+    required this.library,
+    required this.history,
+    required this.onOpen,
+  });
+
+  final Library library;
+  final List<MediaTitle> history;
+  final void Function(MediaTitle) onOpen;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  List<MediaTitle> _trending = [];
+  bool _busy = true;
+  int _hero = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHome();
+  }
+
+  Future<void> _loadHome() async {
+    final out = <MediaTitle>[];
+    for (final p in kProviders) {
+      try {
+        out.addAll(await p.homeItems());
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    setState(() {
+      _trending = out;
+      _busy = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_busy) return const CsPage(child: CsLoading());
+    final heroItems = _trending.isEmpty ? widget.history : _trending;
+    final hero = heroItems.isEmpty ? null : heroItems[_hero % heroItems.length];
+    final continueWatching = [
+      for (final e in widget.library.favorites)
+        if ((widget.library.resumeSeconds[e['url']] ?? 0) > 0) e
+    ];
+    return CsPage(
+      child: RefreshIndicator(
+        color: csPrimary,
+        onRefresh: _loadHome,
+        child: ListView(
+          padding: EdgeInsets.zero,
+          children: [
+            if (hero != null)
+              CsHero(
+                image: hostPoster(hero.posterUrl,
+                    width: 480,
+                    height: 480,
+                    radius: 0),
+                title: hero.name,
+                tags: hero.providerName,
+                height: 480,
+                onTap: () => widget.onOpen(hero),
+              ),
+            if (continueWatching.isNotEmpty) ...[
+              CsRailHeader(title: 'Continue Watching'),
+              _posterRail([
+                for (final e in continueWatching)
+                  _libraryPoster(e, progress: true),
+              ]),
+            ],
+            if (widget.history.isNotEmpty) ...[
+              CsRailHeader(title: 'Recent'),
+              _posterRail([
+                for (final e in widget.history.take(12))
+                  CsPoster(
+                    image: hostPoster(e.posterUrl,
+                        width: csPosterWidth, height: csPosterHeight),
+                    title: e.name,
+                    onTap: () => widget.onOpen(e),
+                  ),
+              ]),
+            ],
+            CsRailHeader(title: 'Trending'),
+            if (_trending.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(csPadding),
+                child: Text('Nothing from the providers right now.',
+                    style: csMuted),
+              )
+            else
+              _posterRail([
+                for (final e in _trending)
+                  CsPoster(
+                    image: hostPoster(e.posterUrl,
+                        width: csPosterWidth, height: csPosterHeight),
+                    title: e.name,
+                    rating: e.score,
+                    onTap: () => widget.onOpen(e),
+                  ),
+              ]),
+            const SizedBox(height: 24),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _libraryPoster(Map<String, dynamic> e, {bool progress = false}) {
+    final url = e['url'] as String? ?? '';
+    final seconds = widget.library.resumeSeconds[url] ?? 0;
+    return CsPoster(
+      image: hostPoster((e['poster'] as String? ?? ''),
+          width: csPosterWidth, height: csPosterHeight),
+      title: e['name'] as String? ?? '',
+      episode: progress && seconds > 0 ? csDuration(seconds.toDouble()) : null,
+      onTap: () => widget.onOpen(MediaTitle(
+        name: e['name'] as String? ?? '',
+        url: url,
+        posterUrl: e['poster'] as String? ?? '',
+        providerId: e['providerId'] as String? ?? '',
+        providerName: e['provider'] as String? ?? '',
+      )),
+    );
+  }
+
+  Widget _posterRail(List<Widget> cards) {
+    return SizedBox(
+      height: csPosterHeight + 6,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 5),
+        children: cards,
+      ),
+    );
+  }
+}
+
+// ---- search ----
+
+class SearchScreen extends StatefulWidget {
+  const SearchScreen({super.key, required this.onOpen});
+
+  final void Function(MediaTitle) onOpen;
+
+  @override
+  State<SearchScreen> createState() => _SearchScreenState();
+}
+
+class _SearchScreenState extends State<SearchScreen> {
+  final TextEditingController _query = TextEditingController();
+  final List<String> _history = [];
+  List<MediaTitle> _results = [];
+  bool _busy = false;
+  bool _searched = false;
+  String? _error;
+  int _type = 0;
+  static const List<String> _types = ['All', 'Movies', 'TV'];
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search(String query) async {
     final q = query.trim();
     if (q.isEmpty) return;
+    if (!_history.contains(q)) {
+      _history.insert(0, q);
+      if (_history.length > 10) _history.removeLast();
+    }
     setState(() {
       _busy = true;
       _error = null;
       _results = [];
+      _searched = true;
     });
     final out = <MediaTitle>[];
     final errors = <String>[];
@@ -140,198 +436,229 @@ class _StreamsScreenState extends State<StreamsScreen> {
       try {
         out.addAll(await p.search(q));
       } catch (e) {
-        errors.add('${p.name}: ${_short(e)}');
+        errors.add('${p.name}: ${shortError(e)}');
       }
     }
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _results = out;
+      _results = _filterType(out);
       if (out.isEmpty && errors.isNotEmpty) _error = errors.join('\n');
     });
   }
 
-  static String _short(Object e) =>
-      e.toString().replaceFirst('Exception: ', '');
+  /// The type filter (All / Movies / TV): a title with no type is kept.
+  List<MediaTitle> _filterType(List<MediaTitle> all) {
+    if (_type == 0) return all;
+    final wantTv = _type == 2;
+    return [
+      for (final e in all)
+        if (e.type.isEmpty || (e.type == 'TV') == wantTv) e
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (_openTitle != null) {
-      return TitleScreen(
-        title: _openTitle!,
-        library: _library,
-        onToggleLibrary: (entry) => _saveLibrary(_library.toggle(entry)),
-        onResumeChanged: (url, seconds) =>
-            _saveLibrary(_library.withResume(url, seconds)),
-        onBack: () => setState(() => _openTitle = null),
+    return CsPage(
+      child: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            CsSearchBar(
+              controller: _query,
+              onSubmit: _search,
+              onFilter: () => setState(() => _type = (_type + 1) % _types.length),
+              hint: 'Search movies, shows, channels…',
+            ),
+
+            CsChipRow(
+              labels: _types,
+              selected: _type,
+              onSelect: (i) => setState(() => _type = i),
+            ),
+            const SizedBox(height: 5),
+            Expanded(child: _body()),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _body() {
+    if (_busy) return const CsLoading();
+    if (_error != null) {
+      return CsError(
+        message: _error!,
+        onReload: () => _search(_query.text),
+        onOpenInBrowser: () {
+          final p = kProviders.isEmpty ? null : kProviders.first;
+          if (p != null) hostOpenUrl(p.siteUrl);
+        },
       );
     }
-    return Scaffold(
-      backgroundColor: kBg,
-      appBar: AppBar(
-        backgroundColor: kBg,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        foregroundColor: kTextDark,
-        title: const Text('Streams',
-            style: TextStyle(
-                color: kTextDark,
-                fontSize: 20,
-                fontWeight: FontWeight.w800)),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+    if (!_searched) {
+      return ListView(
         children: [
-          TextField(
-            controller: _search,
-            textInputAction: TextInputAction.search,
-            onSubmitted: _search_,
-            style: const TextStyle(color: kTextDark),
-            decoration: InputDecoration(
-              hintText: 'Search movies, channels, shows…',
-              hintStyle: const TextStyle(color: kTextMuted),
-              prefixIcon: const Icon(Icons.search, color: kTextMuted),
-              filled: true,
-              fillColor: kCard,
-              border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none),
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (_busy)
-            const Center(
-                child: Padding(
-              padding: EdgeInsets.all(24),
-              child: CircularProgressIndicator(color: kPrimary),
-            )),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(_error!,
-                  style:
-                      const TextStyle(color: Colors.redAccent, fontSize: 12)),
-            ),
-          if (!_busy && _results.isEmpty && _error == null)
-            _browse(),
-          for (final t in _results) _titleCard(t),
-        ],
-      ),
-    );
-  }
-
-  Widget _browse() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (_library.watchlist.isNotEmpty) ...[
-          const Text('Your library',
-              style: TextStyle(
-                  color: kTextDark,
-                  fontSize: 15,
-                  fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          for (final e in _library.watchlist.take(10))
+          if (_history.isNotEmpty)
+            const CsRailHeader(title: 'Search history'),
+          for (final q in _history)
             ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.bookmark, color: kAccent, size: 18),
-              title: Text(e['name'] as String? ?? '',
-                  style: const TextStyle(color: kTextDark, fontSize: 13)),
-              subtitle: Text(e['provider'] as String? ?? '',
-                  style:
-                      const TextStyle(color: kTextMuted, fontSize: 11)),
-              trailing: const Icon(Icons.chevron_right, color: kTextMuted),
-              onTap: () => setState(() => _openTitle = MediaTitle(
-                    name: e['name'] as String? ?? '',
-                    url: e['url'] as String? ?? '',
-                    providerId: e['providerId'] as String? ?? '',
-                    providerName: e['provider'] as String? ?? '',
-                  )),
+              leading: const Icon(Icons.history, color: csGrayText),
+              title: Text(q, style: csBody),
+              trailing: const Icon(Icons.north_west, color: csGrayText, size: 18),
+              onTap: () {
+                _query.text = q;
+                _search(q);
+              },
             ),
-          const SizedBox(height: 16),
         ],
-        const Text('Providers',
-            style: TextStyle(
-                color: kTextDark,
-                fontSize: 15,
-                fontWeight: FontWeight.bold)),
-        const SizedBox(height: 8),
-        for (final p in kProviders)
-          Container(
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-                color: kCard, borderRadius: BorderRadius.circular(12)),
-            child: Row(
-              children: [
-                const Icon(Icons.play_circle_outline, color: kPrimary),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(p.name,
-                          style: const TextStyle(
-                              color: kTextDark,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 13)),
-                      Text(p.description,
-                          style: const TextStyle(
-                              color: kTextMuted, fontSize: 11)),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        const SizedBox(height: 6),
-        const Text(
-          'Only public or freely licensed sources are listed. Nothing is hosted '
-          'by this app.',
-          style: TextStyle(color: kTextMuted, fontSize: 10.5, height: 1.4),
-        ),
-      ],
+      );
+    }
+    if (_results.isEmpty) {
+      return const Center(child: Text('No results', style: csMuted));
+    }
+    return GridView.builder(
+      padding: const EdgeInsets.fromLTRB(8, 5, 8, 8),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: csPosterWidth + 8,
+        mainAxisExtent: csPosterHeight,
+        crossAxisSpacing: 4,
+        mainAxisSpacing: 4,
+      ),
+      itemCount: _results.length,
+      itemBuilder: (context, i) {
+        final t = _results[i];
+        return CsPoster(
+          image: hostPoster(t.posterUrl,
+              width: csPosterWidth, height: csPosterHeight),
+          title: t.name,
+          episode: t.episode,
+          rating: t.score,
+          isDub: t.isDub,
+          isSub: t.isSub,
+          quality: t.quality,
+          onTap: () => widget.onOpen(t),
+        );
+      },
     );
   }
+}
 
-  Widget _titleCard(MediaTitle t) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-          color: kCard, borderRadius: BorderRadius.circular(12)),
-      child: ListTile(
-        leading: const Icon(Icons.movie_outlined, color: kPrimary),
-        title: Text(t.name,
-            style: const TextStyle(
-                color: kTextDark,
-                fontSize: 13,
-                fontWeight: FontWeight.w600)),
-        subtitle: Text(t.providerName,
-            style: const TextStyle(color: kTextMuted, fontSize: 11)),
-        trailing: const Icon(Icons.chevron_right, color: kTextMuted),
-        onTap: () => setState(() => _openTitle = t),
+// ---- library ----
+
+class LibraryScreen extends StatelessWidget {
+  const LibraryScreen({
+    super.key,
+    required this.library,
+    required this.onOpen,
+  });
+
+  final Library library;
+  final void Function(MediaTitle) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    // CloudStream's library tabs: one page per watch status, plus Favorites.
+    final tabs = [
+      for (final status in kWatchTypes)
+        (
+          status,
+          [
+            for (final e in library.favorites)
+              if (library.statusOf(e['url'] as String? ?? '') == status) e
+          ]
+        ),
+      (
+        'Favorites',
+        [
+          for (final e in library.favorites)
+            if (library.statusOf(e['url'] as String? ?? '') == '') e
+        ]
+      ),
+    ];
+    return CsPage(
+      child: DefaultTabController(
+        length: tabs.length,
+        child: Column(
+          children: [
+            TabBar(
+              isScrollable: true,
+              labelColor: csText,
+              unselectedLabelColor: csGrayText,
+              indicatorColor: csPrimary,
+              tabs: [for (final t in tabs) Tab(text: t.$1)],
+            ),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  for (final t in tabs)
+                    t.$2.isEmpty
+                        ? const Center(
+                            child: Text('Nothing here yet', style: csMuted))
+                        : GridView.builder(
+                            padding: const EdgeInsets.all(8),
+                            gridDelegate:
+                                const SliverGridDelegateWithMaxCrossAxisExtent(
+                              maxCrossAxisExtent: csPosterWidth + 8,
+                              mainAxisExtent: csPosterHeight,
+                              crossAxisSpacing: 4,
+                              mainAxisSpacing: 4,
+                            ),
+                            itemCount: t.$2.length,
+                            itemBuilder: (context, i) {
+                              final e = t.$2[i];
+                              return CsPoster(
+                                image: hostPoster(e['poster'] as String? ?? '',
+                                    width: csPosterWidth,
+                                    height: csPosterHeight),
+                                title: e['name'] as String? ?? '',
+                                episode: library.resumeSeconds[
+                                            e['url'] as String? ?? ''] !=
+                                        null
+                                    ? csDuration(
+                                        (library.resumeSeconds[
+                                                    e['url'] as String? ??
+                                                        ''] ??
+                                                0)
+                                            .toDouble())
+                                    : null,
+                                onTap: () => onOpen(MediaTitle(
+                                  name: e['name'] as String? ?? '',
+                                  url: e['url'] as String? ?? '',
+                                  posterUrl: e['poster'] as String? ?? '',
+                                  providerId: e['providerId'] as String? ?? '',
+                                  providerName: e['provider'] as String? ?? '',
+                                )),
+                              );
+                            },
+                          ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
-// ---- title page ----
+// ---- title page (result) ----
 
 class TitleScreen extends StatefulWidget {
   const TitleScreen({
     super.key,
     required this.title,
     required this.library,
-    required this.onToggleLibrary,
+    required this.onToggleFavorite,
+    required this.onStatusChanged,
     required this.onResumeChanged,
-    required this.onBack,
   });
 
   final MediaTitle title;
   final Library library;
-  final void Function(Map<String, dynamic> entry) onToggleLibrary;
+  final void Function(Map<String, dynamic> entry) onToggleFavorite;
+  final void Function(String url, String status) onStatusChanged;
   final void Function(String url, int seconds) onResumeChanged;
-  final VoidCallback onBack;
 
   @override
   State<TitleScreen> createState() => _TitleScreenState();
@@ -351,6 +678,10 @@ class _TitleScreenState extends State<TitleScreen> {
   Future<void> _load() async {
     final provider = providerById(widget.title.providerId);
     if (provider == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
     try {
       final details = await provider.load(widget.title);
       if (!mounted) return;
@@ -361,7 +692,7 @@ class _TitleScreenState extends State<TitleScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = shortError(e);
         _busy = false;
       });
     }
@@ -370,133 +701,294 @@ class _TitleScreenState extends State<TitleScreen> {
   Future<void> _play(Entry entry) async {
     final provider = providerById(widget.title.providerId);
     if (provider == null) return;
-    setState(() => _busy = true);
-    StreamLinks? links;
-    try {
-      links = await provider.loadLinks(widget.title, entry);
-    } catch (e) {
-      if (mounted) setState(() => _busy = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-            content: Text(e.toString().replaceFirst('Exception: ', ''))));
-      }
-      return;
-    }
-    if (!mounted) return;
-    setState(() => _busy = false);
+    final links = await _resolve(provider, entry);
     if (links == null || links.videoUrl.isEmpty) {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('No playable stream found')));
       return;
     }
+    if (!mounted) return;
     final resume = widget.library.resumeSeconds[links.videoUrl] ?? 0;
     final videoUrl = links.videoUrl;
-    final subtitleUrl = links.subtitleUrl;
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => PlayerScreen(
         title: widget.title.name,
         videoUrl: videoUrl,
-        subtitleUrl: subtitleUrl,
+        subtitleUrl: links.subtitleUrl,
         startAt: resume,
         onProgress: (seconds) => widget.onResumeChanged(videoUrl, seconds),
       ),
     ));
   }
 
+  Future<StreamLinks?> _resolve(Provider provider, Entry entry) async {
+    final links = await showDialog<StreamLinks>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _ResolveDialog(
+        title: widget.title.name,
+        entry: entry.name,
+        resolve: () => provider.loadLinks(widget.title, entry),
+      ),
+    );
+    return links;
+  }
+
+  void _changeStatus() {
+    final url = widget.title.url;
+    final current = widget.library.statusOf(url);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: csGrayBackground,
+      builder: (_) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('Watch status', style: csHeader),
+            ),
+            for (final status in kWatchTypes)
+              ListTile(
+                leading: Icon(Icons.bookmark,
+                    color: status == current ? csPrimary : csGrayText),
+                title: Text(status, style: csBody),
+                trailing: status == current
+                    ? const Icon(Icons.check, color: csPrimary)
+                    : null,
+                onTap: () {
+                  Navigator.pop(context);
+                  widget.onStatusChanged(url, status);
+                  setState(() {});
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = widget.title;
     final saved = widget.library.has(t.url);
+    final status = widget.library.statusOf(t.url);
     return Scaffold(
-      backgroundColor: kBg,
+      backgroundColor: csBlackBackground,
       appBar: AppBar(
-        backgroundColor: kBg,
+        backgroundColor: csGrayBackground,
         elevation: 0,
-        scrolledUnderElevation: 0,
-        foregroundColor: kTextDark,
-        leading: IconButton(
-            onPressed: widget.onBack,
-            icon: const Icon(Icons.arrow_back_ios_new, size: 20)),
+        foregroundColor: csText,
         title: Text(t.name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-                color: kTextDark,
-                fontSize: 17,
-                fontWeight: FontWeight.w800)),
+                color: csText, fontSize: 17, fontWeight: FontWeight.bold)),
         actions: [
           IconButton(
             tooltip: saved ? 'Remove from library' : 'Add to library',
-            onPressed: () => widget.onToggleLibrary({
+            onPressed: () => widget.onToggleFavorite({
               'name': t.name,
               'url': t.url,
+              'poster': t.posterUrl,
               'provider': t.providerName,
               'providerId': t.providerId,
             }),
             icon: Icon(saved ? Icons.bookmark : Icons.bookmark_border,
-                color: saved ? kAccent : kTextDark),
+                color: saved ? csPrimary : csText),
+          ),
+          IconButton(
+            tooltip: 'Open in browser',
+            onPressed: () => hostOpenUrl(t.url),
+            icon: const Icon(Icons.public, color: csText),
           ),
         ],
       ),
       body: _busy
-          ? const Center(child: CircularProgressIndicator(color: kPrimary))
+          ? const CsLoading()
           : _error != null
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Text(_error!,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            color: kTextMuted, fontSize: 13)),
-                  ),
+              ? CsError(
+                  message: _error!,
+                  onReload: _load,
+                  onOpenInBrowser: () => hostOpenUrl(t.url),
                 )
-              : ListView(
-                  padding: const EdgeInsets.all(16),
+              : _content(t, status),
+    );
+  }
+
+  Widget _content(MediaTitle t, String status) {
+    final details = _details;
+    if (details == null) return const SizedBox.shrink();
+    return ListView(
+      padding: EdgeInsets.zero,
+      children: [
+        // The top poster banner with the shadow (result_top_holder).
+        SizedBox(
+          height: 200,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              hostPoster(details.posterUrl.isNotEmpty
+                  ? details.posterUrl
+                  : t.posterUrl),
+              const CsBottomShadow(height: 60),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.all(csPadding),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(t.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: csTitle),
+              const SizedBox(height: 5),
+              CsMetaRow(
+                site: t.providerName,
+                items: [
+                  details.type,
+                  details.year,
+                  if (details.score.isNotEmpty) 'Rated: ${details.score}',
+                  details.status,
+                ],
+              ),
+              const SizedBox(height: 8),
+              if (details.description.isNotEmpty)
+                Text(details.description, style: csBody),
+              if (details.cast.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text('Cast: ${details.cast.join(', ')}', style: csMuted),
+              ],
+              if (details.tags.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 5,
+                  runSpacing: 5,
                   children: [
-                    if ((_details?.posterUrl ?? '').isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                            color: kCard,
-                            borderRadius: BorderRadius.circular(12)),
-                        child: Text(_details!.posterUrl,
-                            style: const TextStyle(
-                                color: kTextMuted, fontSize: 10.5)),
-                      ),
-                    const SizedBox(height: 12),
-                    Text(_details?.description ?? '',
-                        style: const TextStyle(
-                            color: kTextMuted,
-                            fontSize: 12.5,
-                            height: 1.5)),
-                    const SizedBox(height: 12),
-                    for (final e in (_details?.entries ?? const <Entry>[]))
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        decoration: BoxDecoration(
-                            color: kCard,
-                            borderRadius: BorderRadius.circular(12)),
-                        child: ListTile(
-                          leading:
-                              const Icon(Icons.play_arrow, color: kSavings),
-                          title: Text(e.name,
-                              style: const TextStyle(
-                                  color: kTextDark, fontSize: 13)),
-                          subtitle: (e.subtitle ?? '').isEmpty
-                              ? null
-                              : Text(e.subtitle!,
-                                  style: const TextStyle(
-                                      color: kTextMuted, fontSize: 11)),
-                          onTap: () => _play(e),
-                        ),
-                      ),
+                    for (final tag in details.tags)
+                      CsBadge(text: tag, color: csIconGray),
                   ],
                 ),
+              ],
+              const SizedBox(height: 12),
+              // The Play button (WhiteButton in fragment_result.xml).
+              if (details.entries.isNotEmpty)
+                CsPrimaryButton(
+                  label: details.entries.length == 1
+                      ? 'Play Movie'
+                      : 'Play First Episode',
+                  onPressed: () => _play(details.entries.first),
+                ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: CsSecondaryButton(
+                      label: status.isEmpty ? 'Watch status' : status,
+                      icon: Icons.bookmark,
+                      selected: status.isNotEmpty,
+                      onPressed: _changeStatus,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (details.trailerUrl.isNotEmpty)
+                    CsSecondaryButton(
+                      label: 'Trailer',
+                      icon: Icons.videocam,
+                      onPressed: () => hostOpenUrl(details.trailerUrl),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 15),
+              Text(
+                  details.entries.length == 1
+                      ? '1 Episode'
+                      : '${details.entries.length} Episodes',
+                  style: csHeader),
+              const SizedBox(height: 8),
+              for (final e in details.entries)
+                CsEpisodeRow(
+                  name: e.name,
+                  subtitle: e.subtitle,
+                  onTap: () => _play(e),
+                ),
+              const SizedBox(height: 40),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
 
-// ---- player with our own overlay ----
+/// CloudStream's loading dialog while the links resolve.
+class _ResolveDialog extends StatefulWidget {
+  const _ResolveDialog({
+    required this.title,
+    required this.entry,
+    required this.resolve,
+  });
+
+  final String title;
+  final String entry;
+  final Future<StreamLinks?> Function() resolve;
+
+  @override
+  State<_ResolveDialog> createState() => _ResolveDialogState();
+}
+
+class _ResolveDialogState extends State<_ResolveDialog> {
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _run();
+  }
+
+  Future<void> _run() async {
+    try {
+      final links = await widget.resolve();
+      if (!mounted) return;
+      Navigator.of(context).pop(links);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = shortError(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: csGrayBackground,
+      title: Text(widget.title,
+          maxLines: 1, overflow: TextOverflow.ellipsis, style: csHeader),
+      content: _error == null
+          ? Row(
+              children: [
+                const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 2, color: csPrimary)),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: Text('Loading ${widget.entry}…', style: csBody)),
+              ],
+            )
+          : Text(_error!, style: csBody),
+      actions: [
+        if (_error != null)
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close', style: TextStyle(color: csText)),
+          ),
+      ],
+    );
+  }
+}
+
+// ---- player ----
 
 class PlayerScreen extends StatefulWidget {
   const PlayerScreen({
@@ -526,7 +1018,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _controls = true;
   bool _subsOn = false;
   bool _started = false;
+  bool _locked = false;
   String? _error;
+  double? _speed;
 
   double get _position => ((_state['position'] as num?) ?? 0).toDouble();
   double get _duration => ((_state['duration'] as num?) ?? 0).toDouble();
@@ -535,8 +1029,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
-    // Everything here is synchronous: the player widget loads the stream on
-    // its own, so no host future has to be awaited before the UI appears.
+    // Synchronous: the player widget loads the stream on its own.
     try {
       final id = hostVideoCreate(widget.videoUrl);
       _playerId = id;
@@ -545,12 +1038,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (_position > 0) widget.onProgress(_position.round());
       });
     } catch (e) {
-      _error = e.toString().replaceFirst('Exception: ', '');
+      _error = shortError(e);
     }
   }
 
-  /// Runs once the first frame is up, when seeking and subtitles have a
-  /// player to talk to.
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -591,7 +1082,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _seekRelative(int seconds) async {
     final id = _playerId;
-    if (id == null) return;
+    if (id == null || _duration <= 0) return;
     final target = (_position + seconds).clamp(0, _duration).toDouble();
     await hostVideoSeek(id, target);
     _tick();
@@ -607,6 +1098,42 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } catch (_) {}
   }
 
+  void _setSpeed(double? speed) {
+    final id = _playerId;
+    if (id == null) return;
+    if (speed != null) {
+      setState(() => _speed = speed);
+      hostVideoSetSpeed(id, speed).catchError((_) {});
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: csGrayBackground,
+      builder: (_) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text('Playback speed', style: csHeader),
+            ),
+            for (final s in const [0.5, 0.75, 1.0, 1.25, 1.5, 2.0])
+              ListTile(
+                title: Text('${s}x', style: csBody),
+                trailing: _speed == s
+                    ? const Icon(Icons.check, color: csPrimary)
+                    : null,
+                onTap: () {
+                  Navigator.pop(context);
+                  _setSpeed(s);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     _poll?.cancel();
@@ -618,55 +1145,57 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.dispose();
   }
 
-  String _time(double seconds) {
-    final s = seconds.isFinite && seconds > 0 ? seconds.toInt() : 0;
-    final h = s ~/ 3600;
-    final m = (s % 3600) ~/ 60;
-    final sec = s % 60;
-    String two(int v) => v.toString().padLeft(2, '0');
-    return h > 0 ? '$h:${two(m)}:${two(sec)}' : '$m:${two(sec)}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final id = _playerId;
+    if (_error != null) {
+      return Scaffold(
+        backgroundColor: csBlack,
+        body: CsError(
+          message: _error!,
+          onReload: () {
+            setState(() {
+              _error = null;
+              _playerId = null;
+            });
+            setState(() {
+              try {
+                _playerId = hostVideoCreate(widget.videoUrl);
+              } catch (e) {
+                _error = shortError(e);
+              }
+            });
+          },
+        ),
+      );
+    }
+    if (id == null) {
+      return const Scaffold(
+        backgroundColor: csBlack,
+        body: Center(child: CircularProgressIndicator(color: csPrimary)),
+      );
+    }
     return Scaffold(
-      backgroundColor: Colors.black,
-      body: SafeArea(
-        child: _error != null
-            ? Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text(_error!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: kTextMuted, fontSize: 13)),
-                ),
-              )
-            : id == null
-                ? const Center(
-                    child: CircularProgressIndicator(color: kPrimary))
-                : LayoutBuilder(builder: (context, box) {
-                    final width = box.maxWidth.isFinite
-                        ? box.maxWidth
-                        : 360.0;
-                    return Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        Center(
-                          child: GestureDetector(
-                            onTap: () =>
-                                setState(() => _controls = !_controls),
-                            child: SizedBox(
-                              width: width,
-                              child: hostVideoPlayer(id),
-                            ),
-                          ),
-                        ),
-                        if (_controls) _overlay(),
-                      ],
-                    );
-                  }),
-      ),
+      backgroundColor: csBlack,
+      body: LayoutBuilder(builder: (context, box) {
+        final width = box.maxWidth.isFinite ? box.maxWidth : 360.0;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: GestureDetector(
+                onTap: () => setState(() {
+                  if (!_locked) _controls = !_controls;
+                }),
+                onDoubleTap: () => _seekRelative(10),
+                child: SizedBox(width: width, child: hostVideoPlayer(id)),
+              ),
+            ),
+            if (_controls && !_locked) _overlay(),
+            if (_locked) _lockedOverlay(),
+          ],
+        );
+      }),
     );
   }
 
@@ -679,28 +1208,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xCC000000), Color(0x00000000), Color(0xDD000000)],
+          colors: [csDarkBar, Color(0x00000000), csDarkBar],
           stops: [0, 0.5, 1],
         ),
       ),
       child: Column(
         children: [
-          Row(
-            children: [
-              IconButton(
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.arrow_back, color: Colors.white),
-              ),
-              Expanded(
-                child: Text(widget.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700)),
-              ),
-            ],
+          SafeArea(
+            bottom: false,
+            child: Row(
+              children: [
+                IconButton(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.arrow_back, color: csWhite),
+                ),
+                Expanded(
+                  child: Text(widget.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: csWhite,
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold)),
+                ),
+                IconButton(
+                  tooltip: 'Lock',
+                  onPressed: () => setState(() {
+                    _locked = true;
+                    _controls = false;
+                  }),
+                  icon: const Icon(Icons.lock_open, color: csWhite),
+                ),
+              ],
+            ),
           ),
           const Spacer(),
           Row(
@@ -709,64 +1249,95 @@ class _PlayerScreenState extends State<PlayerScreen> {
               IconButton(
                 iconSize: 32,
                 onPressed: () => _seekRelative(-10),
-                icon: const Icon(Icons.replay_10, color: Colors.white),
+                icon: const Icon(Icons.replay_10, color: csWhite),
               ),
               const SizedBox(width: 16),
               IconButton(
-                iconSize: 48,
+                iconSize: 56,
                 onPressed: _togglePlay,
                 icon: Icon(
                     _playing
                         ? Icons.pause_circle_filled
                         : Icons.play_circle_filled,
-                    color: Colors.white),
+                    color: csWhite),
               ),
               const SizedBox(width: 16),
               IconButton(
                 iconSize: 32,
                 onPressed: () => _seekRelative(10),
-                icon: const Icon(Icons.forward_10, color: Colors.white),
+                icon: const Icon(Icons.forward_10, color: csWhite),
               ),
             ],
           ),
           const Spacer(),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Column(
-              children: [
-                Slider(
-                  value: progress,
-                  activeColor: kPrimary,
-                  inactiveColor: Colors.white24,
-                  onChanged: (v) {
-                    final id = _playerId;
-                    if (id == null || _duration <= 0) return;
-                    hostVideoSeek(id, v * _duration);
-                  },
-                ),
-                Row(
-                  children: [
-                    Text('${_time(_position)} / ${_time(_duration)}',
-                        style: const TextStyle(
-                            color: Colors.white70, fontSize: 11)),
-                    const Spacer(),
-                    if ((widget.subtitleUrl ?? '').isNotEmpty)
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+              child: Column(
+                children: [
+                  Slider(
+                    value: progress,
+                    activeColor: csWhite,
+                    inactiveColor: const Color(0x66B5B5B5),
+                    onChangeEnd: (v) {
+                      final id = _playerId;
+                      if (id == null || _duration <= 0) return;
+                      hostVideoSeek(id, (v * _duration).clamp(0, _duration).toDouble())
+                          .catchError((_) {});
+                    },
+                    onChanged: (_) {},
+                  ),
+                  Row(
+                    children: [
+                      Text('${csTime(_position)} / ${csTime(_duration)}',
+                          style: const TextStyle(
+                              color: csWhite, fontSize: 12)),
+                      const Spacer(),
                       IconButton(
-                        tooltip: 'Subtitles',
-                        onPressed: _toggleSubs,
-                        icon: Icon(
-                            _subsOn
-                                ? Icons.subtitles
-                                : Icons.subtitles_off,
-                            color: _subsOn ? kSavings : Colors.white70,
-                            size: 20),
+                        tooltip: 'Speed',
+                        onPressed: _setSpeed,
+                        icon: Text(_speed == null ? '1x' : '${_speed}x',
+                            style: const TextStyle(
+                                color: csWhite,
+                                fontWeight: FontWeight.bold)),
                       ),
-                  ],
-                ),
-              ],
+                      if ((widget.subtitleUrl ?? '').isNotEmpty)
+                        IconButton(
+                          tooltip: 'Subtitles',
+                          onPressed: _toggleSubs,
+                          icon: Icon(
+                              _subsOn ? Icons.subtitles : Icons.subtitles_off,
+                              color: _subsOn ? csPrimary : csWhite),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _lockedOverlay() {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: SafeArea(
+        child: Row(
+          children: [
+            IconButton(
+              onPressed: () => setState(() {
+                _locked = false;
+                _controls = true;
+              }),
+              icon: const Icon(Icons.lock, color: csWhite),
+            ),
+          ],
+        ),
       ),
     );
   }

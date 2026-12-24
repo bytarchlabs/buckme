@@ -6,14 +6,29 @@ titles, the app plays them, and this extension ties the two together.
 ## Structure (CloudStream's lifecycle, in Dart)
 
 - `lib/providers.dart`: a `Provider` interface mirroring `MainAPI`
-  (`search` -> `load` -> `loadLinks`), plus one source (`Internet Archive`).
-  Each provider returns plain data (`Title`, `TitleDetails`, `Entry`,
-  `StreamLinks`) and fetches with the host's `hostFetch`.
-- `lib/main.dart`: the UI. A search page, a title page (episodes /
-  channels), a library (watchlist and resume positions in this
-  extension's private folder via the `files` bridge), and a player page
-  with our own overlay (progress slider, play/pause, ±10s, subtitle
-  toggle) driving the host's `media` bridge.
+  (`homeItems` -> `search` -> `load` -> `loadLinks`), plus one source
+  (`Internet Archive`). Each provider returns plain data (`MediaTitle`,
+  `TitleDetails`, `Entry`, `StreamLinks`) and fetches with the host's
+  `hostFetch`.
+- `lib/ui.dart`: CloudStream's look. Its dark-theme colors
+  (`app/src/main/res/values/colors.xml`), the poster cards and rails
+  (`home_result_grid.xml`, `homepage_parent.xml`), the hero preview
+  (`home_scroll_view.xml`), the search bar (`fragment_search.xml`), the
+  title page pieces (`fragment_result.xml`) and the shared text styles.
+- `lib/main.dart`: the screens, following CloudStream's navigation:
+  - Home: a hero preview of the provider's catalog and poster rails
+    (Continue Watching, Recent, Trending).
+  - Search: the search bar with the filter chips and the search history.
+  - Library: the watch-status tabs (Watching, Completed, On-Hold, Dropped,
+    Plan to Watch) plus Favorites, like CloudStream's local list.
+  - Title page (result): the poster banner, the metadata row, the Play
+    button, the watch-status picker and the episode rows.
+  - Player: the full-screen overlay (progress slider, play/pause, ±10s,
+    speed, subtitle toggle, lock).
+
+The library (favorites, watch status, resume position) and the recent
+history live in this extension's private folder through the `files`
+bridge.
 
 ## Why the player is a bridge
 
@@ -32,4 +47,5 @@ hosted by the app.
 
 ## Publish
 
-Tag `com.example.streams@1.0.0` in `bytarchlabs/buckme-extensions`.
+Run `publish_ext.ps1 -Folder streams`: it packages every `lib/*.dart` file
+as a release asset and refreshes the catalog entry.

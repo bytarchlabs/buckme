@@ -362,9 +362,16 @@ Future<void> hostVideoSetVolume(String playerId, double volume) =>
 Future<void> hostVideoSetSubtitles(String playerId, String url) =>
     throw UnimplementedError();
 Future<void> hostVideoClose(String playerId) => throw UnimplementedError();
-Future<List<Map<String, dynamic>>> hostListFiles() =>
+
+// ---- network images ----
+//
+// The interpreter builds widgets but cannot construct Image.network itself,
+// so the host builds a network image: only https URLs are accepted.
+
+Widget hostPoster(String url, {double? width, double? height, double radius = 0}) =>
     throw UnimplementedError();
-Future<String?> hostReadFile(String name) => throw UnimplementedError();
-Future<void> hostWriteFile(String name, String contents) =>
-    throw UnimplementedError();
-Future<bool> hostDeleteFile(String name) => throw UnimplementedError();
+
+// ---- links ----
+
+// Opens an http(s) link outside the app (the browser). true when it opened.
+Future<bool> hostOpenUrl(String url) => throw UnimplementedError();
