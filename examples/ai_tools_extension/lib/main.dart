@@ -154,20 +154,20 @@ class _AiToolsScreenState extends State<AiToolsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: kBg,
+      appBar: AppBar(
+        backgroundColor: kBg,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        foregroundColor: kTextDark,
+        title: const Text('AI Tools',
+            style: TextStyle(
+                color: kTextDark,
+                fontSize: 20,
+                fontWeight: FontWeight.bold)),
+      ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Row(
-            children: [
-              SizedBox(width: 4),
-              Text('AI Tools',
-                  style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: kTextDark)),
-            ],
-          ),
-          const SizedBox(height: 6),
           const Text('Runs on your local BytArch model',
               style: TextStyle(color: kTextMuted, fontSize: 12)),
           const SizedBox(height: 16),
