@@ -5,6 +5,8 @@
 // so the extension's Dart file can be analyzed and edited standalone. It is
 // never the code that runs.
 
+import 'package:flutter/material.dart';
+
 // ---- core ----
 
 Future<void> hostStorageSet(String key, String value) =>
