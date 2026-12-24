@@ -15,7 +15,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart' show BoxFit, Image, Widget;
+import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:buckme_savings/data/app_data.dart';
