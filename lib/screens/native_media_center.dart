@@ -24,9 +24,6 @@ const Color _text = Color(0xFFE9EAEE);
 const Color _grayText = Color(0xFF9BA0A4);
 const Color _white = Color(0xFFFFFFFF);
 const Color _shimmer = Color(0xFFDCDCDC); // used with low alpha
-const Color _typeBg = Color(0xFF3700B3);
-const Color _typeText = Color(0xFFBEC8FF);
-const Color _subBg = Color(0xFFF53B66);
 
 const double _radius = 10;
 const double _posterW = 114;
@@ -75,6 +72,14 @@ class _MediaTitle {
   final bool isDub;
   final bool isSub;
   final String type;
+
+  factory _MediaTitle.fromLibrary(Map<String, dynamic> e) => _MediaTitle(
+        name: (e['name'] ?? '').toString(),
+        url: (e['url'] ?? '').toString(),
+        providerId: (e['providerId'] ?? '').toString(),
+        providerName: (e['provider'] ?? '').toString(),
+        posterUrl: (e['poster'] ?? '').toString(),
+      );
 
   factory _MediaTitle.fromMap(Map<String, dynamic> m) => _MediaTitle(
         name: (m['name'] ?? '').toString(),
@@ -186,13 +191,6 @@ class _ProviderInfo {
       );
 }
 
-String _duration(double seconds) {
-  final s = seconds.isFinite && seconds > 0 ? seconds.toInt() : 0;
-  final h = s ~/ 3600;
-  final m = (s % 3600) ~/ 60;
-  if (h > 0) return '${h}h ${m}m';
-  return '${m}m';
-}
 
 
 // ---- screen ----
@@ -227,6 +225,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   // Library, persisted under the extension's own key.
   final List<Map<String, dynamic>> _favorites = [];
   final Map<String, int> _resume = {};
+  final Map<String, int> _resumeDuration = {};
   final Map<String, String> _status = {};
 
   Future<void> _saveLibrary() async {
@@ -237,6 +236,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
           jsonEncode({
             'favorites': _favorites,
             'resume': _resume,
+            'resumeDuration': _resumeDuration,
             'status': _status,
           }));
     } catch (_) {}
@@ -251,6 +251,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       if (decoded is! Map) return;
       final favorites = _mapList(decoded['favorites']);
       final resume = decoded['resume'];
+      final resumeDuration = decoded['resumeDuration'];
       final status = decoded['status'];
       if (!mounted) return;
       setState(() {
@@ -261,6 +262,14 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         if (resume is Map) {
           for (final e in resume.entries) {
             if (e.value is num) _resume[e.key.toString()] = (e.value as num).toInt();
+          }
+        }
+        _resumeDuration.clear();
+        if (resumeDuration is Map) {
+          for (final e in resumeDuration.entries) {
+            if (e.value is num) {
+              _resumeDuration[e.key.toString()] = (e.value as num).toInt();
+            }
           }
         }
         _status.clear();
@@ -337,39 +346,15 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         initialSaved: _isFavorite(title.url),
         initialStatus: _status[title.url] ?? '',
         initialResume: _resume[title.url] ?? 0,
-        onToggleFavorite: (t) {
-          final exists = _favorites.any((e) => e['url'] == t.url);
-          setState(() {
-            if (exists) {
-              _favorites.removeWhere((e) => e['url'] == t.url);
-              _status.remove(t.url);
-              _resume.remove(t.url);
-            } else {
-              _favorites.insert(0, {
-                'name': t.name,
-                'url': t.url,
-                'poster': t.posterUrl,
-                'provider': t.providerName,
-                'providerId': t.providerId,
-              });
-            }
-          });
-          _saveLibrary();
-        },
+        onToggleFavorite: (t) => _setFavorite(t, !_isFavorite(t.url)),
         onStatusChanged: (url, status) {
-          setState(() {
-            if (status.isEmpty) {
-              _status.remove(url);
-            } else {
-              _status[url] = status;
-            }
-          });
-          _saveLibrary();
+          final existing = _favorites.where((e) => e['url'] == url);
+          final source = existing.isNotEmpty
+              ? _MediaTitle.fromLibrary(existing.first)
+              : title;
+          _setStatusForTitle(source, status);
         },
-        onResumeChanged: (url, seconds) {
-          setState(() => _resume[url] = seconds);
-          _saveLibrary();
-        },
+        onResumeChanged: _setResume,
         onSearch: (query) {
           Navigator.of(context).pop();
           setState(() {
@@ -388,24 +373,104 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
 
   bool _isFavorite(String url) => _favorites.any((e) => e['url'] == url);
 
+  void _setFavorite(_MediaTitle t, bool favorite) {
+    setState(() {
+      final exists = _favorites.any((e) => e['url'] == t.url);
+      if (favorite) {
+        if (!exists) {
+          _favorites.insert(0, {
+            'name': t.name,
+            'url': t.url,
+            'poster': t.posterUrl,
+            'provider': t.providerName,
+            'providerId': t.providerId,
+          });
+        }
+      } else {
+        _favorites.removeWhere((e) => e['url'] == t.url);
+        _status.remove(t.url);
+        _resume.remove(t.url);
+        _resumeDuration.remove(t.url);
+      }
+    });
+    _saveLibrary();
+  }
+
   void _setStatusForTitle(_MediaTitle t, String status) {
     setState(() {
-      if (!_favorites.any((e) => e['url'] == t.url)) {
-        _favorites.insert(0, {
-          'name': t.name,
-          'url': t.url,
-          'poster': t.posterUrl,
-          'provider': t.providerName,
-          'providerId': t.providerId,
-        });
-      }
       if (status.isEmpty) {
         _status.remove(t.url);
       } else {
+        if (!_favorites.any((e) => e['url'] == t.url)) {
+          _favorites.insert(0, {
+            'name': t.name,
+            'url': t.url,
+            'poster': t.posterUrl,
+            'provider': t.providerName,
+            'providerId': t.providerId,
+          });
+        }
         _status[t.url] = status;
       }
     });
     _saveLibrary();
+  }
+
+  void _setResume(String url, int seconds, int durationSeconds) {
+    setState(() {
+      _resume[url] = seconds;
+      if (durationSeconds > 0) _resumeDuration[url] = durationSeconds;
+    });
+    _saveLibrary();
+  }
+
+  void _removeResume(String url) {
+    setState(() {
+      _resume.remove(url);
+      _resumeDuration.remove(url);
+    });
+    _saveLibrary();
+  }
+
+  void _clearResume() {
+    setState(() {
+      _resume.clear();
+      _resumeDuration.clear();
+    });
+    _saveLibrary();
+  }
+
+  void _deleteFavorites(List<Map<String, dynamic>> entries) {
+    setState(() {
+      for (final e in entries) {
+        final url = (e['url'] ?? '').toString();
+        _favorites.removeWhere((fav) => (fav['url'] ?? '').toString() == url);
+        _status.remove(url);
+        _resume.remove(url);
+        _resumeDuration.remove(url);
+      }
+    });
+    _saveLibrary();
+  }
+
+  Future<void> _showMetadataSheet(_MediaTitle title) async {
+    final openInfo = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: _blackBg,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (_) => _MetadataSheet(
+        title: title,
+        call: _call,
+        initialFavorite: _isFavorite(title.url),
+        initialStatus: _status[title.url] ?? '',
+        onFavoriteChanged: (value) => _setFavorite(title, value),
+        onStatusChanged: (value) => _setStatusForTitle(title, value),
+      ),
+    );
+    if (openInfo == true && mounted) _openTitle(title);
   }
 
   Future<void> _pickProvider() async {
@@ -486,11 +551,16 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             onBack: () => Navigator.maybePop(context),
             favorites: _favorites,
             resume: _resume,
+            resumeDuration: _resumeDuration,
             status: _status,
             onPickProvider: _pickProvider,
             onOpenTitle: (t) => _openTitle(t),
             onPlayTitle: (t) => _openTitle(t, autoPlay: true),
             onSetStatus: _setStatusForTitle,
+            onMetadata: _showMetadataSheet,
+            onRemoveResume: _removeResume,
+            onClearResume: _clearResume,
+            onDeleteFavorites: _deleteFavorites,
             onSearchTab: () => setState(() => _tab = 1),
             onSettingsTab: () => setState(() => _tab = 4),
           ),
@@ -501,23 +571,17 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             showBack: widget.showBack,
             onBack: () => Navigator.maybePop(context),
             initialQuery: _searchInitial,
+            storageKey: widget.manifest.id,
             onOpenTitle: (t) => _openTitle(t),
+            onMetadata: _showMetadataSheet,
           ),
           _LibraryView(
             favorites: _favorites,
-            resume: _resume,
             status: _status,
             showBack: widget.showBack,
             onBack: () => Navigator.maybePop(context),
             onOpenTitle: (t) => _openTitle(t),
-            onRemove: (entry) {
-              setState(() {
-                _favorites.removeWhere((e) => e['url'] == entry['url']);
-                _status.remove(entry['url']);
-                _resume.remove(entry['url']);
-              });
-              _saveLibrary();
-            },
+            onMetadata: _showMetadataSheet,
           ),
           _DownloadsView(
             showBack: widget.showBack,
@@ -596,6 +660,14 @@ class _BottomNav extends StatelessWidget {
 
 // ---- shared pieces ----
 
+bool _sameFlags(List<bool> a, List<bool> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
+}
+
 class _BackIconButton extends StatelessWidget {
   const _BackIconButton({required this.onTap, this.color = _text});
 
@@ -634,21 +706,26 @@ class _Badge extends StatelessWidget {
     required this.color,
     this.textColor = _text,
     this.icon,
+    this.borderRadius = const BorderRadius.all(Radius.circular(4)),
+    this.minWidth = 40,
   });
 
   final String text;
   final Color color;
   final Color textColor;
   final IconData? icon;
+  final BorderRadius borderRadius;
+  final double minWidth;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.only(left: 1, right: 1, bottom: 1),
+      constraints: BoxConstraints(minWidth: minWidth),
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(4)),
+      decoration: BoxDecoration(color: color, borderRadius: borderRadius),
       child: Row(
         mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Text(text,
               maxLines: 1,
@@ -665,6 +742,27 @@ class _Badge extends StatelessWidget {
   }
 }
 
+BorderRadius _badgeRadius(int index, int count) {
+  if (count <= 1) return const BorderRadius.all(Radius.circular(_radius));
+  if (index == 0) {
+    return const BorderRadius.only(
+      topLeft: Radius.circular(_radius),
+      topRight: Radius.circular(_radius),
+      bottomLeft: Radius.circular(4),
+      bottomRight: Radius.circular(4),
+    );
+  }
+  if (index == count - 1) {
+    return const BorderRadius.only(
+      topLeft: Radius.circular(4),
+      topRight: Radius.circular(4),
+      bottomLeft: Radius.circular(_radius),
+      bottomRight: Radius.circular(_radius),
+    );
+  }
+  return const BorderRadius.all(Radius.circular(4));
+}
+
 class _PosterCard extends StatelessWidget {
   const _PosterCard({
     required this.title,
@@ -677,8 +775,11 @@ class _PosterCard extends StatelessWidget {
     this.titleBelow = false,
     this.width = _posterW,
     this.height = _posterH,
+    this.ringProgress,
+    this.bottomProgress,
     this.onTap,
     this.onLongPress,
+    this.onLongPressAt,
   });
 
   final String title;
@@ -691,11 +792,40 @@ class _PosterCard extends StatelessWidget {
   final bool titleBelow;
   final double width;
   final double height;
+  final double? ringProgress;
+  final double? bottomProgress;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final void Function(Offset globalPosition)? onLongPressAt;
 
   @override
   Widget build(BuildContext context) {
+    final hasDub = isDub;
+    final hasSub = isSub;
+    final hasRating = rating.isNotEmpty;
+    final rightCount =
+        (hasDub ? 1 : 0) + (hasSub ? 1 : 0) + (hasRating ? 1 : 0);
+    var rightIndex = 0;
+    Widget rightBadge({
+      required String text,
+      required Color color,
+      required Color textColor,
+      IconData? icon,
+    }) {
+      final widget = _Badge(
+        text: text,
+        color: color,
+        textColor: textColor,
+        icon: icon,
+        borderRadius: _badgeRadius(rightIndex, rightCount),
+      );
+      rightIndex++;
+      return Padding(
+        padding: const EdgeInsets.only(top: 1, left: 1, right: 1),
+        child: widget,
+      );
+    }
+
     final stack = Stack(
       fit: StackFit.expand,
       children: [
@@ -716,37 +846,80 @@ class _PosterCard extends StatelessWidget {
               ),
             ),
           ),
+        if (bottomProgress != null)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 5,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                const ColoredBox(color: Color(0x33FFFFFF)),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    heightFactor: 1,
+                    widthFactor: bottomProgress!.clamp(0.0, 1.0).toDouble(),
+                    child: const ColoredBox(color: _white),
+                  ),
+                ),
+              ],
+            ),
+          ),
         if (quality.isNotEmpty)
           Positioned(
-            top: 2,
-            left: 2,
-            child: _Badge(text: quality, color: _typeBg, textColor: _typeText),
+            top: 1,
+            left: 1,
+            child: _Badge(
+              text: quality,
+              color: _grayBg,
+              textColor: _text,
+              borderRadius: const BorderRadius.all(Radius.circular(_radius)),
+              minWidth: 40,
+            ),
           ),
-        Positioned(
-          top: 2,
-          right: 2,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              if (isDub) const _Badge(text: 'Dub', color: _text, textColor: _grayBg),
-              if (isSub) const _Badge(text: 'Sub', color: _subBg, textColor: _white),
-              if (rating.isNotEmpty)
-                _Badge(
-                  text: rating,
-                  color: _grayBg,
-                  textColor: _text,
-                  icon: Icons.star,
-                ),
-            ],
+        if (rightCount > 0)
+          Positioned(
+            top: 0,
+            right: 0,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (hasDub)
+                  rightBadge(
+                    text: 'Dub',
+                    color: _text,
+                    textColor: _grayBg,
+                  ),
+                if (hasSub)
+                  rightBadge(
+                    text: 'Sub',
+                    color: _grayBg,
+                    textColor: _text,
+                  ),
+                if (hasRating)
+                  rightBadge(
+                    text: rating,
+                    color: _grayBg,
+                    textColor: _text,
+                    icon: Icons.star,
+                  ),
+              ],
+            ),
           ),
-        ),
         if (titleBelow && episode.isNotEmpty)
           Positioned(
             left: 0,
             right: 0,
             bottom: 7,
             child: Center(
-              child: _Badge(text: episode, color: _grayBg, textColor: _text),
+              child: _Badge(
+                text: episode,
+                color: _grayBg,
+                textColor: _text,
+                borderRadius: const BorderRadius.all(Radius.circular(_radius)),
+              ),
             ),
           ),
         if (!titleBelow)
@@ -760,7 +933,16 @@ class _PosterCard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (episode.isNotEmpty)
-                    _Badge(text: episode, color: _grayBg, textColor: _text),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 1),
+                      child: _Badge(
+                        text: episode,
+                        color: _grayBg,
+                        textColor: _text,
+                        borderRadius:
+                            const BorderRadius.all(Radius.circular(_radius)),
+                      ),
+                    ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 5),
                     child: Text(title,
@@ -768,9 +950,44 @@ class _PosterCard extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
                         style: const TextStyle(
-                            color: _text, fontSize: 12, fontWeight: FontWeight.bold)),
+                            color: _text,
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold)),
                   ),
                 ],
+              ),
+            ),
+          ),
+        if (ringProgress != null)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Center(
+                child: SizedBox(
+                  width: 45,
+                  height: 45,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color(0xB3000000),
+                          shape: BoxShape.circle,
+                        ),
+                        child: SizedBox.expand(),
+                      ),
+                      const Icon(Icons.play_arrow,
+                          color: Colors.white, size: 24),
+                      Positioned.fill(
+                        child: CircularProgressIndicator(
+                          value: ringProgress!.clamp(0.0, 1.0).toDouble(),
+                          strokeWidth: 2,
+                          color: Colors.white,
+                          backgroundColor: const Color(0x33FFFFFF),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -804,20 +1021,29 @@ class _PosterCard extends StatelessWidget {
         : card;
     return GestureDetector(
       onTap: onTap,
-      onLongPress: onLongPress,
+      onLongPressStart: (onLongPressAt != null || onLongPress != null)
+          ? (details) {
+              if (onLongPressAt != null) {
+                onLongPressAt!(details.globalPosition);
+              } else {
+                onLongPress?.call();
+              }
+            }
+          : null,
       child: Container(margin: const EdgeInsets.all(2), child: content),
     );
   }
 }
 
 class _RailHeader extends StatelessWidget {
-  const _RailHeader({required this.title});
+  const _RailHeader({required this.title, this.onTap});
 
   final String title;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
+    final header = Padding(
       padding: const EdgeInsets.all(12),
       child: Row(
         children: [
@@ -827,10 +1053,657 @@ class _RailHeader extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: _headerStyle),
           ),
+          if (onTap != null)
+            const Icon(Icons.arrow_forward, color: _white, size: 24),
+        ],
+      ),
+    );
+    if (onTap == null) return header;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: header,
+    );
+  }
+}
+
+Widget _posterRail(List<Widget> cards) {
+  return SizedBox(
+    height: 186,
+    child: ListView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      children: cards,
+    ),
+  );
+}
+
+Future<String?> _showPopupMenu(
+    BuildContext context, Offset globalPosition, List<(String, String)> items) {
+  final size = MediaQuery.sizeOf(context);
+  final x = globalPosition.dx.clamp(0.0, size.width).toDouble();
+  final y = globalPosition.dy.clamp(0.0, size.height).toDouble();
+  final position = RelativeRect.fromLTRB(x, y, size.width - x, size.height - y);
+  return showMenu<String>(
+    context: context,
+    position: position,
+    color: _blackBg,
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+    items: [
+      for (final item in items)
+        PopupMenuItem<String>(
+          value: item.$1,
+          height: 48,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Text(item.$2,
+              style: const TextStyle(color: _text, fontSize: 16)),
+        ),
+    ],
+  );
+}
+
+class _CheckRow extends StatelessWidget {
+  const _CheckRow({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 24,
+              height: 24,
+              child: selected
+                  ? const Icon(Icons.check, color: _text, size: 24)
+                  : null,
+            ),
+            const SizedBox(width: 20),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: selected ? _text : _grayText,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MetadataSheet extends StatefulWidget {
+  const _MetadataSheet({
+    required this.title,
+    required this.call,
+    required this.initialFavorite,
+    required this.initialStatus,
+    required this.onFavoriteChanged,
+    required this.onStatusChanged,
+  });
+
+  final _MediaTitle title;
+  final Future<Map<String, dynamic>> Function(Map<String, dynamic>) call;
+  final bool initialFavorite;
+  final String initialStatus;
+  final ValueChanged<bool> onFavoriteChanged;
+  final ValueChanged<String> onStatusChanged;
+
+  @override
+  State<_MetadataSheet> createState() => _MetadataSheetState();
+}
+
+class _MetadataSheetState extends State<_MetadataSheet> {
+  _TitleDetails? _details;
+  bool _loading = true;
+  bool _fallback = false;
+  late bool _favorite;
+  late String _status;
+
+  @override
+  void initState() {
+    super.initState();
+    _favorite = widget.initialFavorite;
+    _status = widget.initialStatus;
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final res = await widget.call({
+        'op': 'load',
+        'provider': widget.title.providerId,
+        'url': widget.title.url,
+        'name': widget.title.name,
+        'poster': widget.title.posterUrl,
+      });
+      if (!mounted) return;
+      setState(() {
+        _details = _TitleDetails.fromMap(res);
+        _loading = false;
+        _fallback = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _details = _TitleDetails(
+          description: '',
+          posterUrl: widget.title.posterUrl,
+          type: widget.title.type,
+          year: '',
+          score: widget.title.score,
+          status: '',
+          tags: const [],
+          cast: const [],
+          trailerUrl: '',
+          entries: const [],
+        );
+        _loading = false;
+        _fallback = true;
+      });
+    }
+  }
+
+  void _toggleFavorite() {
+    setState(() => _favorite = !_favorite);
+    widget.onFavoriteChanged(_favorite);
+  }
+
+  void _pickStatus() {
+    _showStatusSheet(context, _status, (value) {
+      if (!mounted) return;
+      setState(() => _status = value);
+      widget.onStatusChanged(value);
+    });
+  }
+
+  void _showFullDescription(String description) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _boxItem,
+        title: const Text('Plot', style: _titleStyle),
+        content: SingleChildScrollView(
+          child: Text(description, style: _bodyStyle),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close', style: TextStyle(color: _text)),
+          ),
         ],
       ),
     );
   }
+
+  @override
+  Widget build(BuildContext context) {
+    final details = _details;
+    if (_loading || details == null) return _buildLoading();
+    final poster = details.posterUrl.isNotEmpty
+        ? details.posterUrl
+        : widget.title.posterUrl;
+    final meta = <String>[
+      if (details.type.isNotEmpty) details.type,
+      if (details.year.isNotEmpty) details.year,
+      if (details.score.isNotEmpty) 'Rated: ${details.score}',
+      if (details.status.isNotEmpty) details.status,
+    ];
+    return SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(_radius),
+                  child: SizedBox(
+                    width: 88,
+                    height: 138,
+                    child: _posterImage(poster),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: SizedBox(
+                    height: 138,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                widget.title.name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: _text,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            InkResponse(
+                              onTap: _toggleFavorite,
+                              radius: 20,
+                              child: Padding(
+                                padding: const EdgeInsets.all(5),
+                                child: Icon(
+                                  _favorite
+                                      ? Icons.favorite
+                                      : Icons.favorite_border,
+                                  color: _text,
+                                  size: 25,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (meta.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Wrap(
+                            spacing: 10,
+                            runSpacing: 2,
+                            children: [
+                              for (final item in meta)
+                                Text(
+                                  item,
+                                  style: const TextStyle(
+                                    color: _white,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 4),
+                        Expanded(
+                          child: details.description.isEmpty
+                              ? const SizedBox.shrink()
+                              : GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onTap: () =>
+                                      _showFullDescription(details.description),
+                                  child: Stack(
+                                    children: [
+                                      Align(
+                                        alignment: Alignment.topLeft,
+                                        child: Text(
+                                          details.description,
+                                          maxLines: 4,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            color: _text,
+                                            fontSize: 14,
+                                            height: 1.3,
+                                          ),
+                                        ),
+                                      ),
+                                      Positioned(
+                                        left: 0,
+                                        right: 0,
+                                        bottom: 0,
+                                        height: 20,
+                                        child: IgnorePointer(
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              gradient: LinearGradient(
+                                                begin: Alignment.topCenter,
+                                                end: Alignment.bottomCenter,
+                                                colors: [
+                                                  Colors.transparent,
+                                                  _blackBg.withValues(
+                                                      alpha: _fallback ? 0 : 1),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(7, 7, 7, 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: _DarkButton(
+                      label: _status.isEmpty ? 'None' : _status,
+                      icon: _status.isEmpty ? Icons.add : Icons.bookmark,
+                      expand: true,
+                      onPressed: _pickStatus,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    child: _PrimaryButton(
+                      label: 'More Info',
+                      icon: Icons.open_in_new,
+                      onPressed: () => Navigator.of(context).pop(true),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoading() {
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _ShimmerBlock(height: 138, width: 88, radius: _radius),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _ShimmerBlock(height: 18),
+                      SizedBox(height: 12),
+                      _ShimmerBlock(height: 14, width: 120),
+                      SizedBox(height: 10),
+                      _ShimmerBlock(height: 12),
+                      SizedBox(height: 6),
+                      _ShimmerBlock(height: 12),
+                      SizedBox(height: 6),
+                      _ShimmerBlock(height: 12, width: 180),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  Expanded(
+                      child: _ShimmerBlock(height: 40, radius: 4)),
+                  SizedBox(width: 10),
+                  Expanded(
+                      child: _ShimmerBlock(height: 40, radius: 4)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _showExpandedRailSheet(
+  BuildContext context, {
+  required String title,
+  required List<_MediaTitle> items,
+  bool resumeMode = false,
+  Map<String, int>? resumeSeconds,
+  Map<String, int>? resumeDurations,
+  required void Function(_MediaTitle) onOpen,
+  required void Function(_MediaTitle) onPlay,
+  required void Function(_MediaTitle) onMetadata,
+  Future<void> Function()? onDelete,
+}) async {
+  if (items.isEmpty) return;
+  await showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    backgroundColor: _grayBg,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    ),
+    builder: (ctx) => _ExpandedRailSheet(
+      title: title,
+      items: items,
+      resumeMode: resumeMode,
+      resumeSeconds: resumeSeconds,
+      resumeDurations: resumeDurations,
+      onOpen: onOpen,
+      onPlay: onPlay,
+      onMetadata: onMetadata,
+      onDelete: onDelete,
+    ),
+  );
+}
+
+class _ExpandedRailSheet extends StatelessWidget {
+  const _ExpandedRailSheet({
+    required this.title,
+    required this.items,
+    required this.resumeMode,
+    required this.resumeSeconds,
+    required this.resumeDurations,
+    required this.onOpen,
+    required this.onPlay,
+    required this.onMetadata,
+    required this.onDelete,
+  });
+
+  final String title;
+  final List<_MediaTitle> items;
+  final bool resumeMode;
+  final Map<String, int>? resumeSeconds;
+  final Map<String, int>? resumeDurations;
+  final void Function(_MediaTitle) onOpen;
+  final void Function(_MediaTitle) onPlay;
+  final void Function(_MediaTitle) onMetadata;
+  final Future<void> Function()? onDelete;
+
+  Future<void> _confirmDelete(BuildContext context) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _boxItem,
+        title: const Text('Clear history', style: _titleStyle),
+        content: Text(
+          'This will permanently delete $title\nAre you sure?',
+          style: _bodyStyle,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: _grayText)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete',
+                style: TextStyle(
+                    color: _primary, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && onDelete != null) {
+      await onDelete!();
+      if (context.mounted) Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => Navigator.of(context).pop(),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    if (onDelete != null)
+                      InkResponse(
+                        onTap: () => _confirmDelete(context),
+                        radius: 20,
+                        child: const Padding(
+                          padding: EdgeInsets.only(right: 10),
+                          child: Icon(Icons.delete_outline,
+                              color: _text, size: 24),
+                        ),
+                      ),
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _headerStyle,
+                      ),
+                    ),
+                    const Icon(Icons.keyboard_arrow_down,
+                        color: _text, size: 24),
+                  ],
+                ),
+              ),
+            ),
+            Flexible(
+              child: GridView.builder(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(6, 0, 6, 12),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 3,
+                  crossAxisSpacing: 4,
+                  mainAxisSpacing: 4,
+                  childAspectRatio: 0.68,
+                ),
+                itemCount: items.length,
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  double? progress;
+                  if (resumeMode) {
+                    final seconds = resumeSeconds?[item.url] ?? 0;
+                    final duration = resumeDurations?[item.url] ?? 0;
+                    progress = duration > 0
+                        ? (seconds / duration).clamp(0.0, 1.0).toDouble()
+                        : 0.0;
+                  }
+                  return _PosterCard(
+                    title: item.name,
+                    posterUrl: item.posterUrl,
+                    episode: item.episode,
+                    rating: item.score,
+                    quality: item.quality,
+                    isDub: item.isDub,
+                    isSub: item.isSub,
+                    width: double.infinity,
+                    height: double.infinity,
+                    bottomProgress: resumeMode ? progress : null,
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      if (resumeMode) {
+                        onPlay(item);
+                      } else {
+                        onOpen(item);
+                      }
+                    },
+                    onLongPress: () => onMetadata(item),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+void _showStatusSheet(
+    BuildContext context, String current, void Function(String) onPick) {
+  final labels = <String>[..._watchTypes, 'None'];
+  final values = <String>[..._watchTypes, ''];
+  showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: _boxItem,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    ),
+    builder: (ctx) => SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 32,
+            height: 4,
+            margin: const EdgeInsets.only(top: 8, bottom: 2),
+            decoration: BoxDecoration(
+              color: _grayText.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 14, 20, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text('Set watch status', style: _titleStyle),
+            ),
+          ),
+          for (var i = 0; i < labels.length; i++)
+            _CheckRow(
+              label: labels[i],
+              selected: current == values[i],
+              onTap: () {
+                Navigator.pop(ctx);
+                onPick(values[i]);
+              },
+            ),
+          const SizedBox(height: 12),
+        ],
+      ),
+    ),
+  );
 }
 
 class _SearchBox extends StatelessWidget {
@@ -926,10 +1799,7 @@ class _MultiChipRow extends StatelessWidget {
                       : _grayBg,
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(
-                      color: i < selected.length && selected[i]
-                          ? _primary
-                          : Colors.transparent,
-                      width: 1),
+                      color: const Color(0x33FFFFFF), width: 2),
                 ),
                 child: Text(labels[i],
                     style: TextStyle(
@@ -989,12 +1859,14 @@ class _DarkButton extends StatelessWidget {
     this.icon,
     this.onPressed,
     this.width,
+    this.expand = false,
   });
 
   final String label;
   final IconData? icon;
   final VoidCallback? onPressed;
   final double? width;
+  final bool expand;
 
   @override
   Widget build(BuildContext context) {
@@ -1016,8 +1888,9 @@ class _DarkButton extends StatelessWidget {
         ),
       ),
     );
-    if (width == null) return button;
-    return SizedBox(width: width, child: button);
+    if (width != null) return SizedBox(width: width, child: button);
+    if (expand) return SizedBox(width: double.infinity, child: button);
+    return button;
   }
 }
 
@@ -1193,11 +2066,16 @@ class _HomeView extends StatefulWidget {
     required this.onBack,
     required this.favorites,
     required this.resume,
+    required this.resumeDuration,
     required this.status,
     required this.onPickProvider,
     required this.onOpenTitle,
     required this.onPlayTitle,
     required this.onSetStatus,
+    required this.onMetadata,
+    required this.onRemoveResume,
+    required this.onClearResume,
+    required this.onDeleteFavorites,
     required this.onSearchTab,
     required this.onSettingsTab,
   });
@@ -1208,11 +2086,16 @@ class _HomeView extends StatefulWidget {
   final VoidCallback onBack;
   final List<Map<String, dynamic>> favorites;
   final Map<String, int> resume;
+  final Map<String, int> resumeDuration;
   final Map<String, String> status;
   final VoidCallback onPickProvider;
   final void Function(_MediaTitle) onOpenTitle;
   final void Function(_MediaTitle) onPlayTitle;
   final void Function(_MediaTitle, String) onSetStatus;
+  final void Function(_MediaTitle) onMetadata;
+  final void Function(String url) onRemoveResume;
+  final VoidCallback onClearResume;
+  final void Function(List<Map<String, dynamic>> entries) onDeleteFavorites;
   final VoidCallback onSearchTab;
   final VoidCallback onSettingsTab;
 
@@ -1226,6 +2109,7 @@ class _HomeViewState extends State<_HomeView> {
   bool _busy = true;
   String? _error;
   int _heroIndex = 0;
+  String? _bookmarkStatus;
 
   @override
   void initState() {
@@ -1265,6 +2149,67 @@ class _HomeViewState extends State<_HomeView> {
     }
   }
 
+  Future<void> _showResumeMenu(
+      Map<String, dynamic> entry, Offset globalPosition) async {
+    final title = _MediaTitle.fromLibrary(entry);
+    final picked = await _showPopupMenu(context, globalPosition, const [
+      ('info', 'More Info'),
+      ('remove', 'Remove'),
+    ]);
+    if (!mounted || picked == null) return;
+    if (picked == 'info') {
+      widget.onOpenTitle(title);
+    } else if (picked == 'remove') {
+      widget.onRemoveResume(title.url);
+    }
+  }
+
+  Future<void> _showResumeExpanded(
+      List<Map<String, dynamic>> entries) async {
+    final items = [for (final e in entries) _MediaTitle.fromLibrary(e)];
+    await _showExpandedRailSheet(
+      context,
+      title: 'Continue Watching',
+      items: items,
+      resumeMode: true,
+      resumeSeconds: widget.resume,
+      resumeDurations: widget.resumeDuration,
+      onOpen: widget.onOpenTitle,
+      onPlay: widget.onPlayTitle,
+      onMetadata: widget.onMetadata,
+      onDelete: () async {
+        widget.onClearResume();
+      },
+    );
+  }
+
+  Future<void> _showBookmarksExpanded(List<Map<String, dynamic>> entries,
+      String title) async {
+    final items = [for (final e in entries) _MediaTitle.fromLibrary(e)];
+    await _showExpandedRailSheet(
+      context,
+      title: title,
+      items: items,
+      onOpen: widget.onOpenTitle,
+      onPlay: widget.onPlayTitle,
+      onMetadata: widget.onMetadata,
+      onDelete: () async {
+        widget.onDeleteFavorites(entries);
+      },
+    );
+  }
+
+  Future<void> _showProviderExpanded() async {
+    await _showExpandedRailSheet(
+      context,
+      title: widget.provider.name,
+      items: _items,
+      onOpen: widget.onOpenTitle,
+      onPlay: widget.onPlayTitle,
+      onMetadata: widget.onMetadata,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_busy) {
@@ -1288,6 +2233,21 @@ class _HomeViewState extends State<_HomeView> {
     final continueWatching = [
       for (final e in widget.favorites)
         if ((widget.resume[e['url']] ?? 0) > 0) e,
+    ];
+    final bookmarkStatuses = <String>[
+      for (final status in _watchTypes)
+        if (widget.favorites.any((e) => widget.status[e['url']] == status))
+          status,
+      if (widget.favorites.any((e) => (widget.status[e['url']] ?? '').isEmpty))
+        '',
+    ];
+    final selectedStatus = bookmarkStatuses.contains(_bookmarkStatus)
+        ? _bookmarkStatus!
+        : (bookmarkStatuses.isNotEmpty ? bookmarkStatuses.first : '');
+    _bookmarkStatus = selectedStatus;
+    final bookmarkEntries = [
+      for (final e in widget.favorites)
+        if ((widget.status[e['url']] ?? '') == selectedStatus) e,
     ];
     return Stack(
       children: [
@@ -1486,21 +2446,26 @@ class _HomeViewState extends State<_HomeView> {
               ),
             ),
             if (continueWatching.isNotEmpty) ...[
-              const _RailHeader(title: 'Continue Watching'),
+              _RailHeader(
+                title: 'Continue Watching',
+                onTap: () => _showResumeExpanded(continueWatching),
+              ),
               _posterRail([
                 for (final e in continueWatching)
                   _libraryPoster(e, progress: true),
               ]),
             ],
-            if (widget.favorites.isNotEmpty) ...[
-              const _RailHeader(title: 'Bookmarks'),
+            if (widget.favorites.isNotEmpty && bookmarkStatuses.isNotEmpty) ...[
+              _bookmarksHeader(bookmarkStatuses, selectedStatus, bookmarkEntries),
               _posterRail([
-                for (final e in widget.favorites.take(20))
-                  _libraryPoster(e),
+                for (final e in bookmarkEntries) _libraryPoster(e),
               ]),
             ],
             if (_items.isNotEmpty) ...[
-              _RailHeader(title: widget.provider.name),
+              _RailHeader(
+                title: widget.provider.name,
+                onTap: _showProviderExpanded,
+              ),
               _posterRail([
                 for (final item in _items)
                   _PosterCard(
@@ -1512,6 +2477,7 @@ class _HomeViewState extends State<_HomeView> {
                     isDub: item.isDub,
                     isSub: item.isSub,
                     onTap: () => widget.onOpenTitle(item),
+                    onLongPress: () => widget.onMetadata(item),
                   ),
               ]),
             ],
@@ -1536,34 +2502,61 @@ class _HomeViewState extends State<_HomeView> {
     );
   }
 
-  Widget _libraryPoster(Map<String, dynamic> e, {bool progress = false}) {
-    final url = (e['url'] ?? '').toString();
-    final seconds = widget.resume[url] ?? 0;
-    final title = _MediaTitle(
-      name: (e['name'] ?? '').toString(),
-      url: url,
-      posterUrl: (e['poster'] ?? '').toString(),
-      providerId: (e['providerId'] ?? '').toString(),
-      providerName: (e['provider'] ?? '').toString(),
-    );
-    return _PosterCard(
-      title: title.name,
-      posterUrl: title.posterUrl,
-      episode: progress && seconds > 0 ? _duration(seconds.toDouble()) : '',
-      onTap: () => widget.onOpenTitle(title),
+  Widget _bookmarksHeader(List<String> statuses, String selected,
+      List<Map<String, dynamic>> entries) {
+    final labels = [
+      for (final status in statuses) status.isEmpty ? 'None' : status,
+    ];
+    final selectedFlags = [
+      for (final status in statuses) status == selected,
+    ];
+    final title = selected.isEmpty ? 'None' : selected;
+    return Row(
+      children: [
+        Expanded(
+          child: _MultiChipRow(
+            labels: labels,
+            selected: selectedFlags,
+            onToggle: (index) =>
+                setState(() => _bookmarkStatus = statuses[index]),
+          ),
+        ),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _showBookmarksExpanded(entries, title),
+          child: const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Icon(Icons.arrow_forward, color: _white, size: 24),
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _posterRail(List<Widget> cards) {
-    return SizedBox(
-      height: 186,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 5),
-        children: cards,
-      ),
+  Widget _libraryPoster(Map<String, dynamic> e, {bool progress = false}) {
+    final url = (e['url'] ?? '').toString();
+    final title = _MediaTitle.fromLibrary(e);
+    if (progress) {
+      final seconds = widget.resume[url] ?? 0;
+      final duration = widget.resumeDuration[url] ?? 0;
+      final fraction =
+          duration > 0 ? (seconds / duration).clamp(0.0, 1.0).toDouble() : 0.0;
+      return _PosterCard(
+        title: title.name,
+        posterUrl: title.posterUrl,
+        ringProgress: fraction,
+        onTap: () => widget.onPlayTitle(title),
+        onLongPressAt: (pos) => _showResumeMenu(e, pos),
+      );
+    }
+    return _PosterCard(
+      title: title.name,
+      posterUrl: title.posterUrl,
+      onTap: () => widget.onOpenTitle(title),
+      onLongPress: () => widget.onMetadata(title),
     );
   }
+
 }
 
 class _PosterPlaceholder extends StatelessWidget {
@@ -1621,7 +2614,9 @@ class _SearchView extends StatefulWidget {
     required this.showBack,
     required this.onBack,
     required this.initialQuery,
+    required this.storageKey,
     required this.onOpenTitle,
+    required this.onMetadata,
   });
 
   final List<_ProviderInfo> providers;
@@ -1629,7 +2624,9 @@ class _SearchView extends StatefulWidget {
   final bool showBack;
   final VoidCallback onBack;
   final String initialQuery;
+  final String storageKey;
   final void Function(_MediaTitle) onOpenTitle;
+  final void Function(_MediaTitle) onMetadata;
 
   @override
   State<_SearchView> createState() => _SearchViewState();
@@ -1638,10 +2635,11 @@ class _SearchView extends StatefulWidget {
 class _SearchViewState extends State<_SearchView> {
   final TextEditingController _controller = TextEditingController();
   final List<String> _history = [];
-  List<_MediaTitle> _results = [];
+  final Map<String, List<_MediaTitle>> _resultsByProvider = {};
   bool _busy = false;
   bool _searched = false;
   String? _error;
+  int _requestId = 0;
   late List<bool> _providersOn;
   final List<bool> _typesOn = [true, true, true, true];
   static const List<String> _typeLabels = [
@@ -1652,10 +2650,14 @@ class _SearchViewState extends State<_SearchView> {
   ];
   static const List<String> _typeValues = ['Movie', 'TV', 'Music', 'Live'];
 
+  String get _historyKey => 'native_media_search_history_${widget.storageKey}';
+
   @override
   void initState() {
     super.initState();
     _providersOn = List<bool>.filled(widget.providers.length, true);
+    _controller.addListener(_onQueryChanged);
+    unawaited(_loadHistory());
     if (widget.initialQuery.isNotEmpty) {
       _controller.text = widget.initialQuery;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1666,8 +2668,80 @@ class _SearchViewState extends State<_SearchView> {
 
   @override
   void dispose() {
+    _controller.removeListener(_onQueryChanged);
     _controller.dispose();
     super.dispose();
+  }
+
+  void _onQueryChanged() {
+    if (!mounted) return;
+    if (_controller.text.trim().isEmpty &&
+        (_searched || _resultsByProvider.isNotEmpty || _error != null)) {
+      _requestId++;
+      setState(() {
+        _searched = false;
+        _busy = false;
+        _error = null;
+        _resultsByProvider.clear();
+      });
+      return;
+    }
+    if (!_searched) setState(() {});
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_historyKey) ?? const <String>[];
+      if (!mounted) return;
+      setState(() {
+        _history
+          ..clear()
+          ..addAll(saved);
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_historyKey, _history);
+    } catch (_) {}
+  }
+
+  void _removeHistory(String query) {
+    setState(() => _history.remove(query));
+    unawaited(_saveHistory());
+  }
+
+  Future<void> _confirmClearHistory() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _boxItem,
+        title: const Text('Clear history', style: _titleStyle),
+        content: const Text(
+          'This will permanently delete History\nAre you sure?',
+          style: _bodyStyle,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: _grayText)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Clear',
+                style: TextStyle(
+                    color: _primary, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && mounted) {
+      setState(_history.clear);
+      unawaited(_saveHistory());
+    }
   }
 
   void _rerun() {
@@ -1684,41 +2758,64 @@ class _SearchViewState extends State<_SearchView> {
 
   Future<void> _search(String query) async {
     final q = query.trim();
-    if (q.isEmpty) return;
-    if (!_history.contains(q)) {
-      _history.insert(0, q);
-      if (_history.length > 10) _history.removeLast();
+    if (q.length <= 1) {
+      _requestId++;
+      setState(() {
+        _searched = false;
+        _busy = false;
+        _error = null;
+        _resultsByProvider.clear();
+      });
+      return;
     }
+    final id = ++_requestId;
+    _history.remove(q);
+    _history.insert(0, q);
+    if (_history.length > 50) _history.removeLast();
+    unawaited(_saveHistory());
     setState(() {
       _busy = true;
       _error = null;
-      _results = [];
+      _resultsByProvider.clear();
       _searched = true;
     });
-    final out = <_MediaTitle>[];
-    final errors = <String>[];
+    final localResults = <String, List<_MediaTitle>>{};
+    final localErrors = <String>[];
     for (var i = 0; i < widget.providers.length; i++) {
       if (i >= _providersOn.length || !_providersOn[i]) continue;
       final p = widget.providers[i];
       try {
         final res = await widget.call(
             {'op': 'search', 'provider': p.id, 'query': q});
-        out.addAll(_mapList(res['items']).map(_MediaTitle.fromMap));
+        if (!mounted || id != _requestId) return;
+        final items = _mapList(res['items'])
+            .map(_MediaTitle.fromMap)
+            .where(_typeAllowed)
+            .toList();
+        if (items.isNotEmpty) {
+          localResults[p.id] = items;
+          setState(() {
+            _resultsByProvider[p.id] = items;
+          });
+        }
       } catch (e) {
-        errors.add('${p.name}: ${e.toString().replaceFirst('Exception: ', '')}');
+        if (!mounted || id != _requestId) return;
+        localErrors
+            .add('${p.name}: ${e.toString().replaceFirst('Exception: ', '')}');
       }
     }
-    if (!mounted) return;
-    final filtered = out.where(_typeAllowed).toList();
+    if (!mounted || id != _requestId) return;
     setState(() {
       _busy = false;
-      _results = filtered;
-      if (filtered.isEmpty && errors.isNotEmpty) _error = errors.join('\n');
+      _error = localResults.isEmpty && localErrors.isNotEmpty
+          ? localErrors.join('\n')
+          : null;
     });
   }
 
   Future<void> _filterProviders() async {
-    final draft = List<bool>.from(_providersOn);
+    final draftProviders = List<bool>.from(_providersOn);
+    final draftTypes = List<bool>.from(_typesOn);
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _boxItem,
@@ -1728,70 +2825,68 @@ class _SearchViewState extends State<_SearchView> {
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) => SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 24, 20, 8),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text('Providers', style: _titleStyle),
-                ),
-              ),
-              for (var i = 0; i < widget.providers.length; i++)
-                InkWell(
-                  onTap: () => setSheetState(() => draft[i] = !draft[i]),
-                  child: Container(
-                    height: 48,
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: Row(
-                      children: [
-                        Icon(
-                          draft[i]
-                              ? Icons.check_circle
-                              : Icons.circle_outlined,
-                          color: draft[i] ? _primary : _text,
-                          size: 18,
-                        ),
-                        const SizedBox(width: 16),
-                        Text(widget.providers[i].name,
-                            style: const TextStyle(
-                                color: _text,
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold)),
-                      ],
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.72,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.only(top: 10),
+                    itemCount: widget.providers.length,
+                    itemBuilder: (context, i) => _CheckRow(
+                      label: widget.providers[i].name,
+                      selected: draftProviders[i],
+                      onTap: () => setSheetState(
+                          () => draftProviders[i] = !draftProviders[i]),
                     ),
                   ),
                 ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    _DarkButton(
-                      label: 'Cancel',
-                      onPressed: () => Navigator.pop(ctx),
-                    ),
-                    const SizedBox(width: 10),
-                    _PrimaryButton(
-                      label: 'Apply',
-                      icon: Icons.check,
-                      expand: false,
-                      onPressed: () {
-                        setState(() => _providersOn = draft);
-                        Navigator.pop(ctx);
-                        _rerun();
-                      },
-                    ),
-                  ],
+                Container(
+                  height: 60,
+                  color: _blackBg,
+                  alignment: Alignment.center,
+                  child: _MultiChipRow(
+                    labels: _typeLabels,
+                    selected: draftTypes,
+                    onToggle: (i) =>
+                        setSheetState(() => draftTypes[i] = !draftTypes[i]),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final providersChanged = !_sameFlags(_providersOn, draftProviders);
+    final typesChanged = !_sameFlags(_typesOn, draftTypes);
+    if (providersChanged || typesChanged) {
+      setState(() {
+        _providersOn = draftProviders;
+        for (var i = 0; i < draftTypes.length; i++) {
+          _typesOn[i] = draftTypes[i];
+        }
+      });
+      _rerun();
+    }
+  }
+
+  Future<void> _showProviderExpanded(
+      _ProviderInfo provider, List<_MediaTitle> items) async {
+    await _showExpandedRailSheet(
+      context,
+      title: provider.name,
+      items: items,
+      onOpen: widget.onOpenTitle,
+      onPlay: widget.onOpenTitle,
+      onMetadata: widget.onMetadata,
+    );
   }
 
   @override
@@ -1802,8 +2897,7 @@ class _SearchViewState extends State<_SearchView> {
         children: [
           Row(
             children: [
-              if (widget.showBack)
-                _BackIconButton(onTap: widget.onBack),
+              if (widget.showBack) _BackIconButton(onTap: widget.onBack),
               IconButton(
                 icon: const Icon(Icons.mic_none, color: _text, size: 25),
                 onPressed: () {
@@ -1839,16 +2933,20 @@ class _SearchViewState extends State<_SearchView> {
   }
 
   Widget _body() {
-    if (_busy) {
-      return const ColoredBox(color: _blackBg, child: Center(child: CircularProgressIndicator(color: _white)));
-    }
-    if (_error != null) {
+    if (_error != null && _resultsByProvider.isEmpty) {
       return ColoredBox(
         color: _blackBg,
-        child: _ErrorView(message: _error!, onRetry: () => _search(_controller.text)),
+        child: _ErrorView(
+            message: _error!, onRetry: () => _search(_controller.text)),
       );
     }
+    if (_busy && _resultsByProvider.isEmpty) {
+      return const ColoredBox(color: _blackBg);
+    }
     if (!_searched) {
+      if (_controller.text.trim().isNotEmpty) {
+        return const ColoredBox(color: _blackBg);
+      }
       if (_history.isEmpty) {
         return const ColoredBox(color: _blackBg);
       }
@@ -1857,52 +2955,59 @@ class _SearchViewState extends State<_SearchView> {
         child: ListView(
           children: [
             for (final q in _history)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: GestureDetector(
-                        onTap: () {
-                          _controller.text = q;
-                          _search(q);
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.all(10),
-                          child: Text(q,
-                              style: const TextStyle(color: _text, fontSize: 18)),
-                        ),
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: () {
+                        _controller.text = q;
+                        _controller.selection = TextSelection.collapsed(
+                            offset: _controller.text.length);
+                        _search(q);
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Text(q,
+                            style: const TextStyle(
+                                color: _text, fontSize: 18)),
                       ),
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.close, color: _white, size: 20),
-                      onPressed: () => setState(() => _history.remove(q)),
-                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: _white, size: 24),
+                    onPressed: () => _removeHistory(q),
+                  ),
+                ],
+              ),
+            InkWell(
+              onTap: _confirmClearHistory,
+              child: Container(
+                height: 50,
+                color: _iconGray,
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.delete_sweep_outlined, color: _text, size: 20),
+                    SizedBox(width: 8),
+                    Text('Clear history',
+                        style: TextStyle(
+                            color: _text,
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold)),
                   ],
                 ),
               ),
-            if (_history.isNotEmpty)
-              InkWell(
-                onTap: () => setState(() => _history.clear()),
-                child: Container(
-                  height: 50,
-                  color: _iconGray,
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.delete_sweep_outlined, color: _text, size: 20),
-                      SizedBox(width: 8),
-                      Text('Clear history',
-                          style: TextStyle(color: _text, fontSize: 14, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                ),
-              ),
+            ),
           ],
         ),
       );
     }
-    if (_results.isEmpty) {
+    final activeProviders = [
+      for (final p in widget.providers)
+        if (_resultsByProvider[p.id]?.isNotEmpty == true) p,
+    ];
+    if (activeProviders.isEmpty) {
+      if (_busy) return const ColoredBox(color: _blackBg);
       return const ColoredBox(
         color: _blackBg,
         child: Center(child: Text('No results', style: _mutedStyle)),
@@ -1910,29 +3015,34 @@ class _SearchViewState extends State<_SearchView> {
     }
     return ColoredBox(
       color: _blackBg,
-      child: GridView.builder(
-        padding: const EdgeInsets.fromLTRB(8, 5, 8, 8),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3,
-          crossAxisSpacing: 4,
-          mainAxisSpacing: 4,
-          mainAxisExtent: 236,
-        ),
-        itemCount: _results.length,
-        itemBuilder: (context, i) {
-          final t = _results[i];
-          return _PosterCard(
-            title: t.name,
-            posterUrl: t.posterUrl,
-            episode: t.episode,
-            rating: t.score,
-            quality: t.quality,
-            isDub: t.isDub,
-            isSub: t.isSub,
-            titleBelow: true,
-            width: _posterW,
-            height: _posterH,
-            onTap: () => widget.onOpenTitle(t),
+      child: ListView.builder(
+        padding: EdgeInsets.zero,
+        itemCount: activeProviders.length,
+        itemBuilder: (context, index) {
+          final p = activeProviders[index];
+          final items = _resultsByProvider[p.id]!;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _RailHeader(
+                title: p.name,
+                onTap: () => _showProviderExpanded(p, items),
+              ),
+              _posterRail([
+                for (final t in items)
+                  _PosterCard(
+                    title: t.name,
+                    posterUrl: t.posterUrl,
+                    episode: t.episode,
+                    rating: t.score,
+                    quality: t.quality,
+                    isDub: t.isDub,
+                    isSub: t.isSub,
+                    onTap: () => widget.onOpenTitle(t),
+                    onLongPress: () => widget.onMetadata(t),
+                  ),
+              ]),
+            ],
           );
         },
       ),
@@ -1945,21 +3055,19 @@ class _SearchViewState extends State<_SearchView> {
 class _LibraryView extends StatefulWidget {
   const _LibraryView({
     required this.favorites,
-    required this.resume,
     required this.status,
     required this.showBack,
     required this.onBack,
     required this.onOpenTitle,
-    required this.onRemove,
+    required this.onMetadata,
   });
 
   final List<Map<String, dynamic>> favorites;
-  final Map<String, int> resume;
   final Map<String, String> status;
   final bool showBack;
   final VoidCallback onBack;
   final void Function(_MediaTitle) onOpenTitle;
-  final void Function(Map<String, dynamic>) onRemove;
+  final void Function(_MediaTitle) onMetadata;
 
   @override
   State<_LibraryView> createState() => _LibraryViewState();
@@ -2080,21 +3188,13 @@ class _LibraryViewState extends State<_LibraryView>
       itemBuilder: (context, i) {
         final e = entries[i];
         final url = (e['url'] ?? '').toString();
-        final seconds = widget.resume[url] ?? 0;
-        final title = _MediaTitle(
-          name: (e['name'] ?? '').toString(),
-          url: url,
-          posterUrl: (e['poster'] ?? '').toString(),
-          providerId: (e['providerId'] ?? '').toString(),
-          providerName: (e['provider'] ?? '').toString(),
-        );
+        final title = _MediaTitle.fromLibrary(e);
         return _PosterCard(
           title: title.name,
           posterUrl: title.posterUrl,
-          episode: seconds > 0 ? _duration(seconds.toDouble()) : '',
           titleBelow: true,
           onTap: () => widget.onOpenTitle(title),
-          onLongPress: () => widget.onRemove(e),
+          onLongPress: () => widget.onMetadata(title),
         );
       },
     );
@@ -2282,7 +3382,8 @@ class _NativeTitleScreen extends StatefulWidget {
   final int initialResume;
   final void Function(_MediaTitle) onToggleFavorite;
   final void Function(String url, String status) onStatusChanged;
-  final void Function(String url, int seconds) onResumeChanged;
+  final void Function(String url, int seconds, int durationSeconds)
+      onResumeChanged;
   final void Function(String query) onSearch;
   final bool autoPlay;
 
@@ -2427,7 +3528,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
           }
           return resolved;
         },
-        onProgress: (s) => widget.onResumeChanged(widget.title.url, s),
+        onProgress: (s, d) => widget.onResumeChanged(widget.title.url, s, d),
       ),
     ));
   }
@@ -2504,10 +3605,10 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                 backgroundColor: _grayBg,
                 elevation: 0,
                 icon: Icon(Icons.bookmark,
-                    color: _status.isEmpty ? _text : _primary, size: 20),
-                label: Text(_status.isEmpty ? 'Set watch status' : _status,
+                    color: _status.isEmpty ? _white : _primary, size: 20),
+                label: Text(_status.isEmpty ? 'None' : _status,
                     style: TextStyle(
-                        color: _status.isEmpty ? _text : _primary,
+                        color: _status.isEmpty ? _white : _primary,
                         fontWeight: FontWeight.bold)),
               ),
             ),

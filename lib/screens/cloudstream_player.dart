@@ -686,7 +686,7 @@ class CloudStreamPlayerScreen extends StatefulWidget {
   final int initialEpisode;
   final Future<PlayerLink?> Function(int index)? resolveEpisode;
   final int startAt;
-  final void Function(int seconds)? onProgress;
+  final void Function(int seconds, int durationSeconds)? onProgress;
   final void Function(int index)? onEpisodeChanged;
 
   @override
@@ -825,7 +825,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     final seconds = c.value.position.inSeconds;
     if (seconds > 0 && seconds != _lastSavedSecond) {
       _lastSavedSecond = seconds;
-      widget.onProgress?.call(seconds);
+      widget.onProgress?.call(seconds, c.value.duration.inSeconds);
     }
   }
 
