@@ -224,6 +224,12 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   String? _providerError;
   bool _initialRequestHandled = false;
 
+  // Which providers are enabled for search, and which one is active: one
+  // saved state shown by both the provider picker and the search filter.
+  final List<bool> _providersOn = [];
+  String _savedProviderId = '';
+  final Set<String> _providersOff = <String>{};
+
   // Library, persisted under the extension's own key.
   final List<Map<String, dynamic>> _favorites = [];
   final Map<String, int> _resume = {};
@@ -240,6 +246,11 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             'resume': _resume,
             'resumeDuration': _resumeDuration,
             'status': _status,
+            'providerId': _providers.isEmpty ? _savedProviderId : _providers[_provider].id,
+            'providersOff': <String>[
+              for (var i = 0; i < _providers.length; i++)
+                if (i >= _providersOn.length || !_providersOn[i]) _providers[i].id,
+            ],
           }));
     } catch (_) {}
   }
@@ -255,8 +266,16 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       final resume = decoded['resume'];
       final resumeDuration = decoded['resumeDuration'];
       final status = decoded['status'];
+      final providerId = decoded['providerId'];
+      final providersOff = decoded['providersOff'];
       if (!mounted) return;
       setState(() {
+        if (providerId is String) _savedProviderId = providerId;
+        if (providersOff is List) {
+          _providersOff
+            ..clear()
+            ..addAll([for (final id in providersOff) id.toString()]);
+        }
         _favorites
           ..clear()
           ..addAll(favorites);
@@ -321,7 +340,14 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         _providers
           ..clear()
           ..addAll(list.map(_ProviderInfo.fromMap));
-        _provider = 0;
+        final saved = _providers.indexWhere((p) => p.id == _savedProviderId);
+        _provider = saved < 0 ? 0 : saved;
+        _providersOn
+          ..clear()
+          ..addAll([
+            for (final provider in _providers)
+              !_providersOff.contains(provider.id)
+          ]);
         _loadingProviders = false;
       });
       _maybeOpenInitialRequest();
@@ -509,14 +535,15 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
 
   Future<void> _pickProvider() async {
     if (_providers.isEmpty) return;
-    final picked = await showModalBottomSheet<int>(
+    await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _boxItem,
       isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (ctx) => SafeArea(
+      builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setSheetState) => SafeArea(
         top: false,
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -537,7 +564,10 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
                   shrinkWrap: true,
                   itemCount: _providers.length,
                   itemBuilder: (context, i) => InkWell(
-                    onTap: () => Navigator.pop(ctx, i),
+                    onTap: () {
+                      _setProvider(i);
+                      Navigator.pop(ctx);
+                    },
                     child: Container(
                       height: 54,
                       padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -554,6 +584,19 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
                           ),
                           if (i == _provider)
                             const Icon(Icons.check, color: _primary, size: 22),
+                          IconButton(
+                            onPressed: () {
+                              _toggleProvider(i);
+                              setSheetState(() {});
+                            },
+                            icon: Icon(
+                              i < _providersOn.length && _providersOn[i]
+                                  ? Icons.visibility_outlined
+                                  : Icons.visibility_off_outlined,
+                              color: _grayText,
+                              size: 20,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -565,10 +608,19 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
           ),
         ),
       ),
+      ),
     );
-    if (picked != null && picked != _provider && mounted) {
-      setState(() => _provider = picked);
-    }
+    await _saveLibrary();
+  }
+
+  void _setProvider(int index) {
+    if (index < 0 || index >= _providers.length) return;
+    setState(() => _provider = index);
+  }
+
+  void _toggleProvider(int index) {
+    if (index < 0 || index >= _providersOn.length) return;
+    setState(() => _providersOn[index] = !_providersOn[index]);
   }
 
   @override
@@ -620,6 +672,9 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             storageKey: widget.manifest.id,
             onOpenTitle: (t) => _openTitle(t),
             onMetadata: _showMetadataSheet,
+            providersOn: _providersOn,
+            onToggleProvider: _toggleProvider,
+            onProvidersChanged: _saveLibrary,
           ),
           _LibraryView(
             favorites: _favorites,
@@ -2584,6 +2639,9 @@ class _SearchView extends StatefulWidget {
     required this.storageKey,
     required this.onOpenTitle,
     required this.onMetadata,
+    required this.providersOn,
+    required this.onToggleProvider,
+    required this.onProvidersChanged,
   });
 
   final List<_ProviderInfo> providers;
@@ -2594,6 +2652,11 @@ class _SearchView extends StatefulWidget {
   final String storageKey;
   final void Function(_MediaTitle) onOpenTitle;
   final void Function(_MediaTitle) onMetadata;
+
+  /// The saved provider state, shared with the provider picker.
+  final List<bool> providersOn;
+  final void Function(int) onToggleProvider;
+  final VoidCallback onProvidersChanged;
 
   @override
   State<_SearchView> createState() => _SearchViewState();
@@ -2607,7 +2670,6 @@ class _SearchViewState extends State<_SearchView> {
   bool _searched = false;
   String? _error;
   int _requestId = 0;
-  late List<bool> _providersOn;
   final List<bool> _typesOn = [true, true, true, true];
   static const List<String> _typeLabels = [
     'Movies',
@@ -2622,7 +2684,6 @@ class _SearchViewState extends State<_SearchView> {
   @override
   void initState() {
     super.initState();
-    _providersOn = List<bool>.filled(widget.providers.length, true);
     _controller.addListener(_onQueryChanged);
     unawaited(_loadHistory());
     if (widget.initialQuery.isNotEmpty) {
@@ -2749,7 +2810,7 @@ class _SearchViewState extends State<_SearchView> {
     final localResults = <String, List<_MediaTitle>>{};
     final localErrors = <String>[];
     for (var i = 0; i < widget.providers.length; i++) {
-      if (i >= _providersOn.length || !_providersOn[i]) continue;
+      if (i >= widget.providersOn.length || !widget.providersOn[i]) continue;
       final p = widget.providers[i];
       try {
         final res = await widget.call(
@@ -2781,7 +2842,7 @@ class _SearchViewState extends State<_SearchView> {
   }
 
   Future<void> _filterProviders() async {
-    final draftProviders = List<bool>.from(_providersOn);
+    final draftProviders = List<bool>.from(widget.providersOn);
     final draftTypes = List<bool>.from(_typesOn);
     await showModalBottomSheet<void>(
       context: context,
@@ -2831,17 +2892,25 @@ class _SearchViewState extends State<_SearchView> {
       ),
     );
     if (!mounted) return;
-    final providersChanged = !_sameFlags(_providersOn, draftProviders);
+    final providersChanged = !_sameFlags(widget.providersOn, draftProviders);
     final typesChanged = !_sameFlags(_typesOn, draftTypes);
-    if (providersChanged || typesChanged) {
+    if (providersChanged) {
+      for (var i = 0; i < draftProviders.length; i++) {
+        if (i < widget.providersOn.length &&
+            draftProviders[i] != widget.providersOn[i]) {
+          widget.onToggleProvider(i);
+        }
+      }
+      widget.onProvidersChanged();
+    }
+    if (typesChanged) {
       setState(() {
-        _providersOn = draftProviders;
         for (var i = 0; i < draftTypes.length; i++) {
           _typesOn[i] = draftTypes[i];
         }
       });
-      _rerun();
     }
+    if (providersChanged || typesChanged) _rerun();
   }
 
   Future<void> _showProviderExpanded(
