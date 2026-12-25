@@ -1193,7 +1193,6 @@ class _MetadataSheet extends StatefulWidget {
   });
 
   final _MediaTitle title;
-  final String extensionId;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>) call;
   final bool initialFavorite;
   final String initialStatus;
@@ -3331,6 +3330,7 @@ class _NativeTitleScreen extends StatefulWidget {
   });
 
   final _MediaTitle title;
+  final String extensionId;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>) call;
   final bool initialSaved;
   final String initialStatus;
@@ -3534,7 +3534,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                           score: t.score,
                         ).toLink();
                         await Clipboard.setData(ClipboardData(text: link));
-                        if (!mounted) return;
+                        if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(content: Text('Link copied')),
                         );
