@@ -207,21 +207,26 @@ class _StreamsAppState extends State<StreamsApp> {
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      HomeScreen(
-        library: _library,
-        history: _history,
-        onOpen: _open,
-      ),
-      SearchScreen(onOpen: _open),
-      LibraryScreen(
-        library: _library,
-        onOpen: _open,
-      ),
-    ];
+    // All three pages stay alive (CloudStream keeps its nav fragments in the
+    // graph): switching tabs only changes which one is shown, so a page is
+    // never disposed and rebuilt mid-way, and search text survives.
     return Scaffold(
       backgroundColor: csGrayBackground,
-      body: pages[_page],
+      body: IndexedStack(
+        index: _page,
+        children: [
+          HomeScreen(
+            library: _library,
+            history: _history,
+            onOpen: _open,
+          ),
+          SearchScreen(onOpen: _open),
+          LibraryScreen(
+            library: _library,
+            onOpen: _open,
+          ),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         backgroundColor: csGrayBackground,
         indicatorColor: csPrimary,
@@ -417,6 +422,14 @@ class _SearchScreenState extends State<SearchScreen> {
     super.dispose();
   }
 
+  /// Runs the search again with the current type filter, keeping the chips
+  /// working after results have already arrived.
+  void _rerun() {
+    final q = _query.text.trim();
+    if (q.isEmpty) return;
+    _search(q);
+  }
+
   Future<void> _search(String query) async {
     final q = query.trim();
     if (q.isEmpty) return;
@@ -467,14 +480,20 @@ class _SearchScreenState extends State<SearchScreen> {
             CsSearchBar(
               controller: _query,
               onSubmit: _search,
-              onFilter: () => setState(() => _type = (_type + 1) % _types.length),
+              onFilter: () {
+                setState(() => _type = (_type + 1) % _types.length);
+                _rerun();
+              },
               hint: 'Search movies, shows, channels…',
             ),
 
             CsChipRow(
               labels: _types,
               selected: _type,
-              onSelect: (i) => setState(() => _type = i),
+              onSelect: (i) {
+                setState(() => _type = i);
+                _rerun();
+              },
             ),
             const SizedBox(height: 5),
             Expanded(child: _body()),

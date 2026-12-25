@@ -538,16 +538,29 @@ class ExtensionHostApi {
 
   /// A network image as a widget (the interpreter cannot build
   /// Image.network itself), with a placeholder while it loads and an icon
-  /// when it fails. Only https URLs with a host are accepted.
+  /// when it fails. Only https URLs with a host are accepted; an empty url
+  /// is just the placeholder, so a missing poster never fails a build.
   Widget poster(String url,
       {double? width, double? height, double radius = 0}) {
     grants.require(ExtensionPermission.network);
-    final uri = Uri.tryParse(url.trim());
+    final clean = url.trim();
+    final uri = clean.isEmpty ? null : Uri.tryParse(clean);
     if (uri == null ||
         uri.scheme != 'https' ||
         uri.host.isEmpty ||
         uri.fragment.isNotEmpty) {
-      throw ArgumentError('only https:// URLs are allowed');
+      if (clean.isNotEmpty) {
+        throw ArgumentError('only https:// URLs are allowed');
+      }
+      return SizedBox(
+        width: width,
+        height: height,
+        child: const ColoredBox(
+          color: Color(0xFF161616),
+          child: Center(
+              child: Icon(Icons.movie_outlined, color: Color(0xFF9BA0A4))),
+        ),
+      );
     }
     final image = Image.network(
       uri.toString(),

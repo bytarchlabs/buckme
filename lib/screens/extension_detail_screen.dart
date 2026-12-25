@@ -4,12 +4,18 @@
 // installed extensions list, so the same facts are shown in the same order
 // wherever the user lands. Actions live in the page: install/update, open,
 // and (for installed extensions) enable/disable and uninstall.
+//
+// The update action is the page's own: when the page opens on an installed
+// extension it looks the extension up in the registry listings, and offers
+// Update (with the new version) when a newer release exists. Updating
+// downloads that release and installs it here, without leaving the page.
 
 import 'package:flutter/material.dart';
 
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/extensions/registry.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
@@ -32,12 +38,15 @@ class ExtensionDetailScreen extends StatefulWidget {
   /// The version on this phone, or null when not installed.
   final String? installedVersion;
 
-  /// True when the listing is newer than the installed version.
+  /// True when the caller already knows the listing is newer.
   final bool updateAvailable;
 
   final bool official;
   final int? rating;
   final bool installing;
+
+  /// Installs the listing this page was opened from (marketplace). When the
+  /// page finds an update itself, it does not use this.
   final VoidCallback? onInstall;
   final VoidCallback? onOpen;
 
@@ -49,9 +58,54 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
   late bool _enabled = _lookupEnabled();
   late String? _installedVersion = widget.installedVersion;
 
+  // The update this page found in the registry listings, if any.
+  RegistryListing? _update;
+  bool _checkingUpdate = true;
+  bool _updating = false;
+
   bool _lookupEnabled() {
     final ext = ExtensionManager.instance.byId(widget.manifest.id);
     return ext?.enabled ?? false;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _checkForUpdate();
+  }
+
+  /// Looks the extension up in the registry listings and keeps the newest
+  /// release that is newer than what is installed. Silent on failure: no
+  /// listings just means no Update button.
+  Future<void> _checkForUpdate() async {
+    try {
+      final (listings, _) =
+          await ExtensionRegistry.instance.fetchListings();
+      final installed = ExtensionManager.instance.byId(widget.manifest.id);
+      final mine = listings
+          .where((l) => l.manifest.id == widget.manifest.id)
+          .toList()
+        ..sort((a, b) => ExtensionRegistry.compareVersions(
+            b.manifest.version, a.manifest.version));
+      RegistryListing? newest;
+      if (mine.isNotEmpty) {
+        newest = mine.first;
+        if (installed != null &&
+            ExtensionRegistry.compareVersions(
+                    newest.manifest.version, installed.manifest.version) <=
+                0) {
+          newest = null;
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _update = newest;
+        _checkingUpdate = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _checkingUpdate = false);
+    }
   }
 
   /// Keeps the page in step with the manager after an action here.
@@ -61,6 +115,32 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
       _enabled = ext?.enabled ?? false;
       _installedVersion = ext?.manifest.version;
     });
+  }
+
+  Future<void> _updateNow() async {
+    final listing = _update;
+    if (listing == null || _updating) return;
+    setState(() => _updating = true);
+    try {
+      final sources =
+          await ExtensionRegistry.instance.downloadBundle(listing);
+      final error = await ExtensionManager.instance.install(sources: sources);
+      if (!mounted) return;
+      if (error != null) {
+        AppToast.warning(context, error);
+        return;
+      }
+      AppToast.success(context,
+          '${listing.manifest.name} ${listing.manifest.version} installed');
+      setState(() => _update = null);
+      _refresh();
+    } catch (_) {
+      if (mounted) {
+        AppToast.warning(context, 'Could not download that extension');
+      }
+    } finally {
+      if (mounted) setState(() => _updating = false);
+    }
   }
 
   Future<void> _toggle() async {
@@ -198,8 +278,11 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
             _section('About'),
             _aboutRow('id', manifest.id),
             _aboutRow('Version', manifest.version),
-            if (_installedVersion != null && _installedVersion != manifest.version)
+            if (_installedVersion != null &&
+                _installedVersion != manifest.version)
               _aboutRow('Installed', _installedVersion!),
+            if (_update != null)
+              _aboutRow('New release', _update!.manifest.version),
             _aboutRow('Publisher', manifest.publisher),
             _aboutRow('API', 'v${manifest.apiVersion}'),
             const SizedBox(height: 20),
@@ -211,6 +294,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
   }
 
   Widget _header(ExtensionManifest manifest, bool isInstalled) {
+    final hasUpdate = _update != null || widget.updateAvailable;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -265,10 +349,8 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
                       style: const TextStyle(
                           color: AppTheme.textMuted, fontSize: 11.5)),
                   if (isInstalled)
-                    _chip(
-                      widget.updateAvailable ? 'Update available' : 'Installed',
-                      AppTheme.savings,
-                    ),
+                    _chip(hasUpdate ? 'Update available' : 'Installed',
+                        AppTheme.savings),
                   if (isInstalled && !_enabled)
                     _chip('Disabled', AppTheme.warning),
                 ],
@@ -282,13 +364,26 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
 
   List<Widget> _actions(bool isInstalled) {
     final widgets = <Widget>[];
-    if (widget.updateAvailable) {
+    // An update found here wins over the caller's snapshot.
+    final update = _update;
+    if (update != null) {
+      widgets.add(FilledButton.icon(
+        onPressed: _updating ? null : _updateNow,
+        style: FilledButton.styleFrom(backgroundColor: AppTheme.savings),
+        icon: const Icon(Icons.system_update_alt_rounded, size: 17),
+        label: Text(_updating
+            ? 'Updating…'
+            : 'Update to ${update.manifest.version}'),
+      ));
+      widgets.add(const SizedBox(height: 8));
+    } else if (widget.updateAvailable && widget.onInstall != null) {
       widgets.add(FilledButton.icon(
         onPressed: widget.installing ? null : widget.onInstall,
         style: FilledButton.styleFrom(backgroundColor: AppTheme.savings),
         icon: const Icon(Icons.system_update_alt_rounded, size: 17),
         label: Text(widget.installing ? 'Updating…' : 'Update'),
       ));
+      widgets.add(const SizedBox(height: 8));
     } else if (!isInstalled) {
       widgets.add(FilledButton.icon(
         onPressed: widget.installing ? null : widget.onInstall,
@@ -296,7 +391,8 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
         icon: const Icon(Icons.download_rounded, size: 17),
         label: Text(widget.installing ? 'Installing…' : 'Install'),
       ));
-    } else {
+    }
+    if (isInstalled) {
       widgets.add(FilledButton.icon(
         onPressed: _enabled ? widget.onOpen : null,
         style: FilledButton.styleFrom(backgroundColor: AppTheme.primary),
@@ -319,6 +415,24 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
         style: OutlinedButton.styleFrom(foregroundColor: Colors.redAccent),
         icon: const Icon(Icons.delete_outline_rounded, size: 17),
         label: const Text('Uninstall'),
+      ));
+    }
+    // A quiet note while the check runs or when it found nothing.
+    if (isInstalled && _checkingUpdate && update == null) {
+      widgets.add(const Padding(
+        padding: EdgeInsets.only(top: 10),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 12,
+              height: 12,
+              child: CircularProgressIndicator(strokeWidth: 1.5),
+            ),
+            SizedBox(width: 8),
+            Text('Checking for updates…',
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 11)),
+          ],
+        ),
       ));
     }
     return widgets;
