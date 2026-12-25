@@ -1821,13 +1821,11 @@ class _PrimaryButton extends StatelessWidget {
     required this.label,
     this.icon,
     this.onPressed,
-    this.expand = true,
   });
 
   final String label;
   final IconData? icon;
   final VoidCallback? onPressed;
-  final bool expand;
 
   @override
   Widget build(BuildContext context) {
@@ -1848,7 +1846,6 @@ class _PrimaryButton extends StatelessWidget {
         ),
       ),
     );
-    if (!expand) return button;
     return SizedBox(width: double.infinity, child: button);
   }
 }
@@ -1996,64 +1993,6 @@ class _LoadingView extends StatelessWidget {
   }
 }
 
-void _showStatusSheet(
-    BuildContext context, String current, void Function(String) onPick) {
-  const options = ['None', ..._watchTypes];
-  showModalBottomSheet<void>(
-    context: context,
-    backgroundColor: _boxItem,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-    ),
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 24, 20, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text('Set watch status', style: _titleStyle),
-            ),
-          ),
-          for (final option in options)
-            InkWell(
-              onTap: () {
-                Navigator.pop(ctx);
-                onPick(option == 'None' ? '' : option);
-              },
-              child: Container(
-                height: 48,
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                child: Row(
-                  children: [
-                    Icon(
-                      option == 'None'
-                          ? Icons.bookmark_border
-                          : (current == option
-                              ? Icons.check_circle
-                              : Icons.circle_outlined),
-                      size: 18,
-                      color: current == option && option != 'None'
-                          ? _primary
-                          : _text,
-                    ),
-                    const SizedBox(width: 16),
-                    Text(option,
-                        style: TextStyle(
-                            color: _text,
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold)),
-                  ],
-                ),
-              ),
-            ),
-          const SizedBox(height: 12),
-        ],
-      ),
-    ),
-  );
-}
 
 // ---- home ----
 
@@ -3187,7 +3126,6 @@ class _LibraryViewState extends State<_LibraryView>
       itemCount: entries.length,
       itemBuilder: (context, i) {
         final e = entries[i];
-        final url = (e['url'] ?? '').toString();
         final title = _MediaTitle.fromLibrary(e);
         return _PosterCard(
           title: title.name,
