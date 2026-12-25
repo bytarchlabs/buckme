@@ -1057,15 +1057,18 @@ class EclipsiaProvider extends Provider {
     String name = 'Eclipsia',
     List<ESource>? sources,
     String? description,
+    String? siteUrl,
   })  : _id = id,
         _name = name,
         _sources = sources ?? kESources,
-        _description = description;
+        _description = description,
+        _siteUrl = siteUrl;
 
   final String _id;
   final String _name;
   final List<ESource> _sources;
   final String? _description;
+  final String? _siteUrl;
 
   /// The Eclipsia sources, tried in this order.
   List<ESource> get sources => _sources;
@@ -1078,10 +1081,17 @@ class EclipsiaProvider extends Provider {
 
   @override
   String get description =>
-      _description ?? 'Movie and TV streams from ${_sources.length} sources';
+      _description ??
+      (_sources.length == 1
+          ? 'Streams from ${_sources.first.name}'
+          : 'Movie and TV streams from ${_sources.length} sources');
 
   @override
-  String get siteUrl => 'https://eclipsia.dpdns.org';
+  String get siteUrl =>
+      _siteUrl ??
+      (_sources.length == 1
+          ? _sources.first.siteUrl
+          : 'https://eclipsia.dpdns.org');
 
   MediaTitle _titleOf(ETmdbTitle t) => MediaTitle(
         name: t.year.isEmpty ? t.name : '${t.name} (${t.year})',
@@ -1230,12 +1240,25 @@ final List<Provider> kProviders = [
   InvidiousProvider(),
   TwitchProvider(),
   EclipsiaProvider(),
-  EclipsiaProvider(id: 'eclipsia_mdb', name: 'EclipsiaMDb'),
-  EclipsiaProvider(id: 'eclipsia_kitsu', name: 'EclipsiaKitsu'),
-  EclipsiaProvider(id: 'eclipsia_anilist', name: 'EclipsiaAnilist'),
+  EclipsiaProvider(
+      id: 'eclipsia_mdb',
+      name: 'EclipsiaMDb',
+      description: 'TMDB catalog with every Eclipsia source',
+      siteUrl: 'https://www.themoviedb.org'),
+  EclipsiaProvider(
+      id: 'eclipsia_kitsu',
+      name: 'EclipsiaKitsu',
+      description: 'Kitsu catalog with every Eclipsia source',
+      siteUrl: 'https://kitsu.app'),
+  EclipsiaProvider(
+      id: 'eclipsia_anilist',
+      name: 'EclipsiaAnilist',
+      description: 'AniList catalog with every Eclipsia source',
+      siteUrl: 'https://anilist.co'),
   EclipsiaProvider(
     id: 'eclipsia_bdix',
     name: 'EclipsiaBDIX',
+    description: 'Bangladesh-only sources',
     sources: <ESource>[
       for (final source in kESources)
         if (source.id.startsWith('bdix-')) source,
@@ -1250,12 +1273,22 @@ final List<Provider> kProviders = [
     ],
   ),
   EclipsiaProvider(
-      id: 'netflix', name: 'Netflix', sources: _netmirrorSources),
+      id: 'netflix',
+      name: 'Netflix',
+      description: 'Netflix catalog and streams through NetMirror',
+      siteUrl: 'https://www.netflix.com',
+      sources: _netmirrorSources),
   EclipsiaProvider(
-      id: 'prime_video', name: 'Prime Video', sources: _netmirrorSources),
+      id: 'prime_video',
+      name: 'Prime Video',
+      description: 'Prime Video catalog and streams through NetMirror',
+      siteUrl: 'https://www.primevideo.com',
+      sources: _netmirrorSources),
   EclipsiaProvider(
       id: 'disney_hotstar',
       name: 'Disney+ Hotstar',
+      description: 'Disney+ Hotstar catalog and streams through NetMirror',
+      siteUrl: 'https://www.hotstar.com',
       sources: _netmirrorSources),
   LivesportsProvider(),
 ];
