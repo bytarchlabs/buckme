@@ -511,45 +511,57 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     final picked = await showModalBottomSheet<int>(
       context: context,
       backgroundColor: _boxItem,
+      isScrollControlled: true,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(20, 24, 20, 10),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: Text('Select provider', style: _titleStyle),
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.72,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 24, 20, 10),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('Select provider', style: _titleStyle),
+                ),
               ),
-            ),
-            for (var i = 0; i < _providers.length; i++)
-              InkWell(
-                onTap: () => Navigator.pop(ctx, i),
-                child: Container(
-                  height: 54,
-                  padding: const EdgeInsets.symmetric(horizontal: 24),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Text(_providers[i].name,
-                            style: TextStyle(
-                                color: _text,
-                                fontSize: 16,
-                                fontWeight: i == _provider
-                                    ? FontWeight.bold
-                                    : FontWeight.w500)),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: _providers.length,
+                  itemBuilder: (context, i) => InkWell(
+                    onTap: () => Navigator.pop(ctx, i),
+                    child: Container(
+                      height: 54,
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(_providers[i].name,
+                                style: TextStyle(
+                                    color: _text,
+                                    fontSize: 16,
+                                    fontWeight: i == _provider
+                                        ? FontWeight.bold
+                                        : FontWeight.w500)),
+                          ),
+                          if (i == _provider)
+                            const Icon(Icons.check, color: _primary, size: 22),
+                        ],
                       ),
-                      if (i == _provider)
-                        const Icon(Icons.check, color: _primary, size: 22),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            const SizedBox(height: 16),
-          ],
+              const SizedBox(height: 16),
+            ],
+          ),
         ),
       ),
     );
