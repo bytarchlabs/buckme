@@ -1238,6 +1238,14 @@ class EclipsiaProvider extends Provider {
         subtitles.addAll(stream.subtitles);
       }
       ePushSources(found, subtitles: subtitles, tag: entry.data);
+      // CloudStream's AUTO_SKIP_PRIORITY: once a link at this priority is
+      // loaded, stop loading the remaining sources.
+      var bestQuality = 0;
+      for (final stream in found) {
+        final quality = eQualityOf(stream.quality);
+        if (quality > bestQuality) bestQuality = quality;
+      }
+      if (bestQuality >= 1080) break;
     }
     final ordered = eSortStreams(eDedupe(all));
     if (ordered.isEmpty) return null;
