@@ -1005,6 +1005,262 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
       );
     });
   });
+  group('batch 5 extractors', () {
+    test('PlayLt posts the user and file ids', () async {
+      final ex = PlayLtExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://play.playlt.xyz/e/abc') {
+            return ExtractorResponse.ok(
+              '<script>var idUser = "U1";\nvar idfile = "F1";</script>',
+              url: request.url,
+            );
+          }
+          expect(request.url, 'https://api-plhq.playlt.xyz/apiv5/U1/F1');
+          expect(
+            request.body,
+            'referrer=https%3A%2F%2Fref.test%2F&typeend=html',
+          );
+          expect(request.headers['Origin'], 'https://play.playlt.xyz');
+          return ExtractorResponse.ok(
+            '{"data":"https://cdn.test/pl.m3u8"}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl(
+        'https://play.playlt.xyz/e/abc',
+        referer: 'https://ref.test/',
+      );
+      expect(links.single.url, 'https://cdn.test/pl.m3u8');
+      expect(links.single.referer, 'https://play.playlt.xyz/e/abc');
+    });
+
+    test('Playmate posts the code', () async {
+      final ex = PlaymateExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://playmate.to/api/s');
+          expect(request.body, '{"c":"CODE","d":"web"}');
+          return ExtractorResponse.ok(
+            '{"sx":"https://cdn.test/pm.m3u8"}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://playmate.to/e/CODE');
+      expect(links.single.url, 'https://cdn.test/pm.m3u8');
+      expect(links.single.isM3u8, isTrue);
+    });
+
+    test('Rabbitstream decrypts the sources', () async {
+      final rawKeys = List<int>.generate(48, (i) => i + 1);
+      final secret = bytesToBase64(rawKeys);
+      final salt = List<int>.generate(8, (i) => i + 10);
+      var current = md5Bytes([...utf8.encode(secret), ...salt]);
+      final generated = <int>[...current];
+      while (generated.length < 48) {
+        current = md5Bytes([...current, ...utf8.encode(secret), ...salt]);
+        generated.addAll(current);
+      }
+      const sourcesJson =
+          '[{"file":"https://cdn.test/rabbit/master.m3u8","type":"hls"}]';
+      final cipher = await aesCbcEncrypt(
+        utf8.encode(sourcesJson),
+        generated.sublist(0, 32),
+        generated.sublist(32, 48),
+      );
+      final encrypted = bytesToBase64([
+        ...List<int>.filled(8, 0),
+        ...salt,
+        ...cipher,
+      ]);
+      final ex = RabbitstreamExtractor(
+        fetch: (request) async {
+          if (request.url.startsWith(
+            'https://rabbitstream.net/ajax/embed-4/',
+          )) {
+            return ExtractorResponse.ok(
+              '{"sources":"$encrypted","encrypted":true,"tracks":'
+              '[{"file":"https://cdn.test/en.vtt","label":"English"}]}',
+              url: request.url,
+            );
+          }
+          if (request.url.contains('key.txt')) {
+            return ExtractorResponse.ok(
+              '[${rawKeys.join(',')}]',
+              url: request.url,
+            );
+          }
+          return ExtractorResponse.ok(
+            '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720/index.m3u8\n',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final result = await ex.extract('https://rabbitstream.net/e/abc');
+      expect(result.links.single.url, 'https://cdn.test/rabbit/720/index.m3u8');
+      expect(result.links.single.quality, 720);
+      expect(result.subtitles.single.url, 'https://cdn.test/en.vtt');
+      expect(result.subtitles.single.label, 'English');
+    });
+
+    test('RapidVid decodes the hex file', () async {
+      const target = 'https://cdn.test/rapid/master.m3u8';
+      final encoded = target.codeUnits
+          .map((c) => '\\x${c.toRadixString(16).padLeft(2, '0')}')
+          .join();
+      final ex = RapidVidExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          'var cfg = { "captions","file":"https://cdn.test/en.vtt",'
+          '"label":"English", "file": "$encoded", }',
+          url: request.url,
+        ),
+      );
+      final result = await ex.extract('https://rapidvid.net/e/abc');
+      expect(result.links.single.url, target);
+      expect(result.links.single.isM3u8, isTrue);
+      expect(result.subtitles.single.url, 'https://cdn.test/en.vtt');
+    });
+
+    test('SBPlay resolves the table download buttons', () async {
+      final pages = <String, String>{
+        'https://sbplay.one/e/abc':
+            '<table><tbody><tr><td>'
+            "<a onclick=\"download_video('ID','MODE','HASH')\">720p</a>"
+            '</td></tr></tbody></table>',
+        'https://sbplay.one/dl?op=download_orig&id=ID&mode=MODE&hash=HASH':
+            '<span><a href="https://cdn.test/sb.mp4">download</a></span>',
+      };
+      final ex = SBPlayExtractor(
+        fetch: (request) async =>
+            ExtractorResponse.ok(pages[request.url] ?? '', url: request.url),
+      );
+      final links = await ex.getUrl('https://sbplay.one/e/abc');
+      expect(links.single.url, 'https://cdn.test/sb.mp4');
+      expect(links.single.name, 'SBPlay - 720p');
+    });
+
+    test('Secvideo lists files and subtitles', () async {
+      final ex = SecvideoOnlineExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script>var cfg = { file: "[720p]https://cdn.test/s.mp4" };</script>'
+          '<script>var subs = { subtitle: "[English]https://cdn.test/en.vtt" };</script>',
+          url: request.url,
+        ),
+      );
+      final result = await ex.extract('https://secvideo1.online/e/abc');
+      expect(result.links.single.url, 'https://cdn.test/s.mp4');
+      expect(result.links.single.quality, 720);
+      expect(result.subtitles.single.url, 'https://cdn.test/en.vtt');
+      expect(result.subtitles.single.language, 'English');
+    });
+
+    test('Seen reads the config script', () async {
+      final ex = SeenStExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script id="pl-cfg">{"id":"1","src":"https://cdn.test/seen.mp4"}'
+          '</script>',
+          url: request.url,
+        ),
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://seen.st/e/abc');
+      expect(links.single.url, 'https://cdn.test/seen.mp4');
+    });
+
+    test('SibNet prefixes the video host', () async {
+      final ex = SibNetExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          'player.src([{src: "/v/123.mp4", type: "video/mp4"}]);',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl(
+        'https://video.sibnet.ru/shell.php?videoid=1',
+      );
+      expect(links.single.url, 'https://video.sibnet.ru/v/123.mp4');
+    });
+
+    test('Sobreatsesuyp posts the playlist entries', () async {
+      final requested = <ExtractorRequest>[];
+      final ex = SobreatsesuypExtractor(
+        fetch: (request) async {
+          requested.add(request);
+          if (request.method == 'GET') {
+            return ExtractorResponse.ok(
+              'var cfg = {"file":"path/abc"};',
+              url: request.url,
+            );
+          }
+          if (request.url == 'https://sobreatsesuyp.com/path/abc') {
+            return ExtractorResponse.ok(
+              '[0,{"title":"720p","file":"/v/1.mp4"}]',
+              url: request.url,
+            );
+          }
+          return ExtractorResponse.ok(
+            '#EXTM3U\n#EXTINF:4,\nseg.ts\n',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://sobreatsesuyp.com/e/abc');
+      expect(requested.map((r) => '${r.method} ${r.url}').toList(), [
+        'GET https://sobreatsesuyp.com/e/abc',
+        'POST https://sobreatsesuyp.com/path/abc',
+        'POST https://sobreatsesuyp.com/playlist/v/1.mp4.txt',
+      ]);
+      expect(links.single.url, '#EXTM3U\n#EXTINF:4,\nseg.ts\n');
+      expect(links.single.name, 'Sobreatsesuyp - 720p');
+    });
+
+    test('Streamcash builds the CDN playlist', () async {
+      final ex = StreamcashExtractor(
+        fetch: (_) async => throw StateError('no fetch expected'),
+      );
+      final links = await ex.getUrl('https://streamcash.to/e/abc/');
+      expect(
+        links.single.url,
+        'https://cdn.streamcash.to/videos/abc/index.m3u8',
+      );
+      expect(links.single.isM3u8, isTrue);
+    });
+
+    test('the registry routes batch 5 hosts', () {
+      expect(
+        extractorFor('https://play.playlt.xyz/e/x'),
+        isA<PlayLtExtractor>(),
+      );
+      expect(extractorFor('https://playmate.to/e/x'), isA<PlaymateExtractor>());
+      expect(
+        extractorFor('https://rabbitstream.net/e/x'),
+        isA<RabbitstreamExtractor>(),
+      );
+      expect(extractorFor('https://megacloud.tv/x'), isA<MegacloudExtractor>());
+      expect(
+        extractorFor('https://rapidvid.net/e/x'),
+        isA<RapidVidExtractor>(),
+      );
+      expect(extractorFor('https://sbplay.one/e/x'), isA<SBPlayExtractor>());
+      expect(
+        extractorFor('https://fsst.online/e/x'),
+        isA<SecvideoOnlineExtractor>(),
+      );
+      expect(extractorFor('https://seen.st/e/x'), isA<SeenStExtractor>());
+      expect(extractorFor('https://video.sibnet.ru/x'), isA<SibNetExtractor>());
+      expect(
+        extractorFor('https://sobreatsesuyp.com/e/x'),
+        isA<SobreatsesuypExtractor>(),
+      );
+      expect(
+        extractorFor('https://streamcash.to/e/x'),
+        isA<StreamcashExtractor>(),
+      );
+    });
+  });
 }
 
 /// The inverse of Voe's decoder, to build a fixture payload.
