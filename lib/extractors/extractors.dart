@@ -9,6 +9,7 @@
 import 'dom.dart';
 import 'extractor_api.dart';
 import 'html.dart';
+import 'text.dart';
 
 /// Internet Archive: the item page lists its playable files.
 class InternetArchiveExtractor extends ExtractorApi {
@@ -340,6 +341,30 @@ String hostOf(String url) {
   return rest.toLowerCase();
 }
 
+String _baseHost(String host) =>
+    host.startsWith('www.') ? host.substring(4) : host;
+
+bool _hostMatches(String host, String rawUrl) {
+  final mainHost = hostOf(rawUrl);
+  if (mainHost.isEmpty || mainHost == 'example.com') return false;
+  final h = _baseHost(host);
+  final m = _baseHost(mainHost);
+  return h == m || h.endsWith('.' + m);
+}
+
+bool _isKnownExtractorHost(String url) {
+  final host = hostOf(url);
+  if (host.isEmpty) return false;
+  for (final build in kExtractors) {
+    final probe = build();
+    if (_hostMatches(host, probe.mainUrl)) return true;
+    for (final alias in probe.aliases) {
+      if (_hostMatches(host, alias)) return true;
+    }
+  }
+  return false;
+}
+
 /// The extractor that handles [url] (by host), or null.
 ExtractorApi? extractorFor(String url,
     {ExtractorFetch? fetch, ExtractorDecode? decode}) {
@@ -347,15 +372,31 @@ ExtractorApi? extractorFor(String url,
   if (host.isEmpty) return null;
   for (final build in kExtractors) {
     final probe = build();
-    final mainHost = hostOf(probe.mainUrl);
-    if (mainHost.isNotEmpty && mainHost != 'example.com') {
-      if (host == mainHost || host.endsWith('.' + mainHost)) {
+    final rawHosts = <String>[probe.mainUrl, ...probe.aliases];
+    for (final raw in rawHosts) {
+      if (_hostMatches(host, raw)) {
         return build(fetch: fetch, decode: decode);
       }
     }
   }
+  if (url.startsWith('https://')) {
+    // Mirror domains: pick the known host the domain looks most like.
+    ExtractorBuilder? mirror;
+    var best = 0.75;
+    for (final build in kExtractors) {
+      final probe = build();
+      final mainHost = hostOf(probe.mainUrl);
+      if (mainHost.isEmpty || mainHost == 'example.com') continue;
+      final score = similarity(_baseHost(host), _baseHost(mainHost));
+      if (score > best) {
+        best = score;
+        mirror = build;
+      }
+    }
+    if (mirror != null) return mirror(fetch: fetch, decode: decode);
+  }
   // A plain .m3u8 url needs no page: the generic one splits it.
-  if (url.contains('.m3u8')) {
+  if (url.startsWith('https://') && url.contains('.m3u8')) {
     return GenericM3u8Extractor(fetch: fetch, decode: decode);
   }
   // Any other https page gets one generic try for an m3u8 inside it.
@@ -365,14 +406,51 @@ ExtractorApi? extractorFor(String url,
   return null;
 }
 
-/// The links (best quality first) and subtitles for [url]; empty when no
-/// extractor applies or the page holds none.
-Future<ExtractionResult> extractMedia(String url,
-    {ExtractorFetch? fetch, ExtractorDecode? decode}) async {
-  final extractor = extractorFor(url, fetch: fetch, decode: decode);
-  if (extractor == null) return const ExtractionResult();
-  final result = await extractor.extract(url);
+ExtractionResult _sortedResult(ExtractionResult result) {
   final sorted = [...result.links]
     ..sort((a, b) => (b.quality ?? 0).compareTo(a.quality ?? 0));
   return ExtractionResult(links: sorted, subtitles: result.subtitles);
+}
+
+/// The links (best quality first) and subtitles for [url]; empty when no
+/// extractor applies or the page holds none. When a page has no direct
+/// stream, up to [depth] levels of embedded frames on known hosts are tried.
+Future<ExtractionResult> extractMedia(String url,
+    {ExtractorFetch? fetch,
+    ExtractorDecode? decode,
+    int depth = 2}) async {
+  final extractor = extractorFor(url, fetch: fetch, decode: decode);
+  if (extractor == null) return const ExtractionResult();
+  final result = await extractor.extract(url);
+  if (result.links.isNotEmpty || depth <= 0 || !url.startsWith('https://')) {
+    return _sortedResult(result);
+  }
+  String page = '';
+  try {
+    final response =
+        await (fetch ?? defaultExtractorFetch)(ExtractorRequest(url: url));
+    page = response.body;
+  } catch (_) {
+    return const ExtractionResult();
+  }
+  final links = <ExtractorLink>[];
+  final subtitles = <ExtractorSubtitle>[];
+  var tried = 0;
+  for (final embedded in embeddedUrls(page, url)) {
+    if (embedded == url) continue;
+    if (!_isKnownExtractorHost(embedded) && !embedded.contains('.m3u8')) {
+      continue;
+    }
+    if (tried >= 3) break;
+    tried++;
+    try {
+      final nested = await extractMedia(embedded,
+          fetch: fetch, decode: decode, depth: depth - 1);
+      links.addAll(nested.links);
+      subtitles.addAll(nested.subtitles);
+    } catch (_) {}
+    if (links.isNotEmpty) break;
+  }
+  return _sortedResult(
+      ExtractionResult(links: links, subtitles: subtitles));
 }

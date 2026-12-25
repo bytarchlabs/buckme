@@ -16,6 +16,7 @@ import 'dart:convert';
 
 import 'html.dart';
 import 'network.dart';
+import 'subtitles.dart';
 
 export 'network.dart';
 
@@ -36,6 +37,9 @@ abstract class ExtractorApi {
 
   String get name;
   String get mainUrl;
+
+  /// Extra host URLs (mirror domains) that route to this extractor.
+  List<String> get aliases => const [];
 
   /// The stream links found in [url]. Throws when the page cannot be parsed.
   Future<List<ExtractorLink>> getUrl(String url, {String? referer});
@@ -164,8 +168,29 @@ abstract class ExtractorApi {
         )
       ];
     }
-    final variants = parseM3u8(text, streamUrl);
-    if (variants.isEmpty) {
+    final playlist = parseHls(text, streamUrl);
+    if (playlist.iFramesOnly) return const <ExtractorLink>[];
+    for (final track in playlist.media) {
+      if (track.type != 'SUBTITLES' || track.uri.isEmpty) continue;
+      addSubtitle(ExtractorSubtitle(
+        url: track.uri,
+        label: track.name,
+        language: normalizeLanguage(
+            track.language.isNotEmpty ? track.language : track.name),
+        kind: 'subtitles',
+        referer: referer,
+        headers: headers,
+      ));
+    }
+    final audioGroups = <String>{
+      for (final track in playlist.media)
+        if (track.type == 'AUDIO' && track.uri.isNotEmpty) track.groupId
+    };
+    final needsMaster = playlist.variants
+        .any((v) => v.audioGroup.isNotEmpty && audioGroups.contains(v.audioGroup));
+    if (needsMaster) {
+      // Separate audio renditions need the master playlist; the player picks
+      // the matching audio group itself.
       return [
         ExtractorLink(
           source: name,
@@ -177,19 +202,34 @@ abstract class ExtractorApi {
         )
       ];
     }
-    final links = <ExtractorLink>[];
-    for (final v in variants) {
-      links.add(ExtractorLink(
+    if (playlist.variants.isNotEmpty) {
+      final links = <ExtractorLink>[];
+      for (final v in playlist.variants) {
+        final label = qualityLabel(v.quality);
+        links.add(ExtractorLink(
+          source: name,
+          name: label.isEmpty ? name : label,
+          url: v.url,
+          quality: v.quality,
+          referer: referer,
+          headers: headers,
+          isM3u8: true,
+        ));
+      }
+      return links;
+    }
+    // A media playlist (segments) or an unparsed playlist: the stream URL
+    // itself is the playable link.
+    return [
+      ExtractorLink(
         source: name,
-        name: v.quality == null ? name : '${v.quality}p',
-        url: v.url,
-        quality: v.quality,
+        name: name,
+        url: streamUrl,
         referer: referer,
         headers: headers,
         isM3u8: true,
-      ));
-    }
-    return links;
+      )
+    ];
   }
 
   /// The links a jwplayer setup script holds (CloudStream's JwPlayerHelper):
@@ -308,7 +348,7 @@ abstract class ExtractorApi {
         subtitles.add(ExtractorSubtitle(
           url: fixUrl(file, base),
           label: label,
-          language: label,
+          language: normalizeLanguage(label),
           kind: kind,
           referer: base,
         ));

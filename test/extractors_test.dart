@@ -14,6 +14,8 @@ import 'package:buckme_savings/extractors/extractors.dart';
 import 'package:buckme_savings/extractors/html.dart';
 import 'package:buckme_savings/extractors/js.dart';
 import 'package:buckme_savings/extractors/network.dart';
+import 'package:buckme_savings/extractors/subtitles.dart';
+import 'package:buckme_savings/extractors/text.dart';
 
 void main() {
   group('extractor helpers', () {
@@ -29,6 +31,13 @@ void main() {
           'https://cdn.example.com/a.mp4');
       expect(fixUrl('//cdn.example.com/a.mp4', 'http://site.com/watch'),
           'http://cdn.example.com/a.mp4');
+      expect(fixUrl('?page=2', 'https://site.com/watch/1'),
+          'https://site.com/watch/1?page=2');
+      expect(fixUrl('../b.mp4', 'https://site.com/watch/a/index.html'),
+          'https://site.com/watch/b.mp4');
+      expect(fixUrl('', base), '');
+      expect(httpsify('cdn.test/a'), 'https://cdn.test/a');
+      expect(httpsify('//cdn.test/a'), 'https://cdn.test/a');
     });
 
     test('attrOf reads quoted and unquoted attributes', () {
@@ -76,8 +85,58 @@ void main() {
     test('qualityFromName finds a height or nothing', () {
       expect(qualityFromName('Film 1080p'), 1080);
       expect(qualityFromName('720P copy'), 720);
+      expect(qualityFromName('4K'), 2160);
+      expect(qualityFromName('1080'), 1080);
+      expect(qualityFromName('HD 480'), 480);
+      expect(qualityFromName('Full HD'), 1080);
       expect(qualityFromName('no label'), isNull);
+      expect(qualityFromName('Film 2024'), isNull);
       expect(qualityFromName(null), isNull);
+      expect(qualityLabel(2160), '4K');
+      expect(qualityLabel(1440), '2K');
+      expect(qualityLabel(720), '720p');
+      expect(qualityLabel(null), '');
+    });
+
+    test('parseHls reads attributes, media tracks and skips trick play', () {
+      const master = '''#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="audio/en.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Spanish",LANGUAGE="es",URI="subs/es.m3u8"
+#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=100000,URI="iframe.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720,CODECS="avc1.4d401f,mp4a.40.2",AUDIO="aud",SUBTITLES="subs"
+720/index.m3u8
+''';
+      final hls = parseHls(master, 'https://cdn.test/x/master.m3u8');
+      expect(hls.variants, hasLength(1));
+      expect(hls.variants.single.quality, 720);
+      expect(hls.variants.single.bandwidth, 2400000);
+      expect(hls.variants.single.codecs, 'avc1.4d401f,mp4a.40.2');
+      expect(hls.variants.single.audioGroup, 'aud');
+      expect(hls.media.map((m) => m.type).toList(), ['AUDIO', 'SUBTITLES']);
+      expect(hls.media.first.uri, 'https://cdn.test/x/audio/en.m3u8');
+      expect(hls.media.first.defaultTrack, isTrue);
+      expect(hls.media.last.language, 'es');
+      const trick = '#EXTM3U\n#EXT-X-I-FRAMES-ONLY\n#EXTINF:4,\nseg.ts\n';
+      expect(parseM3u8(trick, 'https://cdn.test/trick.m3u8'), isEmpty);
+      expect(
+          parseM3u8('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow.m3u8\n',
+                  'https://cdn.test/master.m3u8')
+              .single
+              .bandwidth,
+          1);
+    });
+
+    test('subtitle and string helpers normalize labels and match hosts', () {
+      expect(normalizeLanguage('English - CC'), 'en');
+      expect(normalizeLanguage('Spanish'), 'es');
+      expect(normalizeLanguage('pt-BR'), 'pt');
+      expect(normalizeLanguage('eng'), 'en');
+      expect(normalizeLanguage('Unknown language'), '');
+      expect(languageName('en'), 'English');
+      expect(languageName('es'), 'Spanish');
+      expect(partialRatio('abc', 'xxabcxx'), 1.0);
+      expect(similarity('sendvid.com', 'sendvid.co'), greaterThan(0.8));
+      expect(levenshtein('kitten', 'sitting'), 3);
     });
 
     test('manifestLinks sorts the qualities best first', () {
@@ -156,6 +215,34 @@ seg0.ts
       expect(selectAll(doc, 'div, a').length, 2);
       expect(scriptTexts(doc).single, contains('var a = 1;'));
       expect(selectFirst(doc.body!, 'a')?.id, 'downloadButton');
+    });
+
+    test('formFields, getPostForm and embeddedUrls', () {
+      const formHtml = '''
+<form action="/login" method="post">
+<input type="hidden" name="op" value="login">
+<input type="text" name="user" value="alice">
+<input type="checkbox" name="remember" checked>
+<input type="checkbox" name="spam">
+<select name="mode"><option value="a">A</option><option value="b" selected>B</option></select>
+<input type="submit" name="go" value="Go">
+</form>
+<iframe src="https://player.test/embed/1"></iframe>
+<iframe src="//cdn.test/frame"></iframe>
+<iframe src="https://player.test/embed/1"></iframe>
+''';
+      expect(formFields(formHtml), {
+        'op': 'login',
+        'user': 'alice',
+        'remember': '',
+        'mode': 'b',
+      });
+      expect(getPostForm(formHtml), 'op=login&user=alice&remember=&mode=b');
+      expect(getPostForm('<div>none</div>'), isNull);
+      expect(embeddedUrls(formHtml, 'https://host.test/page'), [
+        'https://player.test/embed/1',
+        'https://cdn.test/frame',
+      ]);
     });
 
     test('missing title/meta and nested text', () {
@@ -314,9 +401,10 @@ seg0.ts
 ''',
       };
       final requested = <String>[];
-      final ex = SendvidExtractor(fetch: (url) async {
-        requested.add(url);
-        return ExtractorResponse.ok(pages[url] ?? '');
+      final ex = SendvidExtractor(fetch: (request) async {
+        requested.add(request.url);
+        return ExtractorResponse.ok(pages[request.url] ?? '',
+            url: request.url);
       });
       final links = await ex.getUrl('https://sendvid.com/embed/abc');
       expect(requested,
@@ -388,11 +476,11 @@ jwplayer("v").setup({
 
     test('Generic m3u8 splits a playlist URL', () async {
       final requested = <String>[];
-      final ex = GenericM3u8Extractor(fetch: (url) async {
-        requested.add(url);
+      final ex = GenericM3u8Extractor(fetch: (request) async {
+        requested.add(request.url);
         return ExtractorResponse.ok('#EXTM3U\n'
             '#EXT-X-STREAM-INF:RESOLUTION=1920x1080\n'
-            'high/index.m3u8\n');
+            'high/index.m3u8\n', url: request.url);
       });
       final links = await ex.getUrl('https://cdn.test/master.m3u8');
       expect(requested, ['https://cdn.test/master.m3u8']);
@@ -401,12 +489,14 @@ jwplayer("v").setup({
     });
 
     test('Generic m3u8 finds a playlist in a page', () async {
-      final ex = GenericM3u8Extractor(fetch: (url) async {
-        if (url == 'https://site.test/watch') {
+      final ex = GenericM3u8Extractor(fetch: (request) async {
+        if (request.url == 'https://site.test/watch') {
           return ExtractorResponse.ok('<script>var hls = '
-              '"https://cdn.test/path/master.m3u8?token=1";</script>');
+              '"https://cdn.test/path/master.m3u8?token=1";</script>',
+              url: request.url);
         }
-        return ExtractorResponse.ok('#EXTM3U\n#EXTINF:4,\nseg.ts\n');
+        return ExtractorResponse.ok('#EXTM3U\n#EXTINF:4,\nseg.ts\n',
+            url: request.url);
       });
       final links = await ex.getUrl('https://site.test/watch');
       expect(links.single.url, 'https://cdn.test/path/master.m3u8?token=1');
@@ -440,11 +530,11 @@ jwplayer("player").setup(jwplayerOptions);
     });
 
     test('Krakenfiles reads the embed source', () async {
-      final ex = KrakenfilesExtractor(fetch: (url) async {
-        expect(url, 'https://krakenfiles.com/embed-video/abc123');
+      final ex = KrakenfilesExtractor(fetch: (request) async {
+        expect(request.url, 'https://krakenfiles.com/embed-video/abc123');
         return ExtractorResponse.ok('<video><source '
             'src="//cdn.krakenfiles.test/v/abc.mp4" '
-            'type="video/mp4"></video>');
+            'type="video/mp4"></video>', url: request.url);
       });
       final links =
           await ex.getUrl('https://krakenfiles.com/view/abc123/file.html');
@@ -473,6 +563,48 @@ jwplayer("player").setup(jwplayerOptions);
           isA<GenericM3u8Extractor>());
       expect(extractorFor('http://random.test/page'), isNull);
       expect(extractorFor('not a url'), isNull);
+      expect(extractorFor('https://sendvid.co/embed/x'),
+          isA<SendvidExtractor>());
+      expect(extractorFor('https://mediafire.net/file/x'),
+          isA<MediafireExtractor>());
+    });
+
+    test('resolveM3u8 records subtitles and keeps the master for separate audio',
+        () async {
+      const master = '''#EXTM3U
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",URI="audio/en.m3u8"
+#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",NAME="Spanish",LANGUAGE="es",URI="subs/es.m3u8"
+#EXT-X-STREAM-INF:BANDWIDTH=2400000,RESOLUTION=1280x720,AUDIO="aud"
+720/index.m3u8
+''';
+      final ex = _ProbeExtractor(
+          fetch: (request) async =>
+              ExtractorResponse.ok(master, url: request.url));
+      final links = await ex.resolveM3u8('https://cdn.test/x/master.m3u8',
+          referer: 'https://ref.test/', headers: {'User-Agent': 'UA'});
+      expect(links.single.url, 'https://cdn.test/x/master.m3u8');
+      expect(links.single.referer, 'https://ref.test/');
+      expect(links.single.headers, {'User-Agent': 'UA'});
+      expect(ex.subtitles.single.url, 'https://cdn.test/x/subs/es.m3u8');
+      expect(ex.subtitles.single.language, 'es');
+      expect(ex.subtitles.single.label, 'Spanish');
+    });
+
+    test('extractMedia follows embedded frames to known hosts', () async {
+      final pages = <String, String>{
+        'https://wrapper.test/watch':
+            '<html><body><iframe src="https://www.mediafire.com/file/abc/f">'
+                '</iframe></body></html>',
+        'https://www.mediafire.com/file/abc/f':
+            '<div class="dl-btn-label">Film 720p</div>'
+                '<a id="downloadButton" '
+                'href="https://download.mediafire.test/f.mp4">Download</a>',
+      };
+      final result = await extractMedia('https://wrapper.test/watch',
+          fetch: (request) async =>
+              ExtractorResponse.ok(pages[request.url] ?? '', url: request.url));
+      expect(result.links.single.url, 'https://download.mediafire.test/f.mp4');
+      expect(result.links.single.quality, 720);
     });
 
     test('extractMedia runs the page extractor best quality first', () async {

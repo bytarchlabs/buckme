@@ -12,10 +12,55 @@ class ManifestLink {
 
 /// One HLS variant, or the media playlist itself when [quality] is null.
 class PlaylistLink {
-  const PlaylistLink(this.url, this.quality);
+  const PlaylistLink(
+    this.url,
+    this.quality, {
+    this.bandwidth = 0,
+    this.codecs = '',
+    this.audioGroup = '',
+  });
 
   final String url;
   final int? quality;
+  final int bandwidth;
+  final String codecs;
+  final String audioGroup;
+}
+
+/// One #EXT-X-MEDIA track (audio, subtitles, closed captions, ...).
+class PlaylistMedia {
+  const PlaylistMedia({
+    required this.type,
+    required this.groupId,
+    this.name = '',
+    this.language = '',
+    this.defaultTrack = false,
+    this.autoSelect = false,
+    this.uri = '',
+  });
+
+  final String type;
+  final String groupId;
+  final String name;
+  final String language;
+  final bool defaultTrack;
+  final bool autoSelect;
+  final String uri;
+}
+
+/// The parsed shape of an HLS playlist.
+class HlsPlaylist {
+  const HlsPlaylist({
+    this.variants = const [],
+    this.media = const [],
+    this.isMedia = false,
+    this.iFramesOnly = false,
+  });
+
+  final List<PlaylistLink> variants;
+  final List<PlaylistMedia> media;
+  final bool isMedia;
+  final bool iFramesOnly;
 }
 
 /// The first match of [pattern] in [text], or null.
@@ -108,13 +153,27 @@ String? metaContent(String html, String property) {
           '["\']');
 }
 
+/// Adds an https scheme to a protocol-relative or bare url.
+String httpsify(String url) {
+  final clean = url.trim();
+  if (clean.startsWith('http')) return clean;
+  if (clean.startsWith('//')) return 'https:' + clean;
+  return 'https://' + clean;
+}
+
 /// Resolves [url] against [base]: absolute stays, "//x" gets the scheme,
-/// "/x" gets the host, "x" gets the base's folder.
+/// "/x" gets the host, and anything else resolves with Uri semantics.
 String fixUrl(String url, String base) {
   final clean = url.replaceAll('\\/', '/').trim();
+  if (clean.isEmpty) return '';
   if (clean.startsWith('http')) return clean;
   final scheme = base.startsWith('http://') ? 'http' : 'https';
   if (clean.startsWith('//')) return scheme + ':' + clean;
+  final parsedBase = Uri.tryParse(base);
+  if (parsedBase != null && parsedBase.hasScheme && parsedBase.host.isNotEmpty) {
+    final resolved = parsedBase.resolve(clean);
+    if (resolved.scheme.isNotEmpty) return resolved.toString();
+  }
   final i = base.indexOf('://');
   final hostStart = i < 0 ? 0 : i + 3;
   final slash = base.indexOf('/', hostStart);
@@ -127,11 +186,31 @@ String fixUrl(String url, String base) {
   return dir + clean;
 }
 
-/// The height from a quality label ("1080p", "720P", "HD 480"), or null.
+/// The height from a quality label ("1080p", "720P", "HD 480", "4K"), or
+/// null.
 int? qualityFromName(String? label) {
   if (label == null) return null;
-  final raw = group1(label, r'(\d{3,4})\s*[pPiI]');
-  return raw == null ? null : int.tryParse(raw);
+  final text = label.toLowerCase().trim();
+  if (text.isEmpty) return null;
+  if (text.contains('4k') || text.contains('uhd')) return 2160;
+  if (text.contains('2k')) return 1440;
+  final raw = group1(text, r'(\d{3,4})\s*[pPiI]');
+  if (raw != null) return int.tryParse(raw);
+  final known = group1(
+      text, r'\b(144|240|360|480|540|576|720|1080|1440|2160|4320)\b');
+  if (known != null) return int.tryParse(known);
+  if (text.contains('fhd') || text.contains('full hd')) return 1080;
+  if (RegExp(r'\bhd\b').hasMatch(text)) return 720;
+  if (RegExp(r'\bsd\b').hasMatch(text)) return 480;
+  return null;
+}
+
+/// A short label for [quality]: '4K', '2K', '<height>p' or ''.
+String qualityLabel(int? quality) {
+  if (quality == null || quality <= 0) return '';
+  if (quality == 2160) return '4K';
+  if (quality == 1440) return '2K';
+  return '${quality}p';
 }
 
 int _qualityRank(String quality) =>
@@ -158,28 +237,119 @@ List<ManifestLink> manifestLinks(String json) {
   return entries;
 }
 
-/// Parses an HLS playlist: a master playlist yields one entry per variant
-/// (with its height), a media playlist yields itself.
-List<PlaylistLink> parseM3u8(String text, String streamUrl) {
-  if (!text.contains('#EXTM3U')) return const [];
-  final lines = text.split('\n');
-  final variants = <PlaylistLink>[];
-  for (var i = 0; i < lines.length; i++) {
-    final line = lines[i].trim();
-    if (!line.startsWith('#EXT-X-STREAM-INF')) continue;
-    final raw = group1(line, r'RESOLUTION=\d+x(\d+)');
-    final height = raw == null ? null : int.tryParse(raw);
-    for (var j = i + 1; j < lines.length; j++) {
-      final next = lines[j].trim();
-      if (next.isEmpty) continue;
-      if (next.startsWith('#')) break;
-      variants.add(PlaylistLink(fixUrl(next, streamUrl), height));
-      i = j;
-      break;
+/// Parses HLS attribute lists (`KEY="value",KEY2=value2`).
+Map<String, String> parseAttributes(String source) {
+  final out = <String, String>{};
+  var i = 0;
+  while (i < source.length) {
+    while (i < source.length &&
+        (source[i] == ',' || source[i] == ' ' || source[i] == '\t')) {
+      i++;
+    }
+    final start = i;
+    while (i < source.length && source[i] != '=' && source[i] != ',') {
+      i++;
+    }
+    if (i >= source.length || source[i] != '=') {
+      while (i < source.length && source[i] != ',') {
+        i++;
+      }
+      continue;
+    }
+    final key = source.substring(start, i).trim().toUpperCase();
+    i++;
+    final String value;
+    if (i < source.length && source[i] == '"') {
+      i++;
+      final buf = StringBuffer();
+      while (i < source.length && source[i] != '"') {
+        buf.write(source[i]);
+        i++;
+      }
+      if (i < source.length) i++;
+      value = buf.toString();
+    } else {
+      final valueStart = i;
+      while (i < source.length && source[i] != ',') {
+        i++;
+      }
+      value = source.substring(valueStart, i).trim();
+    }
+    if (key.isNotEmpty) out[key] = value;
+    while (i < source.length && source[i] != ',') {
+      i++;
     }
   }
-  if (variants.isNotEmpty) return variants;
-  // A media playlist (segments): it plays as is.
-  if (text.contains('#EXTINF')) return [PlaylistLink(streamUrl, null)];
+  return out;
+}
+
+/// Parses an HLS playlist: variants with their attributes and #EXT-X-MEDIA
+/// tracks, and whether it is a media playlist or an I-frames-only trick
+/// playlist.
+HlsPlaylist parseHls(String text, String streamUrl) {
+  if (!text.contains('#EXTM3U')) return const HlsPlaylist();
+  final lines = text.split('\n');
+  final variants = <PlaylistLink>[];
+  final media = <PlaylistMedia>[];
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i].trim();
+    if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      final attrs =
+          parseAttributes(line.substring('#EXT-X-STREAM-INF:'.length));
+      int? height;
+      final resolution = attrs['RESOLUTION'] ?? '';
+      final resMatch = RegExp(r'\d+x(\d+)').firstMatch(resolution);
+      if (resMatch != null) height = int.tryParse(resMatch.group(1) ?? '');
+      final bandwidth = int.tryParse(attrs['BANDWIDTH'] ?? '') ?? 0;
+      final codecs = attrs['CODECS'] ?? '';
+      final audioGroup = attrs['AUDIO'] ?? '';
+      for (var j = i + 1; j < lines.length; j++) {
+        final next = lines[j].trim();
+        if (next.isEmpty) continue;
+        if (next.startsWith('#')) break;
+        variants.add(PlaylistLink(
+          fixUrl(next, streamUrl),
+          height,
+          bandwidth: bandwidth,
+          codecs: codecs,
+          audioGroup: audioGroup,
+        ));
+        i = j;
+        break;
+      }
+      continue;
+    }
+    if (line.startsWith('#EXT-X-MEDIA:')) {
+      final attrs = parseAttributes(line.substring('#EXT-X-MEDIA:'.length));
+      final uri = attrs['URI'] ?? '';
+      media.add(PlaylistMedia(
+        type: (attrs['TYPE'] ?? '').toUpperCase(),
+        groupId: attrs['GROUP-ID'] ?? '',
+        name: attrs['NAME'] ?? '',
+        language: attrs['LANGUAGE'] ?? '',
+        defaultTrack: attrs['DEFAULT'] == 'YES',
+        autoSelect: attrs['AUTOSELECT'] == 'YES',
+        uri: uri.isEmpty ? '' : fixUrl(uri, streamUrl),
+      ));
+    }
+  }
+  final iFramesOnly = text.contains('#EXT-X-I-FRAMES-ONLY');
+  final isMedia = variants.isEmpty && text.contains('#EXTINF');
+  return HlsPlaylist(
+    variants: variants,
+    media: media,
+    isMedia: isMedia,
+    iFramesOnly: iFramesOnly,
+  );
+}
+
+/// Parses an HLS playlist: a master playlist yields one entry per variant
+/// (with its height), a media playlist yields itself, and an I-frames-only
+/// trick playlist yields nothing.
+List<PlaylistLink> parseM3u8(String text, String streamUrl) {
+  final playlist = parseHls(text, streamUrl);
+  if (playlist.iFramesOnly) return const [];
+  if (playlist.variants.isNotEmpty) return playlist.variants;
+  if (playlist.isMedia) return [PlaylistLink(streamUrl, null)];
   return const [];
 }
