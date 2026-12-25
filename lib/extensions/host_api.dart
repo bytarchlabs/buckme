@@ -172,6 +172,7 @@ class ExtensionHostApi {
         headers: merged,
         body: body,
         followRedirects: followRedirects,
+        maxBodyLength: 2000000,
       ));
       return <String, dynamic>{
         'url': response.url,
@@ -557,6 +558,16 @@ class ExtensionHostApi {
       for (final link in links)
         <String, dynamic>{'url': link.url, 'quality': link.quality}
     ];
+  }
+
+  String extractJsonText(String source, String marker) {
+    if (source.length > 3000000) {
+      throw ArgumentError('source too large (max 3000000 chars)');
+    }
+    if (marker.isEmpty || marker.length > 200) {
+      throw ArgumentError('marker must be 1-200 characters');
+    }
+    return extractor_html.extractJsonObject(source, marker);
   }
 
   /// Shows a local notification.

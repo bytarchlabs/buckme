@@ -157,6 +157,8 @@ Map<String, dynamic> hostParseHls(String text, String base) =>
     buckmeHostCall($id, 'parseHls', text, base);
 List<Map<String, dynamic>> hostManifestLinks(String json) =>
     buckmeHostCall($id, 'manifestLinks', json);
+String hostExtractJson(String source, String marker) =>
+    buckmeHostCall($id, 'extractJson', source, marker);
 Future<void> hostNotify({required String title, required String body}) =>
     buckmeHostCall($id, 'notify', title, body);
 String get hostUserName => buckmeHostCall($id, 'userName');
@@ -948,6 +950,12 @@ class ExtensionRuntime {
       case 'manifestLinks':
         return api.manifestLinksForExtension(D4.getRequiredArg<String>(
             positional, 2, 'json', 'hostManifestLinks'));
+      case 'extractJson':
+        return api.extractJsonText(
+            D4.getRequiredArg<String>(
+                positional, 2, 'source', 'hostExtractJson'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'marker', 'hostExtractJson'));
       case 'notify':
         final title = D4.getRequiredArg<String>(
             positional, 2, 'title', 'hostNotify');

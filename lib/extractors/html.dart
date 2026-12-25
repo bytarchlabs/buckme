@@ -237,6 +237,42 @@ List<ManifestLink> manifestLinks(String json) {
   return entries;
 }
 
+/// Extracts the balanced JSON object that follows [marker] in [source], or
+/// '' when there is none (e.g. YouTube's `ytInitialData` blob).
+String extractJsonObject(String source, String marker) {
+  final start = source.indexOf(marker);
+  if (start < 0) return '';
+  final open = source.indexOf('{', start);
+  if (open < 0) return '';
+  var depth = 0;
+  var quote = '';
+  var escaped = false;
+  for (var i = open; i < source.length; i++) {
+    final ch = source[i];
+    if (quote.isNotEmpty) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch == '\\') {
+        escaped = true;
+      } else if (ch == quote) {
+        quote = '';
+      }
+      continue;
+    }
+    if (ch == '"' || ch == "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch == '{') {
+      depth++;
+    } else if (ch == '}') {
+      depth--;
+      if (depth == 0) return source.substring(open, i + 1);
+    }
+  }
+  return '';
+}
+
 /// Parses HLS attribute lists (`KEY="value",KEY2=value2`).
 Map<String, String> parseAttributes(String source) {
   final out = <String, String>{};

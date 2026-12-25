@@ -120,6 +120,8 @@ Map<String, dynamic> hostParseHls(String text, String base) =>
     throw UnimplementedError();
 List<Map<String, dynamic>> hostManifestLinks(String json) =>
     throw UnimplementedError();
+String hostExtractJson(String source, String marker) =>
+    throw UnimplementedError();
 
 // ---- ai ----
 

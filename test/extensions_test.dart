@@ -394,7 +394,8 @@ Widget build(BuildContext context) {
   final text = hostHtmlText(link);
   final fixed = hostFixUrl(href, 'https://site.test/');
   final unpacked = hostUnpackJs("eval(function(p,a,c,k,e,d){return p}('0.1',10,2,'var|foo'.split('|'),0,{}))");
-  hostLog('helpers-ok ' + text + ' ' + fixed + ' ' + unpacked);
+  final json = hostExtractJson('<b>{"a":1}</b>', 'b>');
+  hostLog('helpers-ok ' + text + ' ' + fixed + ' ' + unpacked + ' ' + json);
   hostHtmlClear();
   return const Text('helpers-ok');
 }
@@ -422,7 +423,7 @@ Widget build(BuildContext context) {
           ExtensionLog.instance
               .forExtension(manifest.id)
               .any((line) => line.contains(
-                  'helpers-ok Watch https://site.test/watch var.foo')),
+                  'helpers-ok Watch https://site.test/watch var.foo {"a":1}')),
           isTrue);
     });
 
@@ -538,6 +539,70 @@ Widget build(BuildContext context) {
         expect(find.byType(Scaffold), findsWidgets);
       });
     }
+
+    test('the CloudStream Providers bundle resolves every file it imports',
+        () {
+      const folder = 'examples/cloudstream_providers_extension/lib';
+      final sources = <String, String>{
+        'lib/main.dart': File('$folder/main.dart').readAsStringSync(),
+        'lib/ext_api.dart': File('$folder/ext_api.dart').readAsStringSync(),
+        'lib/providers.dart': File('$folder/providers.dart').readAsStringSync(),
+        'lib/ui.dart': File('$folder/ui.dart').readAsStringSync(),
+      };
+      final resolved = resolveBundleSources('lib/main.dart', sources);
+      expect(
+          resolved.keys,
+          containsAll([
+            'lib/main.dart',
+            'lib/ext_api.dart',
+            'lib/providers.dart',
+            'lib/ui.dart',
+          ]));
+      final providers = sources['lib/providers.dart']!;
+      for (final name in const [
+        'DailymotionProvider',
+        'InternetArchiveProvider',
+        'InvidiousProvider',
+        'TwitchProvider',
+        'YouTubeProvider',
+      ]) {
+        expect(providers, contains('class $name extends Provider'));
+      }
+    });
+
+    testWidgets('the CloudStream Providers example builds in the interpreter',
+        (tester) async {
+      const folder = 'examples/cloudstream_providers_extension';
+      final manifestRaw = File('$folder/manifest.json').readAsStringSync();
+      final manifest = ExtensionManifest.parse(manifestRaw).$1!;
+      final sources = <String, String>{
+        'manifest.json': manifestRaw,
+        'lib/main.dart': File('$folder/lib/main.dart').readAsStringSync(),
+        'lib/ext_api.dart': File('$folder/lib/ext_api.dart').readAsStringSync(),
+        'lib/providers.dart':
+            File('$folder/lib/providers.dart').readAsStringSync(),
+        'lib/ui.dart': File('$folder/lib/ui.dart').readAsStringSync(),
+      };
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(builder: (context) {
+          final Widget widget;
+          try {
+            widget = ExtensionRuntime.instance.build(
+              manifest: manifest,
+              sources: sources,
+              grants: ExtensionGrants(manifest.permissions.toSet()),
+              context: context,
+            );
+          } catch (e) {
+            throw StateError('build failed: $e\n'
+                '${ExtensionLog.instance.forExtension(manifest.id).join('\n')}');
+          }
+          return Scaffold(body: widget);
+        }),
+      ));
+      await tester.pump();
+      expect(find.byType(Scaffold), findsWidgets);
+    });
 
     test('the Streams bundle resolves every file it imports', () {
       const folder = 'examples/streams_extension/lib';
@@ -817,6 +882,8 @@ Widget build(BuildContext context) {
           '{"720":"https://cdn.test/720.m3u8",'
           '"1080":"https://cdn.test/1080.m3u8"}');
       expect(manifest.first['quality'], '1080p');
+      expect(api.extractJsonText('<script>var x = {"a":1};</script>', 'x ='),
+          '{"a":1}');
     });
 
     test('aiChat without the grant throws', () {

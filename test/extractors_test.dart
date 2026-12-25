@@ -98,6 +98,15 @@ void main() {
       expect(qualityLabel(null), '');
     });
 
+    test('extractJsonObject reads balanced JSON after a marker', () {
+      const html = '<script>var x = 1; var ytInitialData = '
+          '{"a":{"b":"}"},"c":[1,2]}; var next = 2;</script>';
+      expect(extractJsonObject(html, 'ytInitialData'),
+          '{"a":{"b":"}"},"c":[1,2]}');
+      expect(extractJsonObject(html, 'missing'), '');
+      expect(extractJsonObject('no brace after marker x=1', 'x='), '');
+    });
+
     test('parseHls reads attributes, media tracks and skips trick play', () {
       const master = '''#EXTM3U
 #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",LANGUAGE="en",DEFAULT=YES,AUTOSELECT=YES,URI="audio/en.m3u8"

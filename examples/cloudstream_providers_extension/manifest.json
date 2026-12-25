@@ -1,0 +1,10 @@
+{
+  "id": "com.example.cloudstream_providers",
+  "name": "CloudStream Providers",
+  "version": "1.0.0",
+  "description": "The official CloudStream provider sources as an extension: Dailymotion, Internet Archive, Invidious, Twitch and YouTube, with Home, Search, Library, title pages and the full-screen player.",
+  "publisher": "BytArch Officials",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["network", "media", "files", "navigation"]
+}
