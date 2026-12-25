@@ -1,0 +1,10 @@
+{
+  "id": "com.example.video_providers",
+  "name": "Video Providers",
+  "version": "1.0.0",
+  "description": "Watch videos from Dailymotion, Internet Archive, Invidious, Twitch and YouTube in one media center extension, with Home, Search, Library, title pages and the full-screen player.",
+  "publisher": "BytArch Officials",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["network", "media", "files", "navigation"]
+}

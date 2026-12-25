@@ -1,7 +1,6 @@
-# CloudStream Providers (extension)
+# Video Providers (extension)
 
-A media center modeled on CloudStream, bundling the five official provider
-sources from `recloudstream/extensions` as BuckMe providers:
+A media center extension bundling five video sources as BuckMe providers:
 
 - Dailymotion: public video API + player metadata (HLS + subtitles).
 - Internet Archive: advanced search, metadata, video/audio files, playlists.
@@ -11,6 +10,6 @@ sources from `recloudstream/extensions` as BuckMe providers:
 - YouTube: search/load via YouTube pages and streams via direct player
   formats or Invidious fallbacks.
 
-The UI is CloudStream's Home / Search / Library / title page / player, using
-the same host bridges as Streams. Every provider uses the host's network,
-HTML, JSON and URL helpers.
+The UI is a Home / Search / Library / title page / player, using the same
+host bridges as Streams. Every provider uses the host's network, HTML, JSON
+and URL helpers.

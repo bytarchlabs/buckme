@@ -540,9 +540,9 @@ Widget build(BuildContext context) {
       });
     }
 
-    test('the CloudStream Providers bundle resolves every file it imports',
+    test('the Video Providers bundle resolves every file it imports',
         () {
-      const folder = 'examples/cloudstream_providers_extension/lib';
+      const folder = 'examples/video_providers_extension/lib';
       final sources = <String, String>{
         'lib/main.dart': File('$folder/main.dart').readAsStringSync(),
         'lib/ext_api.dart': File('$folder/ext_api.dart').readAsStringSync(),
@@ -570,9 +570,9 @@ Widget build(BuildContext context) {
       }
     });
 
-    testWidgets('the CloudStream Providers example builds in the interpreter',
+    testWidgets('the Video Providers example builds in the interpreter',
         (tester) async {
-      const folder = 'examples/cloudstream_providers_extension';
+      const folder = 'examples/video_providers_extension';
       final manifestRaw = File('$folder/manifest.json').readAsStringSync();
       final manifest = ExtensionManifest.parse(manifestRaw).$1!;
       final sources = <String, String>{

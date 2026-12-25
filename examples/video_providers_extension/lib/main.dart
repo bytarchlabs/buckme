@@ -1,13 +1,13 @@
-// CloudStream Providers, the official CloudStream provider sources as a
-// media center extension, laid out like CloudStream 3.
+// Video Providers, a media center extension for several public video
+// providers, laid out as a modern media center.
 //
-// The provider interface mirrors CloudStream's MainAPI lifecycle:
+// The provider lifecycle:
 //   search(query)    -> a list of titles
 //   load(title)      -> the title's playable entries (episodes/movies)
 //   loadLinks(entry) -> stream links (+ optional subtitle files)
 // Each provider is a small Dart class in this bundle using hostFetch.
 //
-// The UI is CloudStream's: a Home with a hero preview and poster rails, a
+// The UI has a Home with a hero preview and poster rails, a
 // Search screen with filters, a Library with the watch-status tabs, the
 // title page (result) and the full-screen player with its gesture overlay.
 // The colors and pieces are in ui.dart.
@@ -32,7 +32,7 @@ Widget build(BuildContext context) => const ProvidersApp();
 const String kLibraryFile = 'library.json';
 const String kHistoryFile = 'history.json';
 
-/// CloudStream's watch statuses (WatchType), by name.
+/// Watch statuses, by name.
 const List<String> kWatchTypes = [
   'Watching',
   'Completed',
@@ -222,8 +222,8 @@ class _ProvidersAppState extends State<ProvidersApp> {
 
   @override
   Widget build(BuildContext context) {
-    // All three pages stay alive (CloudStream keeps its nav fragments in the
-    // graph): switching tabs only changes which one is shown, so a page is
+    // All three pages stay alive, so
+    // switching tabs only changes which one is shown, so a page is
     // never disposed and rebuilt mid-way, and search text survives.
     return Scaffold(
       backgroundColor: csGrayBackground,
@@ -581,7 +581,7 @@ class _SearchScreenState extends State<SearchScreen> {
 
 // ---- library ----
 
-/// CloudStream's Library: a tab per watch status (plus Favorites), each a
+/// The Library: a tab per watch status (plus Favorites), each a
 /// poster grid. The first tab with something in it is selected on open, every
 /// tab shows its count, and a long press removes a title.
 class LibraryScreen extends StatefulWidget {
@@ -634,7 +634,7 @@ class _LibraryScreenState extends State<LibraryScreen>
   }
 
   /// Rebuilds the controller when the tab set changes, selecting the first
-  /// non-empty tab (CloudStream does the same) so an empty tab is not what
+  /// non-empty tab so an empty tab is not what
   /// greets the user.
   void _syncTabs(List<(String, List<Map<String, dynamic>>)> pages) {
     if (_tabs != null && _tabCount == pages.length) return;
@@ -1067,7 +1067,7 @@ class _TitleScreenState extends State<TitleScreen> {
   }
 }
 
-/// CloudStream's loading dialog while the links resolve.
+/// The loading dialog while the links resolve.
 class _ResolveDialog extends StatefulWidget {
   const _ResolveDialog({
     required this.title,

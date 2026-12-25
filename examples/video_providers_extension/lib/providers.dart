@@ -1,7 +1,7 @@
-// Official CloudStream provider sources, rebuilt as BuckMe providers:
+// Five public video providers as BuckMe providers:
 // Dailymotion, Internet Archive, Invidious, Twitch and YouTube.
 //
-// The provider interface mirrors CloudStream's MainAPI lifecycle:
+// The provider lifecycle:
 //   homeItems()      -> the provider's home rail
 //   search(query)    -> a list of titles
 //   load(title)      -> the title's playable entries
@@ -38,7 +38,7 @@ class MediaTitle {
   final bool isDub;
   final bool isSub;
 
-  /// 'Movie', 'TV', 'Music', 'Live', ... (CloudStream's TvType).
+  /// 'Movie', 'TV', 'Music', 'Live', ... media type.
   final String type;
 }
 
@@ -56,7 +56,7 @@ class Entry {
   final String url;
 }
 
-/// The title page: the metadata CloudStream shows plus the playable entries.
+/// The title page: the metadata shown plus the playable entries.
 class TitleDetails {
   const TitleDetails({
     this.description = '',

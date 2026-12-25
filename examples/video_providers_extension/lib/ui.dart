@@ -1,18 +1,18 @@
-// CloudStream's look, rebuilt in Flutter.
+// The media center look, rebuilt in Flutter.
 //
-// The colors are CloudStream's dark theme (app/src/main/res/values/colors.xml)
-// and the pieces mirror its layouts: the hero preview on Home
-// (home_scroll_view.xml), the poster rails and cards
-// (homepage_parent.xml, home_result_grid.xml), the search bar
-// (fragment_search.xml), the title page (fragment_result.xml) and the player
-// chrome (fragment_player.xml).
+// The colors are from a dark media-center theme
+// and the pieces mirror the layouts: the hero preview on Home
+// the poster rails and cards
+// the search bar
+// the title page and the player
+// chrome.
 //
 // The interpreter builds widgets but network images come from the host
 // bridge (hostPoster), so posters are passed in as ready-made widgets.
 
 import 'package:flutter/material.dart';
 
-// ---- colors (CloudStream dark theme) ----
+// ---- colors (dark theme) ----
 
 const Color csPrimary = Color(0xFF3D50FA);
 const Color csAccent = Color(0xFF3B65F5);
@@ -50,7 +50,7 @@ const TextStyle csTitle = TextStyle(
 
 // ---- surfaces ----
 
-/// The dark grey background every CloudStream page sits on.
+/// The dark grey background every page sits on.
 class CsPage extends StatelessWidget {
   const CsPage({super.key, required this.child});
 
@@ -62,8 +62,7 @@ class CsPage extends StatelessWidget {
   }
 }
 
-/// The black gradient CloudStream lays over the bottom of posters and hero
-/// images (background_shadow.xml).
+/// The black gradient laid over the bottom of posters and hero images.
 class CsBottomShadow extends StatelessWidget {
   const CsBottomShadow({super.key, required this.height});
 
@@ -89,7 +88,7 @@ class CsBottomShadow extends StatelessWidget {
   }
 }
 
-/// A small rounded label, like CloudStream's SearchBox-based badges.
+/// A small rounded label.
 class CsBadge extends StatelessWidget {
   const CsBadge({super.key, required this.text, required this.color});
 
@@ -372,7 +371,7 @@ class CsSearchBar extends StatelessWidget {
   }
 }
 
-/// A selectable chip row (CloudStream's MultiSelectButton filter row).
+/// A selectable chip row.
 class CsChipRow extends StatelessWidget {
   const CsChipRow({
     super.key,
@@ -417,7 +416,7 @@ class CsChipRow extends StatelessWidget {
   }
 }
 
-/// A white primary button (CloudStream's WhiteButton).
+/// A white primary button.
 class CsPrimaryButton extends StatelessWidget {
   const CsPrimaryButton({
     super.key,
@@ -455,7 +454,7 @@ class CsPrimaryButton extends StatelessWidget {
   }
 }
 
-/// A dark secondary button (CloudStream's BlackButton).
+/// A dark secondary button.
 class CsSecondaryButton extends StatelessWidget {
   const CsSecondaryButton({
     super.key,
@@ -590,7 +589,7 @@ class CsEpisodeRow extends StatelessWidget {
   }
 }
 
-/// The loading shimmer CloudStream shows while a page loads: grey blocks.
+/// The loading shimmer shown while a page loads: grey blocks.
 class CsLoading extends StatelessWidget {
   const CsLoading({super.key});
 
@@ -668,7 +667,7 @@ class CsError extends StatelessWidget {
   }
 }
 
-/// Formats seconds as CloudStream does: "12m" or "1h 12m".
+/// Formats seconds as "12m" or "1h 12m".
 String csDuration(double seconds) {
   final s = seconds.isFinite && seconds > 0 ? seconds.toInt() : 0;
   final h = s ~/ 3600;
