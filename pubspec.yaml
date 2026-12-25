@@ -26,6 +26,7 @@ dependencies:
   latlong2: ^0.9.1
   url_launcher: ^6.3.0
   http: ^1.2.0
+  html: ^0.15.8
   crypto: ^3.0.3
   ffi: ^2.1.0
   gpt_markdown: ^1.4.2

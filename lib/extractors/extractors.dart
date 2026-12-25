@@ -6,6 +6,7 @@
 // media URL and returns ExtractorLink objects; nothing here holds a player or
 // a file.
 
+import 'dom.dart';
 import 'extractor_api.dart';
 import 'html.dart';
 
@@ -126,11 +127,9 @@ class MediafireExtractor extends ExtractorApi {
   @override
   Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
     final html = await fetchText(url);
-    final title = group1(
-            html,
-            '<div[^>]*class="[^"]*dl-btn-label[^"]*"[^>]*>(.*?)</div>') ??
-        '';
-    final video = attrOf(html, 'a', 'href', id: 'downloadButton');
+    final doc = parseHtml(html);
+    final title = textOf(selectFirst(doc, 'div.dl-btn-label'));
+    final video = attrOfNode(selectFirst(doc, 'a#downloadButton'), 'href');
     if (video == null || video.isEmpty) return const [];
     final quality = qualityFromName(title);
     return [
@@ -286,7 +285,8 @@ class KrakenfilesExtractor extends ExtractorApi {
     final id = group1(url, '/(?:view|embed-video)/([a-zA-Z0-9]+)');
     if (id == null) return const [];
     final html = await fetchText('$mainUrl/embed-video/$id');
-    final link = attrOf(html, 'source', 'src');
+    final doc = parseHtml(html);
+    final link = attrOfNode(selectFirst(doc, 'source'), 'src');
     if (link == null || link.isEmpty) return const [];
     return [
       ExtractorLink(source: name, name: name, url: fixUrl(link, mainUrl))

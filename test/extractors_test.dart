@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'package:buckme_savings/extractors/dom.dart';
 import 'package:buckme_savings/extractors/extractor_api.dart';
 import 'package:buckme_savings/extractors/extractors.dart';
 import 'package:buckme_savings/extractors/html.dart';
@@ -123,6 +124,45 @@ seg0.ts
       expect(one.first.url, 'https://cdn.test/360/index.m3u8');
       expect(one.first.quality, isNull);
       expect(parseM3u8('not a playlist', 'https://cdn.test/x'), isEmpty);
+    });
+  });
+
+  group('dom helpers', () {
+    const page = '''
+<html><head><title>Film 720p</title>
+<meta property="og:video" content="https://cdn.test/a.mp4">
+<script>var a = 1;</script></head>
+<body><div class="dl-btn-label">My Film 1080p</div>
+<a id="downloadButton" class="btn" href="/download">Get</a>
+<video><source src="//cdn.test/v.mp4" title="HD"></video></body></html>
+''';
+
+    test('parses, queries, reads attributes and text', () {
+      final doc = parseHtml(page);
+      expect(titleOfDom(doc), 'Film 720p');
+      expect(metaContentOf(doc, 'og:video'), 'https://cdn.test/a.mp4');
+      final label = selectFirst(doc, 'div.dl-btn-label');
+      expect(textOf(label), 'My Film 1080p');
+      expect(ownTextOf(label), 'My Film 1080p');
+      expect(htmlOf(label), 'My Film 1080p');
+      final link = selectFirst(doc, 'a#downloadButton');
+      expect(attrOfNode(link, 'href'), '/download');
+      expect(attrOfNode(link, 'CLASS'), 'btn');
+      expect(attrOfNode(selectFirst(doc, 'video source'), 'src'),
+          '//cdn.test/v.mp4');
+      expect(attrOfNode(selectFirst(doc, 'a#missing'), 'href'), isNull);
+      expect(selectAll(doc, 'div, a').length, 2);
+      expect(scriptTexts(doc).single, contains('var a = 1;'));
+      expect(selectFirst(doc.body!, 'a')?.id, 'downloadButton');
+    });
+
+    test('missing title/meta and nested text', () {
+      final doc = parseHtml('<div>outer <span>inner</span></div>');
+      expect(titleOfDom(doc), '');
+      expect(metaContentOf(doc, 'og:video'), isNull);
+      final div = selectFirst(doc, 'div');
+      expect(textOf(div), 'outer inner');
+      expect(ownTextOf(div), 'outer');
     });
   });
 
