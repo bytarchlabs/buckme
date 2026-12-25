@@ -644,7 +644,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       );
     }
     return Scaffold(
-      backgroundColor: _grayBg,
+      backgroundColor: _blackBg,
       body: SafeArea(
         top: true,
         bottom: false,
