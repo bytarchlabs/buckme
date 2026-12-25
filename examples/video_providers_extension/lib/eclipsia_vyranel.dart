@@ -38,7 +38,7 @@ class VyranelSource extends ESiteSource {
         if (animeRef != null) {
           mediaType = 'tv';
           season = 1;
-          final refEpisode = animeRef?.group(3);
+          final refEpisode = animeRef.group(3);
           episode = refEpisode != null
               ? eInt(refEpisode)
               : (episode != 0 ? episode : 1);
@@ -153,9 +153,7 @@ class VyranelSource extends ESiteSource {
               return es(entry['epSlug']);
             }
           }
-          if (episodeNumber >= 1 &&
-              episodeNumber <= eps.length &&
-              eps[episodeNumber - 1] != null) {
+          if (episodeNumber >= 1 && episodeNumber <= eps.length) {
             return es(eps[episodeNumber - 1]['epSlug']);
           }
           return null;
@@ -352,7 +350,7 @@ class VyranelSource extends ESiteSource {
             if (animeRef == null) {
               return fetchJson(es(queryInfo['tmdbUrl']), kTmdbApi);
             }
-            final info = await _fetchAnimeInfo(animeRef!);
+            final info = await _fetchAnimeInfo(animeRef);
             if (info != null && eTruthy(info['isMovie'])) {
               queryInfo['episode'] = 1;
             }

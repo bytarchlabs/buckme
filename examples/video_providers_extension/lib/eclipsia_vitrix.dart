@@ -80,7 +80,7 @@ class VitrixSource extends ESiteSource {
         if (animeRef != null) {
           mediaType = 'tv';
           season = 1;
-          final refEpisode = animeRef?.group(3);
+          final refEpisode = animeRef.group(3);
           episode = refEpisode != null
               ? eInt(refEpisode)
               : (episode != 0 ? episode : 1);

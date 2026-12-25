@@ -804,7 +804,7 @@ class _VornixRun {
       if (seasonPatterns == null) return true;
       final postTitle = eLower(doc['post_title']);
       final permalink = eLower(doc['permalink']);
-      for (final pattern in seasonPatterns!) {
+      for (final pattern in seasonPatterns) {
         if (pattern.hasMatch(postTitle) || pattern.hasMatch(permalink)) {
           return true;
         }

@@ -127,17 +127,11 @@ class FjoralSource extends ESiteSource {
   /// Qualities allowed by the original's default toggles: 2160p and 1080p on,
   /// 720p off. Best quality first, duplicate urls dropped.
   static List<EStream> _select(List<EStream> streams) {
-    const allow2160 = true;
-    const allow1080 = true;
-    const allow720 = false;
-
-    final kept = <EStream>[];
-    for (final stream in streams) {
-      if (stream.quality == '2160p' && !allow2160) continue;
-      if (stream.quality == '1080p' && !allow1080) continue;
-      if (stream.quality == '720p' && !allow720) continue;
-      kept.add(stream);
-    }
+    // Settings defaults: 2160p and 1080p allowed, 720p off.
+    final kept = <EStream>[
+      for (final stream in streams)
+        if (stream.quality != '720p') stream,
+    ];
 
     final indexed = <MapEntry<int, EStream>>[
       for (var i = 0; i < kept.length; i++) MapEntry(i, kept[i])

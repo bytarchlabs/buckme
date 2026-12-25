@@ -568,7 +568,7 @@ class _LenyrRun {
     }
   }
 
-  static List<dynamic> _malIdsOf(List<dynamic?> replies) {
+  static List<dynamic> _malIdsOf(List<dynamic> replies) {
     final ids = <dynamic>[];
     for (final reply in replies) {
       final data = eMap(reply);

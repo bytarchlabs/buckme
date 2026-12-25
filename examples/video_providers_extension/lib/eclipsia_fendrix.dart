@@ -191,6 +191,9 @@ class FendrixSource extends ESiteSource {
   }
 
   /// Decrypts one reply: 12-byte IV, AES-GCM ciphertext, JSON payload.
+  /// Kept for the day the host can carry byte bodies; `_readEndpoint` cannot
+  /// reach it yet.
+  // ignore: unused_element
   Map<String, dynamic>? _decryptReply(
       List<int> encryptedData, _SealedSession sealed) {
     try {
@@ -205,6 +208,7 @@ class FendrixSource extends ESiteSource {
     }
   }
 
+  // ignore: unused_element
   static List<Map<String, dynamic>> _streamItemsOf(
       Map<String, dynamic>? payload, String serverName) {
     final data = eMap(payload == null ? null : payload['data']);

@@ -597,17 +597,12 @@ class _Quality {
 }
 
 class _Settings {
-  const _Settings({
-    this.enable1080p = true,
-    this.enable720p = true,
-    this.enable480p = false,
-    this.enable360p = false,
-  });
+  const _Settings();
 
-  final bool enable1080p;
-  final bool enable720p;
-  final bool enable480p;
-  final bool enable360p;
+  final bool enable1080p = true;
+  final bool enable720p = true;
+  final bool enable480p = false;
+  final bool enable360p = false;
 
   bool enabled(String key) {
     switch (key) {

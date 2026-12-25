@@ -719,7 +719,7 @@ class PraxielSource extends ESiteSource {
       if (pendingStreamInf != null && !line.startsWith('#')) {
         final dataUri = dataUriByUrl[_toAbsoluteUrl(line, manifestUrl) ?? ''];
         if (dataUri != null && dataUri.isNotEmpty) {
-          output.add(pendingStreamInf!);
+          output.add(pendingStreamInf);
           output.add(dataUri);
           variantCount += 1;
         }

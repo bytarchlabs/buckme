@@ -1043,17 +1043,12 @@ class _AnimeRef {
 }
 
 class _Settings {
-  const _Settings({
-    this.enableSub = true,
-    this.enableDub = true,
-    this.enable1080 = true,
-    this.enable720 = false,
-  });
+  const _Settings();
 
-  final bool enableSub;
-  final bool enableDub;
-  final bool enable1080;
-  final bool enable720;
+  final bool enableSub = true;
+  final bool enableDub = true;
+  final bool enable1080 = true;
+  final bool enable720 = false;
 }
 
 class _Hit {

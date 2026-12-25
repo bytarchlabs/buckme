@@ -13,7 +13,6 @@ class _OStream {
     required this.label,
     required this.quality,
     this.headers = const <String, String>{},
-    this.subtitles = const <ESubtitle>[],
     this.raw,
   });
 
@@ -21,7 +20,7 @@ class _OStream {
   final String label;
   final String quality;
   final Map<String, String> headers;
-  List<ESubtitle> subtitles;
+  List<ESubtitle> subtitles = <ESubtitle>[];
   List<dynamic>? raw;
 
   EStream toStream() => EStream(
