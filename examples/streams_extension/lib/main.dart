@@ -100,6 +100,20 @@ class Library {
         watchStatus: Map.of(watchStatus)..[url] = status,
       );
 
+  /// Removes [entry] from the library, with its watch status and resume
+  /// position: nothing is left behind for a title the user removed.
+  Library without(Map<String, dynamic> entry) {
+    final url = entry['url'] as String? ?? '';
+    return Library(
+      favorites: [
+        for (final e in favorites)
+          if (e['url'] != url) e
+      ],
+      resumeSeconds: Map.of(resumeSeconds)..remove(url),
+      watchStatus: Map.of(watchStatus)..remove(url),
+    );
+  }
+
   Library withResume(String url, int seconds) => Library(
         favorites: favorites,
         resumeSeconds: Map.of(resumeSeconds)..[url] = seconds,
@@ -224,6 +238,7 @@ class _StreamsAppState extends State<StreamsApp> {
           LibraryScreen(
             library: _library,
             onOpen: _open,
+            onRemove: (entry) => _saveLibrary(_library.without(entry)),
           ),
         ],
       ),
@@ -565,20 +580,40 @@ class _SearchScreenState extends State<SearchScreen> {
 
 // ---- library ----
 
-class LibraryScreen extends StatelessWidget {
+/// CloudStream's Library: a tab per watch status (plus Favorites), each a
+/// poster grid. The first tab with something in it is selected on open, every
+/// tab shows its count, and a long press removes a title.
+class LibraryScreen extends StatefulWidget {
   const LibraryScreen({
     super.key,
     required this.library,
     required this.onOpen,
+    required this.onRemove,
   });
 
   final Library library;
   final void Function(MediaTitle) onOpen;
+  final void Function(Map<String, dynamic> entry) onRemove;
 
   @override
-  Widget build(BuildContext context) {
-    // CloudStream's library tabs: one page per watch status, plus Favorites.
-    final tabs = [
+  State<LibraryScreen> createState() => _LibraryScreenState();
+}
+
+class _LibraryScreenState extends State<LibraryScreen>
+    with SingleTickerProviderStateMixin {
+  TabController? _tabs;
+  int _tabCount = 0;
+
+  @override
+  void dispose() {
+    _tabs?.dispose();
+    super.dispose();
+  }
+
+  /// One page per watch status, then Favorites: (label, entries).
+  List<(String, List<Map<String, dynamic>>)> _pages() {
+    final library = widget.library;
+    return [
       for (final status in kWatchTypes)
         (
           status,
@@ -595,68 +630,113 @@ class LibraryScreen extends StatelessWidget {
         ]
       ),
     ];
+  }
+
+  /// Rebuilds the controller when the tab set changes, selecting the first
+  /// non-empty tab (CloudStream does the same) so an empty tab is not what
+  /// greets the user.
+  void _syncTabs(List<(String, List<Map<String, dynamic>>)> pages) {
+    if (_tabs != null && _tabCount == pages.length) return;
+    _tabs?.dispose();
+    _tabCount = pages.length;
+    var initial = pages.indexWhere((p) => p.$2.isNotEmpty);
+    if (initial < 0) initial = 0;
+    _tabs = TabController(
+        length: pages.length, vsync: this, initialIndex: initial);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pages = _pages();
+    _syncTabs(pages);
+    final total = widget.library.favorites.length;
     return CsPage(
-      child: DefaultTabController(
-        length: tabs.length,
+      child: Column(
+        children: [
+          TabBar(
+            controller: _tabs,
+            isScrollable: true,
+            labelColor: csText,
+            unselectedLabelColor: csGrayText,
+            indicatorColor: csPrimary,
+            tabs: [
+              for (final p in pages)
+                Tab(text: p.$2.isEmpty ? p.$1 : '${p.$1} (${p.$2.length})'),
+            ],
+          ),
+          Expanded(
+            child: TabBarView(
+              controller: _tabs,
+              children: [
+                for (final p in pages)
+                  p.$2.isEmpty
+                      ? _empty(p.$1, total == 0)
+                      : _grid(p.$2),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _empty(String tab, bool libraryEmpty) {
+    // The first tab is where a new user lands: explain how the library fills.
+    final hint = libraryEmpty
+        ? 'Open a title and tap the bookmark to save it here. '
+            'Its watch status (Watching, Completed, ...) sorts it into these tabs.'
+        : 'Nothing in $tab.';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            TabBar(
-              isScrollable: true,
-              labelColor: csText,
-              unselectedLabelColor: csGrayText,
-              indicatorColor: csPrimary,
-              tabs: [for (final t in tabs) Tab(text: t.$1)],
-            ),
-            Expanded(
-              child: TabBarView(
-                children: [
-                  for (final t in tabs)
-                    t.$2.isEmpty
-                        ? const Center(
-                            child: Text('Nothing here yet', style: csMuted))
-                        : GridView.builder(
-                            padding: const EdgeInsets.all(8),
-                            gridDelegate:
-                                const SliverGridDelegateWithMaxCrossAxisExtent(
-                              maxCrossAxisExtent: csPosterWidth + 8,
-                              mainAxisExtent: csPosterHeight,
-                              crossAxisSpacing: 4,
-                              mainAxisSpacing: 4,
-                            ),
-                            itemCount: t.$2.length,
-                            itemBuilder: (context, i) {
-                              final e = t.$2[i];
-                              return CsPoster(
-                                image: hostPoster(e['poster'] as String? ?? '',
-                                    width: csPosterWidth,
-                                    height: csPosterHeight),
-                                title: e['name'] as String? ?? '',
-                                episode: library.resumeSeconds[
-                                            e['url'] as String? ?? ''] !=
-                                        null
-                                    ? csDuration(
-                                        (library.resumeSeconds[
-                                                    e['url'] as String? ??
-                                                        ''] ??
-                                                0)
-                                            .toDouble())
-                                    : null,
-                                onTap: () => onOpen(MediaTitle(
-                                  name: e['name'] as String? ?? '',
-                                  url: e['url'] as String? ?? '',
-                                  posterUrl: e['poster'] as String? ?? '',
-                                  providerId: e['providerId'] as String? ?? '',
-                                  providerName: e['provider'] as String? ?? '',
-                                )),
-                              );
-                            },
-                          ),
-                ],
-              ),
-            ),
+            const Icon(Icons.video_library_outlined,
+                color: csGrayText, size: 44),
+            const SizedBox(height: 12),
+            Text('Nothing here yet',
+                style: csHeader.copyWith(color: csText)),
+            const SizedBox(height: 6),
+            Text(hint, textAlign: TextAlign.center, style: csSmall),
           ],
         ),
       ),
+    );
+  }
+
+  Widget _grid(List<Map<String, dynamic>> entries) {
+    return GridView.builder(
+      padding: const EdgeInsets.all(8),
+      gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+        maxCrossAxisExtent: csPosterWidth + 8,
+        mainAxisExtent: csPosterHeight,
+        crossAxisSpacing: 4,
+        mainAxisSpacing: 4,
+      ),
+      itemCount: entries.length,
+      itemBuilder: (context, i) {
+        final e = entries[i];
+        final url = e['url'] as String? ?? '';
+        final seconds = widget.library.resumeSeconds[url] ?? 0;
+        return GestureDetector(
+          onLongPress: () => widget.onRemove(e),
+          child: CsPoster(
+            image: hostPoster(e['poster'] as String? ?? '',
+                width: csPosterWidth, height: csPosterHeight),
+            title: e['name'] as String? ?? '',
+            // Only a real position, not "0m" for a title never played.
+            episode: seconds > 0 ? csDuration(seconds.toDouble()) : null,
+            onTap: () => widget.onOpen(MediaTitle(
+              name: e['name'] as String? ?? '',
+              url: url,
+              posterUrl: e['poster'] as String? ?? '',
+              providerId: e['providerId'] as String? ?? '',
+              providerName: e['provider'] as String? ?? '',
+            )),
+          ),
+        );
+      },
     );
   }
 }
