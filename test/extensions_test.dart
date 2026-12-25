@@ -1457,15 +1457,19 @@ Widget build(BuildContext context) {
       }
     });
 
-    test('opening links needs the navigation grant and an http(s) url',
+    test('opening links needs the navigation grant and only takes buckme links',
         () async {
       final api = buildApi({});
-      await expectLater(api.openUrl('https://example.com'),
+      await expectLater(api.openUrl('buckme://media?url=x'),
           throwsA(isA<ExtensionPermissionException>()));
       final granted = buildApi({ExtensionPermission.navigation});
-      for (final bad in ['file:///x', 'javascript:alert(1)', 'nope']) {
-        await expectLater(
-            granted.openUrl(bad), throwsA(isA<ArgumentError>()));
+      for (final bad in [
+        'https://example.com',
+        'file:///x',
+        'javascript:alert(1)',
+        'nope',
+      ]) {
+        expect(await granted.openUrl(bad), isFalse);
       }
     });
 
