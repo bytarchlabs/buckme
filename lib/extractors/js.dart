@@ -3,10 +3,40 @@
 
 /// The eval(...) block of a p.a.c.k.e.r.-packed script, or null.
 String? getPacked(String source) {
-  final match = RegExp(r'eval\(function\(p,a,c,k,e,[rd]\).*\)\)',
-          dotAll: true)
-      .firstMatch(source);
-  return match?.group(0);
+  final start = source.indexOf('eval(function(p,a,c,k,e,');
+  if (start < 0) return null;
+  final open = source.indexOf('(', start);
+  final end = _matchingParenEnd(source, open);
+  if (end < 0) return null;
+  return source.substring(start, end);
+}
+
+int _matchingParenEnd(String source, int open) {
+  if (open < 0 || open >= source.length || source[open] != '(') return -1;
+  var depth = 0;
+  var quote = '';
+  for (var i = open; i < source.length; i++) {
+    final ch = source[i];
+    if (quote.isNotEmpty) {
+      if (ch == '\\') {
+        i++;
+        continue;
+      }
+      if (ch == quote) quote = '';
+      continue;
+    }
+    if (ch == '"' || ch == "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch == '(') {
+      depth++;
+    } else if (ch == ')') {
+      depth--;
+      if (depth == 0) return i + 1;
+    }
+  }
+  return -1;
 }
 
 /// Unpacks a p.a.c.k.e.r.-packed script, or returns null when [source] is not
@@ -36,8 +66,18 @@ String? unpackPacker(String source) {
   return out.toString();
 }
 
-/// Unpacks [source] in place when it holds a packed block, else returns it.
-String getAndUnpack(String source) => unpackPacker(source) ?? source;
+/// Unpacks the packed eval block in [source], keeping any surrounding text,
+/// or returns [source] unchanged when it is not packed.
+String getAndUnpack(String source) {
+  final start = source.indexOf('eval(function(p,a,c,k,e,');
+  if (start < 0) return source;
+  final open = source.indexOf('(', start);
+  final end = _matchingParenEnd(source, open);
+  if (end < 0) return source;
+  final block = source.substring(start, end);
+  final unpacked = unpackPacker(block) ?? block;
+  return source.replaceRange(start, end, unpacked);
+}
 
 const String _digits = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 

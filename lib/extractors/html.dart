@@ -199,9 +199,9 @@ int? qualityFromName(String? label) {
   final known = group1(
       text, r'\b(144|240|360|480|540|576|720|1080|1440|2160|4320)\b');
   if (known != null) return int.tryParse(known);
-  if (text.contains('fhd') || text.contains('full hd')) return 1080;
-  if (RegExp(r'\bhd\b').hasMatch(text)) return 720;
-  if (RegExp(r'\bsd\b').hasMatch(text)) return 480;
+  if (text == 'fhd' || text == 'full hd' || text == 'fullhd') return 1080;
+  if (text == 'hd') return 720;
+  if (text == 'sd') return 480;
   return null;
 }
 
