@@ -748,6 +748,50 @@ class ExtensionRuntime {
     }
   }
 
+  /// Calls an extension's top-level `mediaOp(String requestJson)` entrypoint
+  /// for the native media center. The extension performs its own
+  /// permission-checked host calls and returns a JSON string.
+  Future<String> invokeMedia({
+    required ExtensionManifest manifest,
+    required Map<String, String> sources,
+    required ExtensionGrants grants,
+    required String requestJson,
+  }) async {
+    if (sources[manifest.entrypoint] == null) {
+      throw ExtensionLoadException(
+          'Entrypoint ${manifest.entrypoint} is missing from the bundle');
+    }
+    final api = ExtensionHostApi(
+      extensionId: manifest.id,
+      grants: grants,
+    );
+    try {
+      final prepared = prepareExtensionSources(
+        extensionId: manifest.id,
+        entrypoint: manifest.entrypoint,
+        sources: sources,
+      );
+      final interpreter = _runner.interpreter;
+      ExtensionApiRegistry.instance.register(api);
+      final raw = await interpreter.executeAsAsync<Object?>(
+        library: manifest.entrypoint,
+        sources: prepared,
+        basePath: null,
+        allowFileSystemImports: false,
+        name: 'mediaOp',
+        positionalArgs: [requestJson],
+      );
+      return raw is String ? raw : '${raw ?? ''}';
+    } on BundleImportException catch (e) {
+      throw ExtensionLoadException(e.message);
+    } catch (e) {
+      ExtensionLog.instance.add(
+          manifest.id, 'media call failed: ${e.toString()}');
+      throw ExtensionLoadException(
+          'Extension "${manifest.name}" could not provide media data');
+    }
+  }
+
   /// Forwards one wrapper call to the extension's [ExtensionHostApi]. The
   /// wrapper passes `[extensionId, op, ...positional]`, flattening its named
   /// arguments into positional slots for the dispatcher.

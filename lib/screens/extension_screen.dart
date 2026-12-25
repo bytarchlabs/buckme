@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
 import 'package:buckme_savings/extensions/manager.dart';
+import 'package:buckme_savings/extensions/manifest.dart';
+import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
+import 'package:buckme_savings/screens/native_media_center.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 
 /// Renders one installed extension's UI inline: the runtime interprets the
@@ -26,6 +29,10 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
   String? _error;
   Widget? _extensionWidget;
   String _title = 'Extension';
+  bool _nativeMedia = false;
+  ExtensionManifest? _nativeManifest;
+  Map<String, String>? _nativeSources;
+  ExtensionGrants? _nativeGrants;
   // The extension draws its own app bar, so the host must not add a second
   // one on top. Decided from the rendered tree (the extension root is often a
   // StatefulWidget whose Scaffold lives deeper), not from the root's type.
@@ -108,6 +115,17 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
     try {
       final grants =
           await ExtensionManager.instance.grantsFor(ext.manifest.id);
+      if (ext.manifest.contributions.firstInSlot('native.media') != null) {
+        if (!mounted) return;
+        setState(() {
+          _nativeMedia = true;
+          _nativeManifest = ext.manifest;
+          _nativeSources = ext.sources;
+          _nativeGrants = grants;
+          _loading = false;
+        });
+        return;
+      }
       final widget = ExtensionRuntime.instance.build(
         manifest: ext.manifest,
         sources: ext.sources,
@@ -137,6 +155,17 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_nativeMedia &&
+        _nativeManifest != null &&
+        _nativeSources != null &&
+        _nativeGrants != null) {
+      return NativeMediaCenterScreen(
+        manifest: _nativeManifest!,
+        sources: _nativeSources!,
+        grants: _nativeGrants!,
+        showBack: Navigator.canPop(context),
+      );
+    }
     final showHostBar = !_extensionOwnsChrome || _loading || _error != null;
     Widget extension = _loading
         ? const Center(child: CircularProgressIndicator())

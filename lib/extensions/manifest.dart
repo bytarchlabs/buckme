@@ -53,6 +53,7 @@ const Map<String, String> kContributionSlots = {
   'bucks.card': 'A card in the Bucks money hub',
   'feed.appBarAction': 'An action button in the Feed app bar',
   'profile.action': 'An action in the profile screen',
+  'native.media': 'Provider data for the native media center',
 };
 
 /// One named-slot contribution. Fields are optional per slot and validated

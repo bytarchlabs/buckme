@@ -1527,3 +1527,169 @@ class _PlayerScreenState extends State<PlayerScreen> {
     );
   }
 }
+
+// ---- native media center data contract ----
+//
+// The native app's media center calls this top-level entrypoint with a JSON
+// request and renders the JSON response itself. Providers stay here.
+
+String _reqStr(Map<String, dynamic> req, String key) =>
+    (req[key] ?? '').toString();
+
+Map<String, dynamic> _titleMap(MediaTitle t) => <String, dynamic>{
+      'name': t.name,
+      'url': t.url,
+      'providerId': t.providerId,
+      'providerName': t.providerName,
+      'posterUrl': t.posterUrl,
+      'score': t.score,
+      'episode': t.episode,
+      'quality': t.quality,
+      'isDub': t.isDub,
+      'isSub': t.isSub,
+      'type': t.type,
+    };
+
+Map<String, dynamic> _entryMap(Entry e) => <String, dynamic>{
+      'name': e.name,
+      'subtitle': e.subtitle ?? '',
+      'data': e.data,
+      'url': e.url,
+    };
+
+Future<String> mediaOp(String requestJson) async {
+  final decoded = hostJsonDecode(requestJson);
+  final req = <String, dynamic>{};
+  if (decoded is Map) {
+    for (final e in decoded.entries) req[e.key.toString()] = e.value;
+  }
+  final op = _reqStr(req, 'op');
+  if (op == 'providers') {
+    return hostJsonEncode(<String, dynamic>{
+      'providers': [
+        for (final p in kProviders)
+          <String, dynamic>{
+            'id': p.id,
+            'name': p.name,
+            'description': p.description,
+            'siteUrl': p.siteUrl,
+          }
+      ],
+    });
+  }
+  final providerId = _reqStr(req, 'provider');
+  Provider? provider;
+  for (final p in kProviders) {
+    if (p.id == providerId) {
+      provider = p;
+      break;
+    }
+  }
+  if (provider == null) {
+    return hostJsonEncode(<String, dynamic>{'error': 'Unknown provider'});
+  }
+  if (op == 'home') {
+    final items = await provider.homeItems();
+    return hostJsonEncode(<String, dynamic>{
+      'title': provider.name,
+      'items': [for (final t in items) _titleMap(t)],
+    });
+  }
+  if (op == 'search') {
+    final items = await provider.search(_reqStr(req, 'query'));
+    return hostJsonEncode(<String, dynamic>{
+      'items': [for (final t in items) _titleMap(t)],
+    });
+  }
+  if (op == 'load') {
+    final url = _reqStr(req, 'url');
+    final title = MediaTitle(
+      name: _reqStr(req, 'name').isEmpty ? url : _reqStr(req, 'name'),
+      url: url,
+      providerId: provider.id,
+      providerName: provider.name,
+      posterUrl: _reqStr(req, 'poster'),
+    );
+    final details = await provider.load(title);
+    return hostJsonEncode(<String, dynamic>{
+      'description': details.description,
+      'posterUrl': details.posterUrl,
+      'type': details.type,
+      'year': details.year,
+      'score': details.score,
+      'status': details.status,
+      'tags': details.tags,
+      'cast': details.cast,
+      'trailerUrl': details.trailerUrl,
+      'entries': [for (final e in details.entries) _entryMap(e)],
+    });
+  }
+  if (op == 'links') {
+    final titleUrl = _reqStr(req, 'titleUrl');
+    final title = MediaTitle(
+      name: _reqStr(req, 'titleName').isEmpty
+          ? titleUrl
+          : _reqStr(req, 'titleName'),
+      url: titleUrl,
+      providerId: provider.id,
+      providerName: provider.name,
+      posterUrl: _reqStr(req, 'poster'),
+    );
+    final entry = Entry(
+      name: _reqStr(req, 'entryName'),
+      data: _reqStr(req, 'entryData'),
+      url: _reqStr(req, 'entryUrl'),
+    );
+    try {
+      final links = await provider.loadLinks(title, entry);
+      if (links != null && links.videoUrl.isNotEmpty) {
+        return hostJsonEncode(<String, dynamic>{
+          'videoUrl': links.videoUrl,
+          'subtitleUrl': links.subtitleUrl ?? '',
+          'headers': links.headers,
+        });
+      }
+    } catch (_) {}
+    final page = entry.url.isNotEmpty ? entry.url : entry.data;
+    if (page.isNotEmpty) {
+      try {
+        final media = await hostExtractMedia(page);
+        final rawLinks = media['links'];
+        final links = rawLinks is List ? rawLinks : const [];
+        var best = '';
+        var bestQuality = -1;
+        dynamic headers;
+        for (final link in links) {
+          final linkUrl = (link['url'] ?? '').toString();
+          if (linkUrl.isEmpty) continue;
+          final raw = link['quality'];
+          final quality = raw == null ? 0 : raw as int;
+          if (best.isEmpty || quality > bestQuality) {
+            best = linkUrl;
+            bestQuality = quality;
+            headers = link['headers'];
+          }
+        }
+        if (best.isNotEmpty) {
+          var subtitleUrl = '';
+          final rawSubs = media['subtitles'];
+          final subs = rawSubs is List ? rawSubs : const [];
+          for (final sub in subs) {
+            final subUrl = (sub['url'] ?? '').toString();
+            if (subUrl.isNotEmpty) {
+              subtitleUrl = subUrl;
+              break;
+            }
+          }
+          return hostJsonEncode(<String, dynamic>{
+            'videoUrl': best,
+            'subtitleUrl': subtitleUrl,
+            'headers': headers,
+          });
+        }
+      } catch (_) {}
+    }
+    return hostJsonEncode(<String, dynamic>{'error': 'No playable stream found'});
+  }
+  return hostJsonEncode(<String, dynamic>{'error': 'Unknown operation'});
+}
