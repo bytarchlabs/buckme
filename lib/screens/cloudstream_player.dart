@@ -18,7 +18,6 @@ const Color _text = Color(0xFFE9EAEE);
 const Color _grayText = Color(0xFF9BA0A4);
 const Color _black = Color(0xFF111111);
 const Color _iconGray = Color(0xFF1C1C20);
-const Color _darkBar = Color(0xFF121212);
 const Color _videoButtonRipple = Color(0x32FFFFFF);
 const Color _progressUnplayed = Color(0x66B5B5B5);
 const Color _shadowOverlay = Color(0x66000000);
@@ -265,6 +264,14 @@ String _clock(int totalSeconds) {
   final sec = s % 60;
   String two(int v) => v.toString().padLeft(2, '0');
   return h > 0 ? '$h:${two(m)}:${two(sec)}' : '${two(m)}:${two(sec)}';
+}
+
+String _presetLabel(double preset) {
+  if (preset == 0.25) return '0.25x';
+  if (preset == 1.0) return '1.0x';
+  if (preset == 1.25) return '1.25x';
+  if (preset == 1.5) return '1.5x';
+  return '2.0x';
 }
 
 String _formatSpeed(double speed) {
@@ -1480,13 +1487,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                                       ),
                                     ),
                                     child: Text(
-                                      const {
-                                        0.25: '0.25x',
-                                        1.0: '1.0x',
-                                        1.25: '1.25x',
-                                        1.5: '1.5x',
-                                        2.0: '2.0x',
-                                      }[preset]!,
+                                      _presetLabel(preset),
                                       style: const TextStyle(
                                         color: _text,
                                         fontSize: 12,

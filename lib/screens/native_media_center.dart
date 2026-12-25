@@ -23,12 +23,10 @@ const Color _boxItem = Color(0xFF161616);
 const Color _text = Color(0xFFE9EAEE);
 const Color _grayText = Color(0xFF9BA0A4);
 const Color _white = Color(0xFFFFFFFF);
-const Color _black = Color(0xFF000000);
 const Color _shimmer = Color(0xFFDCDCDC); // used with low alpha
 const Color _typeBg = Color(0xFF3700B3);
 const Color _typeText = Color(0xFFBEC8FF);
 const Color _subBg = Color(0xFFF53B66);
-const Color _darkBar = Color(0xCC121212);
 
 const double _radius = 10;
 const double _posterW = 114;
@@ -196,14 +194,6 @@ String _duration(double seconds) {
   return '${m}m';
 }
 
-String _clock(double seconds) {
-  final s = seconds.isFinite && seconds > 0 ? seconds.toInt() : 0;
-  final h = s ~/ 3600;
-  final m = (s % 3600) ~/ 60;
-  final sec = s % 60;
-  String two(int v) => v.toString().padLeft(2, '0');
-  return h > 0 ? '$h:${two(m)}:${two(sec)}' : '${two(m)}:${two(sec)}';
-}
 
 // ---- screen ----
 
