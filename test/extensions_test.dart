@@ -556,10 +556,9 @@ Widget build(BuildContext context) {
         () {
       const folder = 'examples/video_providers_extension/lib';
       final sources = <String, String>{
-        'lib/main.dart': File('$folder/main.dart').readAsStringSync(),
-        'lib/ext_api.dart': File('$folder/ext_api.dart').readAsStringSync(),
-        'lib/providers.dart': File('$folder/providers.dart').readAsStringSync(),
-        'lib/ui.dart': File('$folder/ui.dart').readAsStringSync(),
+        for (final file in Directory(folder).listSync().whereType<File>())
+          if (file.path.endsWith('.dart'))
+            'lib/${file.uri.pathSegments.last}': file.readAsStringSync(),
       };
       final resolved = resolveBundleSources('lib/main.dart', sources);
       expect(
@@ -589,11 +588,9 @@ Widget build(BuildContext context) {
       final manifest = ExtensionManifest.parse(manifestRaw).$1!;
       final sources = <String, String>{
         'manifest.json': manifestRaw,
-        'lib/main.dart': File('$folder/lib/main.dart').readAsStringSync(),
-        'lib/ext_api.dart': File('$folder/lib/ext_api.dart').readAsStringSync(),
-        'lib/providers.dart':
-            File('$folder/lib/providers.dart').readAsStringSync(),
-        'lib/ui.dart': File('$folder/lib/ui.dart').readAsStringSync(),
+        for (final file in Directory('$folder/lib').listSync().whereType<File>())
+          if (file.path.endsWith('.dart'))
+            'lib/${file.uri.pathSegments.last}': file.readAsStringSync(),
       };
       await tester.pumpWidget(MaterialApp(
         home: Builder(builder: (context) {

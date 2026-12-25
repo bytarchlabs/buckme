@@ -23,6 +23,7 @@ import 'package:flutter/material.dart';
 
 import 'ext_api.dart';
 import 'providers.dart';
+import 'media_models.dart';
 import 'ui.dart';
 
 void main() {}
