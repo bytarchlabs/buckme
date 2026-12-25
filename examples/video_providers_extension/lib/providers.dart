@@ -1221,31 +1221,45 @@ class EclipsiaProvider extends Provider {
       title: title.name,
     );
     final all = <EStream>[];
-    // Resolve every source in order. Each hit is pushed to the player right
-    // away so playback can start on the first one while the rest load; the
-    // call returns the complete sorted list at the end.
-    for (final source in sources) {
-      List<EStream> found;
-      try {
-        found = await source.streams(query);
-      } catch (_) {
-        found = const <EStream>[];
+    // Resolve the sources in small batches: the interpreter orchestrates, but
+    // the network I/O of a batch runs natively in the host at the same time,
+    // the way CloudStream's coroutines fetch extractors concurrently. Each hit
+    // is pushed to the player right away so playback can start on the first
+    // one while the rest load; the call returns the complete list at the end.
+    const batchSize = 4;
+    var stopped = false;
+    for (var start = 0; start < sources.length && !stopped; start += batchSize) {
+      final batch = sources.skip(start).take(batchSize).toList();
+      final replies = await Future.wait(<Future<List<EStream>>>[
+        for (final source in batch)
+          () async {
+            try {
+              return await source.streams(query);
+            } catch (_) {
+              return const <EStream>[];
+            }
+          }()
+      ]);
+      for (final found in replies) {
+        if (found.isEmpty) continue;
+        all.addAll(found);
+        final subtitles = <ESubtitle>[];
+        for (final stream in found) {
+          subtitles.addAll(stream.subtitles);
+        }
+        ePushSources(found, subtitles: subtitles, tag: entry.data);
+        // CloudStream's AUTO_SKIP_PRIORITY: once a link at this priority is
+        // loaded, stop loading the remaining sources.
+        var bestQuality = 0;
+        for (final stream in found) {
+          final quality = eQualityOf(stream.quality);
+          if (quality > bestQuality) bestQuality = quality;
+        }
+        if (bestQuality >= 1080) {
+          stopped = true;
+          break;
+        }
       }
-      if (found.isEmpty) continue;
-      all.addAll(found);
-      final subtitles = <ESubtitle>[];
-      for (final stream in found) {
-        subtitles.addAll(stream.subtitles);
-      }
-      ePushSources(found, subtitles: subtitles, tag: entry.data);
-      // CloudStream's AUTO_SKIP_PRIORITY: once a link at this priority is
-      // loaded, stop loading the remaining sources.
-      var bestQuality = 0;
-      for (final stream in found) {
-        final quality = eQualityOf(stream.quality);
-        if (quality > bestQuality) bestQuality = quality;
-      }
-      if (bestQuality >= 1080) break;
     }
     final ordered = eSortStreams(eDedupe(all));
     if (ordered.isEmpty) return null;
