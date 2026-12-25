@@ -293,17 +293,19 @@ class ExtensionManifest {
       if (subtitle.length > 80) {
         return (const ExtensionContributions(), 'contribution subtitle is too long (max 80)');
       }
-      if (!isBridgedIconName(icon)) {
-        return (
-          const ExtensionContributions(),
-          'contribution icon "$icon" is not a bridged icon'
-        );
-      }
-      if (color.isNotEmpty && !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color)) {
-        return (
-          const ExtensionContributions(),
-          'contribution color must look like #34C759 (got "$color")'
-        );
+      if (slot != 'native.media') {
+        if (!isBridgedIconName(icon)) {
+          return (
+            const ExtensionContributions(),
+            'contribution icon "$icon" is not a bridged icon'
+          );
+        }
+        if (color.isNotEmpty && !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color)) {
+          return (
+            const ExtensionContributions(),
+            'contribution color must look like #34C759 (got "$color")'
+          );
+        }
       }
       if (slot == 'nav.item' && label.isEmpty) {
         return (const ExtensionContributions(), 'nav.item needs a label');

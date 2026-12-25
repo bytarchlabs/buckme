@@ -137,6 +137,18 @@ void main() {
       expect(again.$1!.contributions.items, hasLength(2));
     });
 
+    test('native.media contribution only needs its slot', () {
+      final json = jsonDecode(_validManifest) as Map<String, dynamic>;
+      json['contributes'] = {
+        'items': [
+          {'slot': 'native.media'},
+        ],
+      };
+      final (manifest, error) = ExtensionManifest.parse(jsonEncode(json));
+      expect(error, isNull);
+      expect(manifest!.contributions.firstInSlot('native.media'), isNotNull);
+    });
+
     test('bad contributions are rejected, not ignored', () {
       final cases = <String, Map<String, dynamic>>{
         'unknown slot': {'slot': 'toolbar.side', 'label': 'x', 'icon': 'add'},
