@@ -2083,6 +2083,14 @@ class _LoadingView extends StatelessWidget {
 
 // ---- home ----
 
+/// One named row of a provider's home (Trending, Popular Movies, ...).
+class _HomeRow {
+  const _HomeRow({required this.title, required this.items});
+
+  final String title;
+  final List<_MediaTitle> items;
+}
+
 class _HomeView extends StatefulWidget {
   const _HomeView({
     super.key,
@@ -2132,6 +2140,7 @@ class _HomeView extends StatefulWidget {
 class _HomeViewState extends State<_HomeView> {
   final PageController _heroPages = PageController();
   List<_MediaTitle> _items = [];
+  List<_HomeRow> _rows = [];
   bool _busy = true;
   String? _error;
   int _heroIndex = 0;
@@ -2160,9 +2169,21 @@ class _HomeViewState extends State<_HomeView> {
       final res = await widget.call(
           {'op': 'home', 'provider': widget.provider.id});
       final items = _mapList(res['items']).map(_MediaTitle.fromMap).toList();
+      final rows = <_HomeRow>[];
+      for (final raw in _mapList(res['rows'])) {
+        final rowItems =
+            _mapList(raw['items']).map(_MediaTitle.fromMap).toList();
+        if (rowItems.isEmpty) continue;
+        rows.add(_HomeRow(
+            title: (raw['title'] ?? '').toString(), items: rowItems));
+      }
+      if (rows.isEmpty && items.isNotEmpty) {
+        rows.add(_HomeRow(title: widget.provider.name, items: items));
+      }
       if (!mounted) return;
       setState(() {
         _items = items;
+        _rows = rows;
         _heroIndex = 0;
         _busy = false;
       });
@@ -2222,17 +2243,6 @@ class _HomeViewState extends State<_HomeView> {
       onDelete: () async {
         widget.onDeleteFavorites(entries);
       },
-    );
-  }
-
-  Future<void> _showProviderExpanded() async {
-    await _showExpandedRailSheet(
-      context,
-      title: widget.provider.name,
-      items: _items,
-      onOpen: widget.onOpenTitle,
-      onPlay: widget.onPlayTitle,
-      onMetadata: widget.onMetadata,
     );
   }
 
@@ -2483,13 +2493,17 @@ class _HomeViewState extends State<_HomeView> {
                 for (final e in bookmarkEntries) _libraryPoster(e),
               ]),
             ],
-            if (_items.isNotEmpty) ...[
+            for (final row in _rows) ...[
               _RailHeader(
-                title: widget.provider.name,
-                onTap: _showProviderExpanded,
+                title: row.title,
+                onTap: () => _showExpandedRailSheet(
+                  context,
+                  title: row.title,
+                  items: row.items,
+                ),
               ),
               _posterRail([
-                for (final item in _items)
+                for (final item in row.items)
                   _PosterCard(
                     title: item.name,
                     posterUrl: item.posterUrl,

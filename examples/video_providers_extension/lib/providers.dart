@@ -1115,6 +1115,47 @@ class EclipsiaProvider extends Provider {
     return [for (final t in titles) _titleOf(t)];
   }
 
+  /// The home shelves, like CloudStream's home: TMDB trending, popular movies
+  /// and shows, anime and top rated (or the anime catalog's page).
+  @override
+  Future<List<MediaRow>> homeRows() async {
+    final catalog = _catalog;
+    if (catalog != null) {
+      return <MediaRow>[
+        MediaRow(
+            title: catalog.name,
+            items: await _fromCatalog(await catalog.list())),
+      ];
+    }
+    final rows = <MediaRow>[];
+    final shelves = <List<String>>[
+      <String>['Trending', '/trending/all/week'],
+      <String>['Popular Movies', '/movie/popular'],
+      <String>['Popular TV Shows', '/tv/popular'],
+      <String>['Anime', '/discover/tv'],
+      <String>['Top Rated', '/movie/top_rated'],
+    ];
+    for (final shelf in shelves) {
+      final extra = shelf[0] == 'Anime'
+          ? <String, String>{'with_genres': '16'}
+          : const <String, String>{};
+      final row = await _shelf(shelf[0], shelf[1], extra);
+      if (row != null) rows.add(row);
+    }
+    return rows;
+  }
+
+  Future<MediaRow?> _shelf(String title, String path,
+      [Map<String, String> extra = const <String, String>{}]) async {
+    final data = await eTmdb(path, extra);
+    final items = <MediaTitle>[];
+    for (final raw in eList(data['results'])) {
+      final found = ETmdbTitle.fromItem(raw);
+      if (found != null) items.add(_titleOf(found));
+    }
+    return items.isEmpty ? null : MediaRow(title: title, items: items);
+  }
+
   @override
   Future<List<MediaTitle>> search(String query) async {
     final catalog = _catalog;

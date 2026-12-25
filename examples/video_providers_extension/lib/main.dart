@@ -1590,10 +1590,19 @@ Future<String> mediaOp(String requestJson) async {
     return hostJsonEncode(<String, dynamic>{'error': 'Unknown provider'});
   }
   if (op == 'home') {
-    final items = await provider.homeItems();
+    final rows = await provider.homeRows();
     return hostJsonEncode(<String, dynamic>{
       'title': provider.name,
-      'items': [for (final t in items) _titleMap(t)],
+      'items': rows.isEmpty
+          ? <dynamic>[]
+          : [for (final t in rows.first.items) _titleMap(t)],
+      'rows': <Map<String, dynamic>>[
+        for (final row in rows)
+          <String, dynamic>{
+            'title': row.title,
+            'items': [for (final t in row.items) _titleMap(t)],
+          }
+      ],
     });
   }
   if (op == 'search') {

@@ -97,6 +97,14 @@ class StreamLinks {
   final List<Map<String, dynamic>> subtitles;
 }
 
+/// One named row of the home screen (Trending, Popular Movies, ...).
+class MediaRow {
+  const MediaRow({required this.title, required this.items});
+
+  final String title;
+  final List<MediaTitle> items;
+}
+
 /// A source. Every provider returns plain data objects.
 abstract class Provider {
   String get id;
@@ -106,6 +114,13 @@ abstract class Provider {
 
   /// The provider's home rail.
   Future<List<MediaTitle>> homeItems();
+
+  /// The provider's home rows. One row named after the provider by default;
+  /// providers with a richer home (several TMDB shelves, a catalog) override
+  /// it.
+  Future<List<MediaRow>> homeRows() async =>
+      <MediaRow>[MediaRow(title: name, items: await homeItems())];
+
   Future<List<MediaTitle>> search(String query);
   Future<TitleDetails> load(MediaTitle title);
   Future<StreamLinks?> loadLinks(MediaTitle title, Entry entry);
