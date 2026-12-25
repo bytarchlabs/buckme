@@ -61,7 +61,6 @@ class ExtensionTaskService {
   GlobalKey<ScaffoldMessengerState>? messengerKey;
 
   bool _busy = false;
-  int _generation = 0;
 
   bool get busy => _busy;
 
@@ -123,7 +122,6 @@ class ExtensionTaskService {
   }
 
   void _begin(String action, String name) {
-    _generation++;
     task.value = ExtensionTask(
         action: action, name: name, phase: 'Starting', progress: 0);
     _showBar();
@@ -140,15 +138,13 @@ class ExtensionTaskService {
   Future<void> _end(String phase, {bool failed = false}) async {
     final current = task.value;
     if (current == null) return;
-    final generation = _generation;
     task.value = current.copyWith(
         phase: phase, progress: 1, done: true, failed: failed);
     await _showNotification();
-    await Future<void>.delayed(const Duration(seconds: 2));
-    if (generation != _generation) return;
+    // The finished notification stays in the shade (replaced by the next
+    // task); the on-screen bar goes away at once, with no pending timer.
     task.value = null;
     _hideBar();
-    await NotificationService.instance.cancel(notificationId);
   }
 
   Future<void> _showNotification() async {
