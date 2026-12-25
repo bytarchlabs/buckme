@@ -9,6 +9,7 @@
 import 'dom.dart';
 import 'extractor_api.dart';
 import 'html.dart';
+import 'site_extractors.dart';
 import 'text.dart';
 
 /// Internet Archive: the item page lists its playable files.
@@ -49,12 +50,14 @@ class InternetArchiveExtractor extends ExtractorApi {
       }
       if (!isMedia) continue;
       final file = path.split('/').last.replaceAll('%20', ' ');
-      links.add(ExtractorLink(
-        source: name,
-        name: file,
-        url: fixUrl(href, url),
-        quality: qualityFromName(file),
-      ));
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: file,
+          url: fixUrl(href, url),
+          quality: qualityFromName(file),
+        ),
+      );
     }
     if (links.isNotEmpty) return links;
     // Fallback: the page's own video meta.
@@ -101,15 +104,17 @@ class BloggerExtractor extends ExtractorApi {
         final quality = format == 18
             ? 360
             : format == 22
-                ? 720
-                : qualityFromName(playUrl);
-        links.add(ExtractorLink(
-          source: name,
-          name: quality == null ? name : '${quality}p',
-          url: playUrl,
-          quality: quality,
-          referer: 'https://www.youtube.com/',
-        ));
+            ? 720
+            : qualityFromName(playUrl);
+        links.add(
+          ExtractorLink(
+            source: name,
+            name: quality == null ? name : '${quality}p',
+            url: playUrl,
+            quality: quality,
+            referer: 'https://www.youtube.com/',
+          ),
+        );
       }
     }
     return links;
@@ -139,7 +144,7 @@ class MediafireExtractor extends ExtractorApi {
         name: quality == null ? name : '${quality}p',
         url: fixUrl(video, mainUrl),
         quality: quality,
-      )
+      ),
     ];
   }
 }
@@ -208,12 +213,17 @@ class GenericM3u8Extractor extends ExtractorApi {
     }
     final html = await fetchText(url, referer: referer);
     final direct = group1(
-        html, '["\'](https?://[^"\']+(?:master|index)\\.m3u8[^"\']*)["\']');
+      html,
+      '["\'](https?://[^"\']+(?:master|index)\\.m3u8[^"\']*)["\']',
+    );
     final manifest =
         direct ?? group1(html, '["\']([^"\']+\\.m3u8[^"\']*)["\']');
     if (manifest == null) return const [];
-    return resolveM3u8(fixUrl(manifest, url),
-        name: name, referer: referer ?? url);
+    return resolveM3u8(
+      fixUrl(manifest, url),
+      name: name,
+      referer: referer ?? url,
+    );
   }
 }
 
@@ -236,8 +246,7 @@ class YourUploadExtractor extends ExtractorApi {
       final rest = script.substring(i + 'var jwplayerOptions = {'.length);
       final j = rest.indexOf(',\n');
       final data = j < 0 ? rest : rest.substring(0, j);
-      final file =
-          group1(data, "file\\s*:\\s*['\"]([^'\"]+)['\"]");
+      final file = group1(data, "file\\s*:\\s*['\"]([^'\"]+)['\"]");
       if (file == null) continue;
       return [
         ExtractorLink(
@@ -246,7 +255,7 @@ class YourUploadExtractor extends ExtractorApi {
           url: fixUrl(file, url),
           quality: quality,
           referer: url,
-        )
+        ),
       ];
     }
     return const [];
@@ -290,7 +299,7 @@ class KrakenfilesExtractor extends ExtractorApi {
     final link = attrOfNode(selectFirst(doc, 'source'), 'src');
     if (link == null || link.isEmpty) return const [];
     return [
-      ExtractorLink(source: name, name: name, url: fixUrl(link, mainUrl))
+      ExtractorLink(source: name, name: name, url: fixUrl(link, mainUrl)),
     ];
   }
 }
@@ -321,6 +330,7 @@ final List<ExtractorBuilder> kExtractors = [
       PixelDrainExtractor(fetch: fetch, decode: decode),
   ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
       KrakenfilesExtractor(fetch: fetch, decode: decode),
+  ...siteExtractors,
 ];
 
 /// The host part of [url] ("https://host:port/path" -> "host").
@@ -366,8 +376,11 @@ bool _isKnownExtractorHost(String url) {
 }
 
 /// The extractor that handles [url] (by host), or null.
-ExtractorApi? extractorFor(String url,
-    {ExtractorFetch? fetch, ExtractorDecode? decode}) {
+ExtractorApi? extractorFor(
+  String url, {
+  ExtractorFetch? fetch,
+  ExtractorDecode? decode,
+}) {
   final host = hostOf(url);
   if (host.isEmpty) return null;
   for (final build in kExtractors) {
@@ -415,10 +428,12 @@ ExtractionResult _sortedResult(ExtractionResult result) {
 /// The links (best quality first) and subtitles for [url]; empty when no
 /// extractor applies or the page holds none. When a page has no direct
 /// stream, up to [depth] levels of embedded frames on known hosts are tried.
-Future<ExtractionResult> extractMedia(String url,
-    {ExtractorFetch? fetch,
-    ExtractorDecode? decode,
-    int depth = 2}) async {
+Future<ExtractionResult> extractMedia(
+  String url, {
+  ExtractorFetch? fetch,
+  ExtractorDecode? decode,
+  int depth = 2,
+}) async {
   final extractor = extractorFor(url, fetch: fetch, decode: decode);
   if (extractor == null) return const ExtractionResult();
   final result = await extractor.extract(url);
@@ -427,8 +442,9 @@ Future<ExtractionResult> extractMedia(String url,
   }
   String page = '';
   try {
-    final response =
-        await (fetch ?? defaultExtractorFetch)(ExtractorRequest(url: url));
+    final response = await (fetch ?? defaultExtractorFetch)(
+      ExtractorRequest(url: url),
+    );
     page = response.body;
   } catch (_) {
     return const ExtractionResult();
@@ -444,13 +460,16 @@ Future<ExtractionResult> extractMedia(String url,
     if (tried >= 3) break;
     tried++;
     try {
-      final nested = await extractMedia(embedded,
-          fetch: fetch, decode: decode, depth: depth - 1);
+      final nested = await extractMedia(
+        embedded,
+        fetch: fetch,
+        decode: decode,
+        depth: depth - 1,
+      );
       links.addAll(nested.links);
       subtitles.addAll(nested.subtitles);
     } catch (_) {}
     if (links.isNotEmpty) break;
   }
-  return _sortedResult(
-      ExtractionResult(links: links, subtitles: subtitles));
+  return _sortedResult(ExtractionResult(links: links, subtitles: subtitles));
 }

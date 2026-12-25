@@ -57,8 +57,9 @@ String? unpackPacker(String source) {
     out.write(payload.substring(last, word.start));
     final token = word.group(0)!;
     final index = _unbase(token, radix);
-    final replacement =
-        index >= 0 && index < symbols.length ? symbols[index] : '';
+    final replacement = index >= 0 && index < symbols.length
+        ? symbols[index]
+        : '';
     out.write(replacement.isNotEmpty ? replacement : token);
     last = word.end;
   }
@@ -79,7 +80,221 @@ String getAndUnpack(String source) {
   return source.replaceRange(start, end, unpacked);
 }
 
-const String _digits = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+/// Evaluates a small JavaScript string expression: string literals joined
+/// with `+` and chained `.substring/.substr/.slice/.replace/.trim` calls.
+/// Returns null when the expression uses anything else (no JS engine here).
+String? evalJsString(String source) {
+  final parser = _JsStringParser(source);
+  try {
+    final value = parser.parseExpr();
+    parser.skipSpace();
+    return parser.atEnd ? value : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+class _JsStringParser {
+  _JsStringParser(this.source);
+
+  final String source;
+  int pos = 0;
+
+  bool get atEnd => pos >= source.length;
+
+  void skipSpace() {
+    while (!atEnd && ' \t\r\n'.contains(source[pos])) {
+      pos++;
+    }
+  }
+
+  String parseExpr() {
+    var value = parseTerm();
+    skipSpace();
+    while (!atEnd && source[pos] == '+') {
+      pos++;
+      value += parseTerm();
+      skipSpace();
+    }
+    return value;
+  }
+
+  String parseTerm() {
+    var value = parsePrimary();
+    skipSpace();
+    while (!atEnd && source[pos] == '.') {
+      pos++;
+      skipSpace();
+      final method = parseIdentifier();
+      skipSpace();
+      if (atEnd || source[pos] != '(') {
+        throw const FormatException('call expected');
+      }
+      pos++;
+      final args = parseArgs();
+      value = _apply(value, method, args);
+      skipSpace();
+    }
+    return value;
+  }
+
+  String parsePrimary() {
+    skipSpace();
+    if (atEnd) throw const FormatException('unexpected end');
+    final ch = source[pos];
+    if (ch == "'" || ch == '"') return parseString(ch);
+    if (ch == '(') {
+      pos++;
+      final value = parseExpr();
+      skipSpace();
+      if (atEnd || source[pos] != ')') {
+        throw const FormatException('unbalanced parentheses');
+      }
+      pos++;
+      return value;
+    }
+    if (_isDigit(ch)) return parseNumber();
+    if (ch == '-') {
+      pos++;
+      return '-' + parseNumber();
+    }
+    throw const FormatException('unsupported token');
+  }
+
+  List<String> parseArgs() {
+    final args = <String>[];
+    skipSpace();
+    if (!atEnd && source[pos] == ')') {
+      pos++;
+      return args;
+    }
+    while (true) {
+      args.add(parseExpr());
+      skipSpace();
+      if (atEnd) throw const FormatException('unclosed call');
+      if (source[pos] == ',') {
+        pos++;
+        continue;
+      }
+      if (source[pos] == ')') {
+        pos++;
+        return args;
+      }
+      throw const FormatException('bad argument list');
+    }
+  }
+
+  String parseString(String quote) {
+    pos++;
+    final out = StringBuffer();
+    while (!atEnd) {
+      final ch = source[pos];
+      pos++;
+      if (ch == quote) return out.toString();
+      if (ch != r'\') {
+        out.write(ch);
+        continue;
+      }
+      if (atEnd) break;
+      final escaped = source[pos];
+      pos++;
+      switch (escaped) {
+        case 'n':
+          out.write('\n');
+        case 't':
+          out.write('\t');
+        case 'r':
+          out.write('\r');
+        default:
+          out.write(escaped);
+      }
+    }
+    throw const FormatException('unterminated string');
+  }
+
+  String parseNumber() {
+    final start = pos;
+    while (!atEnd && _isDigit(source[pos])) {
+      pos++;
+    }
+    return source.substring(start, pos);
+  }
+
+  String parseIdentifier() {
+    final start = pos;
+    while (!atEnd && _isIdentifierChar(source[pos])) {
+      pos++;
+    }
+    if (start == pos) throw const FormatException('identifier expected');
+    return source.substring(start, pos);
+  }
+
+  static bool _isDigit(String ch) =>
+      ch.codeUnitAt(0) >= 48 && ch.codeUnitAt(0) <= 57;
+
+  static bool _isIdentifierChar(String ch) {
+    final code = ch.codeUnitAt(0);
+    return (code >= 48 && code <= 57) ||
+        (code >= 65 && code <= 90) ||
+        (code >= 97 && code <= 122) ||
+        ch == r'$' ||
+        ch == '_';
+  }
+
+  static int _arg(List<String> args, int index, int fallback) =>
+      index < args.length
+      ? int.tryParse(args[index].trim()) ?? fallback
+      : fallback;
+
+  static String _apply(String value, String method, List<String> args) {
+    final length = value.length;
+    switch (method) {
+      case 'substring':
+        var start = _arg(args, 0, 0).clamp(0, length);
+        var end = _arg(args, 1, length).clamp(0, length);
+        if (start > end) {
+          final swap = start;
+          start = end;
+          end = swap;
+        }
+        return value.substring(start, end);
+      case 'substr':
+        var start = _arg(args, 0, 0);
+        if (start < 0) start = (length + start).clamp(0, length);
+        start = start.clamp(0, length);
+        final count = _arg(args, 1, length - start);
+        final end = (start + count).clamp(start, length);
+        return value.substring(start, end);
+      case 'slice':
+        var start = _arg(args, 0, 0);
+        var end = _arg(args, 1, length);
+        if (start < 0) start = (length + start).clamp(0, length);
+        if (end < 0) end = (length + end).clamp(0, length);
+        start = start.clamp(0, length);
+        end = end.clamp(0, length);
+        return start >= end ? '' : value.substring(start, end);
+      case 'replace':
+        if (args.length < 2) return value;
+        return value.replaceFirst(args[0], args[1]);
+      case 'replaceAll':
+        if (args.length < 2) return value;
+        return value.replaceAll(args[0], args[1]);
+      case 'toString':
+        return value;
+      case 'trim':
+        return value.trim();
+      case 'toLowerCase':
+        return value.toLowerCase();
+      case 'toUpperCase':
+        return value.toUpperCase();
+      default:
+        throw const FormatException('unsupported method');
+    }
+  }
+}
+
+const String _digits =
+    '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 int _unbase(String word, int radix) {
   if (radix < 2 || radix > _digits.length) return -1;
