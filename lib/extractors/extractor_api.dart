@@ -28,12 +28,16 @@ Object? defaultExtractorDecode(String source) => jsonDecode(source);
 
 abstract class ExtractorApi {
   ExtractorApi({ExtractorFetch? fetch, ExtractorDecode? decode})
-      : _fetch = fetch ?? defaultExtractorFetch,
-        _decode = decode ?? defaultExtractorDecode;
+    : _fetch = fetch ?? defaultExtractorFetch,
+      _decode = decode ?? defaultExtractorDecode;
 
   final ExtractorFetch _fetch;
   final ExtractorDecode _decode;
   final List<ExtractorSubtitle> _subtitles = [];
+
+  /// The fetcher this extractor was built with, for extractors that resolve
+  /// nested hosts.
+  ExtractorFetch get fetcher => _fetch;
 
   String get name;
   String get mainUrl;
@@ -58,7 +62,9 @@ abstract class ExtractorApi {
     _subtitles.clear();
     final links = await getUrl(url, referer: referer);
     return ExtractionResult(
-        links: links, subtitles: List.unmodifiable(_subtitles));
+      links: links,
+      subtitles: List.unmodifiable(_subtitles),
+    );
   }
 
   /// Sends a full request and returns its response (status, final URL,
@@ -73,17 +79,18 @@ abstract class ExtractorApi {
   }) {
     final merged = <String, String>{...?headers};
     if (referer != null && referer.isNotEmpty) {
-      final hasReferer =
-          merged.keys.any((k) => k.toLowerCase() == 'referer');
+      final hasReferer = merged.keys.any((k) => k.toLowerCase() == 'referer');
       if (!hasReferer) merged['Referer'] = referer;
     }
-    return _fetch(ExtractorRequest(
-      url: url,
-      method: method,
-      headers: merged,
-      body: body,
-      followRedirects: followRedirects,
-    ));
+    return _fetch(
+      ExtractorRequest(
+        url: url,
+        method: method,
+        headers: merged,
+        body: body,
+        followRedirects: followRedirects,
+      ),
+    );
   }
 
   /// Fetches [url] with optional headers/referer and returns the body text.
@@ -95,12 +102,14 @@ abstract class ExtractorApi {
     String body = '',
     bool followRedirects = true,
   }) async {
-    final response = await send(url,
-        method: method,
-        headers: headers,
-        referer: referer,
-        body: body,
-        followRedirects: followRedirects);
+    final response = await send(
+      url,
+      method: method,
+      headers: headers,
+      referer: referer,
+      body: body,
+      followRedirects: followRedirects,
+    );
     return response.body;
   }
 
@@ -112,15 +121,22 @@ abstract class ExtractorApi {
     String? referer,
   }) {
     final body = fields.entries
-        .map((e) =>
-            '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+        .map(
+          (e) =>
+              '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}',
+        )
         .join('&');
     final merged = <String, String>{
       'content-type': 'application/x-www-form-urlencoded',
       ...?headers,
     };
-    return send(url,
-        method: 'POST', headers: merged, referer: referer, body: body);
+    return send(
+      url,
+      method: 'POST',
+      headers: merged,
+      referer: referer,
+      body: body,
+    );
   }
 
   /// POSTs a JSON body.
@@ -134,11 +150,13 @@ abstract class ExtractorApi {
       'content-type': 'application/json',
       ...?headers,
     };
-    return send(url,
-        method: 'POST',
-        headers: merged,
-        referer: referer,
-        body: jsonEncode(value));
+    return send(
+      url,
+      method: 'POST',
+      headers: merged,
+      referer: referer,
+      body: jsonEncode(value),
+    );
   }
 
   /// Decodes JSON with the injected decoder.
@@ -165,29 +183,33 @@ abstract class ExtractorApi {
           referer: referer,
           headers: headers,
           isM3u8: true,
-        )
+        ),
       ];
     }
     final playlist = parseHls(text, streamUrl);
     if (playlist.iFramesOnly) return const <ExtractorLink>[];
     for (final track in playlist.media) {
       if (track.type != 'SUBTITLES' || track.uri.isEmpty) continue;
-      addSubtitle(ExtractorSubtitle(
-        url: track.uri,
-        label: track.name,
-        language: normalizeLanguage(
-            track.language.isNotEmpty ? track.language : track.name),
-        kind: 'subtitles',
-        referer: referer,
-        headers: headers,
-      ));
+      addSubtitle(
+        ExtractorSubtitle(
+          url: track.uri,
+          label: track.name,
+          language: normalizeLanguage(
+            track.language.isNotEmpty ? track.language : track.name,
+          ),
+          kind: 'subtitles',
+          referer: referer,
+          headers: headers,
+        ),
+      );
     }
     final audioGroups = <String>{
       for (final track in playlist.media)
-        if (track.type == 'AUDIO' && track.uri.isNotEmpty) track.groupId
+        if (track.type == 'AUDIO' && track.uri.isNotEmpty) track.groupId,
     };
-    final needsMaster = playlist.variants
-        .any((v) => v.audioGroup.isNotEmpty && audioGroups.contains(v.audioGroup));
+    final needsMaster = playlist.variants.any(
+      (v) => v.audioGroup.isNotEmpty && audioGroups.contains(v.audioGroup),
+    );
     if (needsMaster) {
       // Separate audio renditions need the master playlist; the player picks
       // the matching audio group itself.
@@ -199,22 +221,24 @@ abstract class ExtractorApi {
           referer: referer,
           headers: headers,
           isM3u8: true,
-        )
+        ),
       ];
     }
     if (playlist.variants.isNotEmpty) {
       final links = <ExtractorLink>[];
       for (final v in playlist.variants) {
         final label = qualityLabel(v.quality);
-        links.add(ExtractorLink(
-          source: name,
-          name: label.isEmpty ? name : label,
-          url: v.url,
-          quality: v.quality,
-          referer: referer,
-          headers: headers,
-          isM3u8: true,
-        ));
+        links.add(
+          ExtractorLink(
+            source: name,
+            name: label.isEmpty ? name : label,
+            url: v.url,
+            quality: v.quality,
+            referer: referer,
+            headers: headers,
+            isM3u8: true,
+          ),
+        );
       }
       return links;
     }
@@ -228,24 +252,26 @@ abstract class ExtractorApi {
         referer: referer,
         headers: headers,
         isM3u8: true,
-      )
+      ),
     ];
   }
 
   /// The links a jwplayer setup script holds (CloudStream's JwPlayerHelper):
   /// the "sources" files, or failing that any HLS url in the script.
   List<ExtractorLink> jwPlayerLinks(
-      String script, {
-      required String base,
-      Map<String, String> headers = const {},
-    }) {
+    String script, {
+    required String base,
+    Map<String, String> headers = const {},
+  }) {
     final links = <ExtractorLink>[];
     for (final block in allMatches(script, '"?sources"?:\\s*(\\[.*?\\])')) {
       final raw = block.group(1) ?? '';
       var marked = raw;
       for (final key in ['file', 'label', 'type']) {
         marked = marked.replaceAll(
-            RegExp('"?' + key + '"?:'), '"' + key + '":');
+          RegExp('"?' + key + '"?:'),
+          '"' + key + '":',
+        );
       }
       dynamic data;
       try {
@@ -267,61 +293,72 @@ abstract class ExtractorApi {
         final file = (item['file'] ?? '').toString();
         if (file.isEmpty) continue;
         final label = (item['label'] ?? 'JWPlayer').toString();
-        links.add(ExtractorLink(
-          source: 'JWPlayer',
-          name: label,
-          url: fixUrl(file, base),
-          quality: qualityFromName(label),
-          referer: base,
-          headers: headers,
-          isM3u8: file.contains('.m3u8') || file.contains('.txt'),
-        ));
+        links.add(
+          ExtractorLink(
+            source: 'JWPlayer',
+            name: label,
+            url: fixUrl(file, base),
+            quality: qualityFromName(label),
+            referer: base,
+            headers: headers,
+            isM3u8: file.contains('.m3u8') || file.contains('.txt'),
+          ),
+        );
       }
     }
     if (links.isEmpty) {
-      for (final m
-          in allMatches(script, "file\\s*:\\s*['\"]([^'\"]+)['\"]")) {
+      for (final m in allMatches(script, "file\\s*:\\s*['\"]([^'\"]+)['\"]")) {
         final file = m.group(1) ?? '';
         if (file.isEmpty) continue;
         if (!file.startsWith('http') && !file.startsWith('/')) continue;
-        links.add(ExtractorLink(
-          source: 'JWPlayer',
-          name: 'JWPlayer',
-          url: fixUrl(file, base),
-          referer: base,
-          headers: headers,
-          isM3u8: file.contains('.m3u8') || file.contains('.txt'),
-        ));
+        links.add(
+          ExtractorLink(
+            source: 'JWPlayer',
+            name: 'JWPlayer',
+            url: fixUrl(file, base),
+            referer: base,
+            headers: headers,
+            isM3u8: file.contains('.m3u8') || file.contains('.txt'),
+          ),
+        );
       }
     }
     if (links.isEmpty) {
       for (final m in allMatches(
-          script, "[:=]\\s*['\"]([^'\"\\s]+(?:\\.m3u8|master\\.txt)[^'\"\\s]*)['\"]")) {
+        script,
+        "[:=]\\s*['\"]([^'\"\\s]+(?:\\.m3u8|master\\.txt)[^'\"\\s]*)['\"]",
+      )) {
         final url = m.group(1) ?? '';
         if (url.isEmpty) continue;
-        links.add(ExtractorLink(
-          source: 'JWPlayer',
-          name: 'JWPlayer',
-          url: fixUrl(url, base),
-          referer: base,
-          headers: headers,
-          isM3u8: true,
-        ));
+        links.add(
+          ExtractorLink(
+            source: 'JWPlayer',
+            name: 'JWPlayer',
+            url: fixUrl(url, base),
+            referer: base,
+            headers: headers,
+            isM3u8: true,
+          ),
+        );
       }
     }
     return links;
   }
 
   /// The caption/subtitle tracks a jwplayer setup script holds.
-  List<ExtractorSubtitle> jwPlayerSubtitles(String script,
-      {required String base}) {
+  List<ExtractorSubtitle> jwPlayerSubtitles(
+    String script, {
+    required String base,
+  }) {
     final subtitles = <ExtractorSubtitle>[];
     for (final block in allMatches(script, '"?tracks"?:\\s*(\\[.*?\\])')) {
       final raw = block.group(1) ?? '';
       var marked = raw;
       for (final key in ['file', 'kind', 'label']) {
         marked = marked.replaceAll(
-            RegExp('"?' + key + '"?:'), '"' + key + '":');
+          RegExp('"?' + key + '"?:'),
+          '"' + key + '":',
+        );
       }
       dynamic data;
       try {
@@ -345,13 +382,15 @@ abstract class ExtractorApi {
         final kind = (item['kind'] ?? '').toString().toLowerCase();
         if (file.isEmpty || label.isEmpty) continue;
         if (!kind.contains('caption') && !kind.contains('subtitle')) continue;
-        subtitles.add(ExtractorSubtitle(
-          url: fixUrl(file, base),
-          label: label,
-          language: normalizeLanguage(label),
-          kind: kind,
-          referer: base,
-        ));
+        subtitles.add(
+          ExtractorSubtitle(
+            url: fixUrl(file, base),
+            label: label,
+            language: normalizeLanguage(label),
+            kind: kind,
+            referer: base,
+          ),
+        );
       }
     }
     return subtitles;
@@ -385,8 +424,7 @@ class ExtractorLink {
   Map<String, String> get allHeaders {
     final ref = referer;
     if (ref == null || ref.isEmpty) return headers;
-    final hasReferer =
-        headers.keys.any((k) => k.toLowerCase() == 'referer');
+    final hasReferer = headers.keys.any((k) => k.toLowerCase() == 'referer');
     if (hasReferer) return headers;
     return {...headers, 'Referer': ref};
   }
@@ -413,10 +451,7 @@ class ExtractorSubtitle {
 
 /// Everything one extraction found.
 class ExtractionResult {
-  const ExtractionResult({
-    this.links = const [],
-    this.subtitles = const [],
-  });
+  const ExtractionResult({this.links = const [], this.subtitles = const []});
 
   final List<ExtractorLink> links;
   final List<ExtractorSubtitle> subtitles;

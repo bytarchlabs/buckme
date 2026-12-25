@@ -1498,6 +1498,229 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
       expect(extractorFor('https://upstream.to/e/x'), isA<UpstreamExtractor>());
     });
   });
+  group('batch 7 extractors', () {
+    String b64Url(List<int> bytes) =>
+        base64UrlEncode(bytes).replaceAll('=', '');
+
+    test('Byse decrypts the GCM playback', () async {
+      final key = List<int>.generate(16, (i) => i + 1);
+      final iv = List<int>.generate(12, (i) => i + 20);
+      const sourcesJson =
+          '{"sources":[{"url":"https://cdn.test/byse/master.m3u8"}]}';
+      final payload = b64Url(
+        await aesGcmEncrypt(utf8.encode(sourcesJson), key, iv),
+      );
+      final ex = ByseSXExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://byse.sx/api/videos/CODE/embed/details') {
+            return ExtractorResponse.ok(
+              '{"embed_frame_url":"https://embed.test/frame/CODE2"}',
+              url: request.url,
+            );
+          }
+          if (request.url ==
+              'https://embed.test/api/videos/CODE2/embed/playback') {
+            expect(request.headers['x-embed-parent'], 'https://byse.sx/e/CODE');
+            return ExtractorResponse.ok(
+              '{"playback":{"algorithm":"aes-gcm",'
+              '"iv":"${b64Url(iv)}","payload":"$payload",'
+              '"key_parts":["${b64Url(key.sublist(0, 5))}",'
+              '"${b64Url(key.sublist(5))}"]}}',
+              url: request.url,
+            );
+          }
+          return ExtractorResponse.ok(
+            '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\n1080/index.m3u8\n',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://byse.sx/e/CODE');
+      expect(links.single.url, 'https://cdn.test/byse/1080/index.m3u8');
+      expect(links.single.quality, 1080);
+    });
+
+    test('Cda reads the player data', () async {
+      final ex = CdaExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://ebd.cda.pl/647x500/abc');
+          expect(request.headers['Cookie'], 'cda.player=html5');
+          return ExtractorResponse.ok(
+            '<div player_data=\'{"video":{"file":"https://cdn.test/cda.mp4"}}\'>'
+            '</div>',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://ebd.cda.pl/647x500/abc');
+      expect(links.single.url, 'https://cdn.test/cda.mp4');
+      expect(links.single.referer, 'https://ebd.cda.pl/647x500/abc');
+    });
+
+    test('CineMM redirects to a VidHide mirror', () async {
+      final ex = CineMMRedirectExtractor(
+        fetch: (request) async {
+          final uri = Uri.parse(request.url);
+          expect(CineMMRedirectExtractor.mirrors, contains(uri.host));
+          expect(uri.path, '/video/VID');
+          return ExtractorResponse.ok(
+            '<script>jwplayer("v").setup({ sources: '
+            '[{ file: "https://cdn.test/cm.mp4", label: "720p" }] });</script>',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://hglink.to/video/VID');
+      expect(links.single.url, 'https://cdn.test/cm.mp4');
+    });
+
+    test('CloudMailRu builds the public HLS url', () async {
+      final ex = CloudMailRuExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '{"videowl_view":{"count":"1","url":"https://cdn.mail.test"}}',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://cloud.mail.ru/public/abc/xyz');
+      expect(
+        links.single.url,
+        'https://cdn.mail.test/0p/YWJjL3h5eg==.m3u8?double_encode=1',
+      );
+      expect(links.single.referer, 'https://cloud.mail.ru/');
+    });
+
+    test('ContentX reads the main and dubbed sources', () async {
+      final pages = <String, String>{
+        'https://contentx.me/e/abc':
+            "<script>window.openPlayer('VID1')</script>"
+            '"file":"https://cdn.test/en.vtt","label":"English"'
+            ',"DUB1","Türkçe"',
+        'https://contentx.me/source2.php?v=VID1':
+            'var x = {"file":"https://cdn.test/v1.m3u8"};',
+        'https://contentx.me/source2.php?v=DUB1':
+            'var x = {"file":"https://cdn.test/v2.m3u8"};',
+      };
+      final ex = ContentXExtractor(
+        fetch: (request) async =>
+            ExtractorResponse.ok(pages[request.url] ?? '', url: request.url),
+      );
+      final result = await ex.extract(
+        'https://contentx.me/e/abc',
+        referer: 'https://ref.test/',
+      );
+      expect(result.links.map((l) => l.url).toList(), [
+        'https://cdn.test/v1.m3u8',
+        'https://cdn.test/v2.m3u8',
+      ]);
+      expect(result.links.last.source, 'ContentX Türkçe Dublaj');
+      expect(result.subtitles.single.url, 'https://cdn.test/en.vtt');
+    });
+
+    test('Emturbovid reads urlPlay', () async {
+      final ex = EmturbovidExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          "<script>var urlPlay = 'https://cdn.test/emt.m3u8';</script>",
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://emturbovid.com/t/1');
+      expect(links.single.url, 'https://cdn.test/emt.m3u8');
+      expect(links.single.isM3u8, isTrue);
+    });
+
+    test('Goodstream reads the file entry', () async {
+      final ex = GoodstreamExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script>var cfg = { file: '
+          '"https://cdn.example.test/a/b.mp4?x=1&y=2", };</script>',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://goodstream.uno/e/abc');
+      expect(links.single.url, 'https://cdn.example.test/a/b.mp4?x=1&y=2');
+      expect(links.single.referer, 'https://goodstream.uno');
+    });
+
+    test('HDMomPlayer reads the plain file and tracks', () async {
+      final ex = HDMomPlayerExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script>var cfg = { file:"https://cdn.test/hdm.mp4", '
+          'tracks:[{"file":"/sub.vtt","label":"English"},'
+          '{"file":"/forced.vtt","label":"Forced"}] }</script>',
+          url: request.url,
+        ),
+        decode: (source) => jsonDecode(source),
+      );
+      final result = await ex.extract('https://hdmomplayer.com/e/abc');
+      expect(result.links.single.url, 'https://cdn.test/hdm.mp4');
+      expect(result.subtitles.single.url, 'https://hdmomplayer.com/sub.vtt');
+      expect(result.subtitles.single.label, 'English');
+    });
+
+    test('HDPlayerSystem posts the hash', () async {
+      final ex = HDPlayerSystemExtractor(
+        fetch: (request) async {
+          expect(
+            request.url,
+            'https://hdplayersystem.live/player/index.php?data=VID&do=getVideo',
+          );
+          expect(request.body, 'hash=VID&r=https%3A%2F%2Fref.test%2F');
+          return ExtractorResponse.ok(
+            '{"hls":"https://cdn.test/hls.m3u8",'
+            '"videoSource":"https://cdn.test/src.m3u8",'
+            '"securedLink":"https://cdn.test/sec.m3u8"}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl(
+        'https://hdplayersystem.live/video/VID',
+        referer: 'https://ref.test/',
+      );
+      expect(links.single.url, 'https://cdn.test/sec.m3u8');
+      expect(links.single.referer, 'https://ref.test/');
+    });
+
+    test('the registry routes batch 7 hosts', () {
+      expect(extractorFor('https://byse.sx/e/x'), isA<ByseSXExtractor>());
+      expect(extractorFor('https://ebd.cda.pl/x'), isA<CdaExtractor>());
+      expect(
+        extractorFor('https://hglink.to/x'),
+        isA<CineMMRedirectExtractor>(),
+      );
+      expect(
+        extractorFor('https://habetar.com/e/x'),
+        isA<VidHideProExtractor>(),
+      );
+      expect(
+        extractorFor('https://cloud.mail.ru/public/x'),
+        isA<CloudMailRuExtractor>(),
+      );
+      expect(
+        extractorFor('https://hotlinger.com/e/x'),
+        isA<ContentXExtractor>(),
+      );
+      expect(
+        extractorFor('https://emturbovid.com/t/x'),
+        isA<EmturbovidExtractor>(),
+      );
+      expect(
+        extractorFor('https://goodstream.uno/e/x'),
+        isA<GoodstreamExtractor>(),
+      );
+      expect(
+        extractorFor('https://hdmomplayer.com/e/x'),
+        isA<HDMomPlayerExtractor>(),
+      );
+      expect(
+        extractorFor('https://hdplayersystem.live/video/x'),
+        isA<HDPlayerSystemExtractor>(),
+      );
+    });
+  });
 }
 
 /// The inverse of Voe's decoder, to build a fixture payload.

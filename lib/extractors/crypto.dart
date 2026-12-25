@@ -29,9 +29,8 @@ List<int> hexToBytes(String hex) {
 }
 
 /// Lowercase hex of [bytes].
-String bytesToHex(List<int> bytes) => bytes
-    .map((b) => (b & 0xff).toRadixString(16).padLeft(2, '0'))
-    .join();
+String bytesToHex(List<int> bytes) =>
+    bytes.map((b) => (b & 0xff).toRadixString(16).padLeft(2, '0')).join();
 
 /// Base64-decoded bytes.
 List<int> base64ToBytes(String text) => base64Decode(text);
@@ -50,13 +49,19 @@ AesCbc _aesCbc(List<int> key, bool padding) {
   switch (key.length) {
     case 16:
       return AesCbc.with128bits(
-          macAlgorithm: MacAlgorithm.empty, paddingAlgorithm: pad);
+        macAlgorithm: MacAlgorithm.empty,
+        paddingAlgorithm: pad,
+      );
     case 24:
       return AesCbc.with192bits(
-          macAlgorithm: MacAlgorithm.empty, paddingAlgorithm: pad);
+        macAlgorithm: MacAlgorithm.empty,
+        paddingAlgorithm: pad,
+      );
     case 32:
       return AesCbc.with256bits(
-          macAlgorithm: MacAlgorithm.empty, paddingAlgorithm: pad);
+        macAlgorithm: MacAlgorithm.empty,
+        paddingAlgorithm: pad,
+      );
   }
   throw ArgumentError('AES key must be 16, 24 or 32 bytes');
 }
@@ -75,8 +80,11 @@ Future<List<int>> aesCbcEncrypt(
   bool padding = true,
 }) async {
   final cipher = _aesCbc(key, padding);
-  final box = await cipher.encrypt(data,
-      secretKey: SecretKeyData(key), nonce: _checkIv(iv));
+  final box = await cipher.encrypt(
+    data,
+    secretKey: SecretKeyData(key),
+    nonce: _checkIv(iv),
+  );
   return box.cipherText;
 }
 
@@ -90,6 +98,56 @@ Future<List<int>> aesCbcDecrypt(
   final cipher = _aesCbc(key, padding);
   final box = SecretBox(data, nonce: _checkIv(iv), mac: Mac.empty);
   return cipher.decrypt(box, secretKey: SecretKeyData(key));
+}
+
+/// AES-GCM encrypts [data] with [key] and [iv]; the 16-byte tag is appended
+/// to the ciphertext.
+Future<List<int>> aesGcmEncrypt(
+  List<int> data,
+  List<int> key,
+  List<int> iv, {
+  List<int> aad = const [],
+}) async {
+  final cipher = _aesGcm(key);
+  final box = await cipher.encrypt(
+    data,
+    secretKey: SecretKeyData(key),
+    nonce: _checkGcmIv(iv),
+    aad: aad,
+  );
+  return [...box.cipherText, ...box.mac.bytes];
+}
+
+/// AES-GCM decrypts [data] (ciphertext followed by the 16-byte tag) with
+/// [key] and [iv].
+Future<List<int>> aesGcmDecrypt(
+  List<int> data,
+  List<int> key,
+  List<int> iv, {
+  List<int> aad = const [],
+}) async {
+  if (data.length < 16) {
+    throw ArgumentError('AES-GCM data must end with a 16-byte tag');
+  }
+  final cipher = _aesGcm(key);
+  final box = SecretBox(
+    data.sublist(0, data.length - 16),
+    nonce: _checkGcmIv(iv),
+    mac: Mac(data.sublist(data.length - 16)),
+  );
+  return cipher.decrypt(box, secretKey: SecretKeyData(key), aad: aad);
+}
+
+AesGcm _aesGcm(List<int> key) => switch (key.length) {
+  16 => AesGcm.with128bits(),
+  24 => AesGcm.with192bits(),
+  32 => AesGcm.with256bits(),
+  _ => throw ArgumentError('AES key must be 16, 24 or 32 bytes'),
+};
+
+List<int> _checkGcmIv(List<int> iv) {
+  if (iv.isEmpty) throw ArgumentError('AES-GCM nonce must not be empty');
+  return iv;
 }
 
 /// OpenSSL/CryptoJS EVP_BytesToKey with MD5, returning key bytes followed by
@@ -133,7 +191,10 @@ Future<String> cryptoJsDecrypt(String password, String cipherTextBase64) async {
   final body = raw.sublist(16);
   final derived = deriveKeyAndIv(utf8.encode(password), salt);
   final clear = await aesCbcDecrypt(
-      body, derived.sublist(0, 32), derived.sublist(32, 48));
+    body,
+    derived.sublist(0, 32),
+    derived.sublist(32, 48),
+  );
   return utf8.decode(clear);
 }
 
@@ -151,11 +212,10 @@ Future<String> cryptoJsEncrypt(
   }
   final derived = deriveKeyAndIv(utf8.encode(password), saltBytes);
   final encrypted = await aesCbcEncrypt(
-      utf8.encode(plainText), derived.sublist(0, 32), derived.sublist(32, 48));
-  final out = <int>[
-    ...utf8.encode('Salted__'),
-    ...saltBytes,
-    ...encrypted,
-  ];
+    utf8.encode(plainText),
+    derived.sublist(0, 32),
+    derived.sublist(32, 48),
+  );
+  final out = <int>[...utf8.encode('Salted__'), ...saltBytes, ...encrypted];
   return bytesToBase64(out);
 }

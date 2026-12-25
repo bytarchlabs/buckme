@@ -692,6 +692,16 @@ class VidHideProExtractor extends ExtractorApi {
     'https://dhtpre.com',
     'https://peytonepre.com',
     'https://vidhide.com',
+    'https://hgplaycdn.com',
+    'https://habetar.com',
+    'https://yuguaab.com',
+    'https://guxhag.com',
+    'https://auvexiug.com',
+    'https://xenolyzb.com',
+    'https://haxloppd.com',
+    'https://cavanhabg.com',
+    'https://dumbalag.com',
+    'https://uasopt.com',
   ];
 
   @override
@@ -814,30 +824,9 @@ class GdriveplayerExtractor extends ExtractorApi {
   }
 
   Future<String?> _decrypt(String data, String password) async {
-    try {
-      final parsed = decodeJson(data);
-      if (parsed is! Map) return null;
-      final ct = (parsed['ct'] ?? '').toString();
-      final iv = (parsed['iv'] ?? '').toString();
-      final salt = (parsed['s'] ?? '').toString();
-      final ivLength = iv.length ~/ 2;
-      final derived = deriveKeyAndIv(
-        utf8.encode(password),
-        hexToBytes(salt),
-        keyLength: 32,
-        ivLength: ivLength,
-      );
-      final clear = await aesCbcDecrypt(
-        base64ToBytes(ct),
-        derived.sublist(0, 32),
-        derived.sublist(32),
-        padding: false,
-      );
-      return getAndUnpack(utf8.decode(clear, allowMalformed: true))
-          .replaceAll('\\', '');
-    } catch (_) {
-      return null;
-    }
+    final clear = await _cryptoAesJson(data, password, padding: false);
+    if (clear == null) return null;
+    return getAndUnpack(clear).replaceAll('\\', '');
   }
 }
 
@@ -2743,6 +2732,487 @@ class UpstreamExtractor extends ExtractorApi {
   }
 }
 
+/// Byse: the playback payload is AES-GCM encrypted with two key parts.
+class ByseSXExtractor extends ExtractorApi {
+  ByseSXExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Byse';
+  @override
+  String get mainUrl => 'https://byse.sx';
+  @override
+  List<String> get aliases => const [
+    'https://bysezejataos.com',
+    'https://bysebuho.com',
+    'https://bysevepoin.com',
+    'https://byseqekaho.com',
+  ];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final refererUrl = _originOf(url);
+    final details = _tryDecode(
+      await fetchText('$refererUrl/api/videos/${_codeOf(url)}/embed/details'),
+    );
+    final embedFrame = _textAt(details, ['embed_frame_url']);
+    if (embedFrame.isEmpty) return const [];
+    final playback = _tryDecode(
+      await fetchText(
+        '${_originOf(embedFrame)}/api/videos/${_codeOf(embedFrame)}/embed/playback',
+        headers: {
+          'accept': '*/*',
+          'accept-language': 'en-US,en;q=0.5',
+          'priority': 'u=1, i',
+          'referer': embedFrame,
+          'x-embed-parent': url,
+        },
+      ),
+    );
+    final data = _at(playback, ['playback']);
+    final keyParts = _at(data, ['key_parts']);
+    if (keyParts is! List || keyParts.length < 2) return const [];
+    final key = <int>[
+      ..._b64Url('${keyParts[0]}'),
+      ..._b64Url('${keyParts[1]}'),
+    ];
+    final iv = _b64Url(_textAt(data, ['iv']));
+    final payload = _b64Url(_textAt(data, ['payload']));
+    if (key.isEmpty || iv.isEmpty || payload.length < 16) return const [];
+    final clear = await aesGcmDecrypt(payload, key, iv);
+    var json = utf8.decode(clear, allowMalformed: true);
+    if (json.startsWith('\uFEFF')) json = json.substring(1);
+    final sources = _at(_tryDecode(json), ['sources']);
+    if (sources is! List || sources.isEmpty) return const [];
+    final streamUrl = _textAt(sources.first, ['url']);
+    if (streamUrl.isEmpty) return const [];
+    return resolveM3u8(
+      streamUrl,
+      name: name,
+      referer: mainUrl,
+      headers: {'Referer': refererUrl},
+    );
+  }
+
+  static String _codeOf(String url) {
+    final path = Uri.tryParse(url)?.path ?? '';
+    final trimmed = path.replaceFirst(RegExp(r'/+$'), '');
+    return trimmed.split('/').last;
+  }
+}
+
+/// Base64url-decoded bytes.
+List<int> _b64Url(String input) {
+  var fixed = input.replaceAll('-', '+').replaceAll('_', '/');
+  final pad = (4 - fixed.length % 4) % 4;
+  fixed += List.filled(pad, '=').join();
+  return base64ToBytes(fixed);
+}
+
+/// Cda (Polish host): the player data attribute holds an obfuscated file.
+class CdaExtractor extends ExtractorApi {
+  CdaExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Cda';
+  @override
+  String get mainUrl => 'https://ebd.cda.pl';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final mediaId = url.split('/').last.split('?').first;
+    final pageUrl = 'https://ebd.cda.pl/647x500/$mediaId';
+    final doc = parseHtml(
+      await fetchText(
+        pageUrl,
+        headers: {'Referer': pageUrl, 'Cookie': 'cda.player=html5'},
+      ),
+    );
+    final raw = attrOfNode(selectFirst(doc, '[player_data]'), 'player_data');
+    if (raw == null) return const [];
+    final file = _textAt(_tryDecode(raw), ['video', 'file']);
+    if (file.isEmpty) return const [];
+    return [
+      ExtractorLink(
+        source: name,
+        name: name,
+        url: _cdaFile(file),
+        referer: pageUrl,
+      ),
+    ];
+  }
+
+  static String _cdaFile(String value) {
+    if (value.startsWith('uggc')) {
+      final decoded = _rot13(value);
+      return decoded.endsWith('adc.mp4')
+          ? decoded.replaceAll('adc.mp4', '.mp4')
+          : decoded;
+    }
+    if (value.startsWith('http')) return value;
+    var a = value
+        .replaceAll('_XDDD', '')
+        .replaceAll('_CDA', '')
+        .replaceAll('_ADC', '')
+        .replaceAll('_CXD', '')
+        .replaceAll('_QWE', '')
+        .replaceAll('_Q5', '')
+        .replaceAll('_IKSDE', '');
+    a = Uri.decodeComponent(a);
+    final out = StringBuffer();
+    for (final char in a.split('')) {
+      final code = char.codeUnitAt(0);
+      if (code >= 33 && code <= 126) {
+        out.writeCharCode(33 + (code + 14) % 94);
+      } else {
+        out.write(char);
+      }
+    }
+    a = out
+        .toString()
+        .replaceAll('.cda.mp4', '')
+        .replaceAll('.2cda.pl', '.cda.pl')
+        .replaceAll('.3cda.pl', '.cda.pl');
+    if (a.contains('/upstream')) {
+      return 'https://${a.replaceAll('/upstream', '.mp4/upstream')}';
+    }
+    return 'https://$a.mp4';
+  }
+
+  static String _rot13(String input) {
+    final out = StringBuffer();
+    for (final char in input.split('')) {
+      final code = char.codeUnitAt(0);
+      if ((code >= 65 && code <= 77) || (code >= 97 && code <= 109)) {
+        out.writeCharCode(code + 13);
+      } else if ((code >= 78 && code <= 90) || (code >= 110 && code <= 122)) {
+        out.writeCharCode(code - 13);
+      } else {
+        out.write(char);
+      }
+    }
+    return out.toString();
+  }
+}
+
+/// CineMM: redirects pick a random mirror, each one a VidHidePro host.
+class CineMMRedirectExtractor extends ExtractorApi {
+  CineMMRedirectExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'CineMMRedirect';
+  @override
+  String get mainUrl => 'https://hglink.to';
+  @override
+  List<String> get aliases => const ['https://dhcplay.com'];
+
+  static const List<String> mirrors = [
+    'hgplaycdn.com',
+    'habetar.com',
+    'yuguaab.com',
+    'guxhag.com',
+    'auvexiug.com',
+    'xenolyzb.com',
+    'haxloppd.com',
+    'cavanhabg.com',
+    'dumbalag.com',
+    'uasopt.com',
+  ];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final videoId = Uri.tryParse(url)?.path ?? '';
+    final mirror = mirrors[Random().nextInt(mirrors.length)];
+    return VidHideProExtractor(fetch: fetcher)
+        .getUrl('https://$mirror$videoId', referer: referer);
+  }
+}
+
+/// CloudMailRu: the video page names the HLS base for the public id.
+class CloudMailRuExtractor extends ExtractorApi {
+  CloudMailRuExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'CloudMailRu';
+  @override
+  String get mainUrl => 'https://cloud.mail.ru';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final headers = <String, String>{
+      'Accept': '*/*',
+      'Connection': 'keep-alive',
+      'Sec-Fetch-Dest': 'empty',
+      'Sec-Fetch-Mode': 'cors',
+      'Sec-Fetch-Site': 'cross-site',
+      'Origin': mainUrl,
+    };
+    final vidId = utf8.encode(url.split('public/').last);
+    final encoded = bytesToBase64(vidId);
+    final page = await fetchText(url, headers: headers);
+    final base = firstMatch(
+      page,
+      'videowl_view":\\{"count":"1","url":"([^"]*)"\\}',
+      dotAll: false,
+    )?.group(1);
+    if (base == null || base.isEmpty) return const [];
+    return [
+      ExtractorLink(
+        source: name,
+        name: name,
+        url: '$base/0p/$encoded.m3u8?double_encode=1',
+        referer: '$mainUrl/',
+        headers: headers,
+      ),
+    ];
+  }
+}
+
+/// ContentX (and its mirrors): a player call hides the source id.
+class ContentXExtractor extends ExtractorApi {
+  ContentXExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'ContentX';
+  @override
+  String get mainUrl => 'https://contentx.me';
+  @override
+  List<String> get aliases => const [
+    'https://hotlinger.com',
+    'https://four.contentx.me',
+    'https://playru.net',
+    'https://four.playru.net',
+    'https://pichive.online',
+    'https://four.pichive.online',
+  ];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final extRef = referer ?? '';
+    final page = await fetchText(url, referer: extRef);
+    final sourceId = group1(page, r"window\.openPlayer\('([^']+)'");
+    if (sourceId == null) return const [];
+    final seen = <String>{};
+    for (final match in allMatches(
+      page,
+      r'"file":"([^"]+)","label":"([^"]+)"',
+    )) {
+      final subUrl = match.group(1) ?? '';
+      final label = match.group(2) ?? '';
+      if (subUrl.isEmpty || !seen.add(subUrl)) continue;
+      addSubtitle(
+        ExtractorSubtitle(
+          url: fixUrl(subUrl.replaceAll('\\', ''), url),
+          label: label,
+          language: label,
+        ),
+      );
+    }
+    final links = <ExtractorLink>[];
+    Future<void> addSource(String id, String name) async {
+      final source = await fetchText(
+        '$mainUrl/source2.php?v=$id',
+        referer: extRef,
+      );
+      final file = group1(source, r'file":"([^"]+)');
+      if (file == null || file.isEmpty) return;
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: name,
+          url: file.replaceAll('\\', ''),
+          referer: url,
+          isM3u8: true,
+        ),
+      );
+    }
+
+    await addSource(sourceId, this.name);
+    final dublaj = group1(page, ',"([^",]+)","Türkçe"');
+    if (dublaj != null) {
+      await addSource(dublaj, '$name Türkçe Dublaj');
+    }
+    return links;
+  }
+}
+
+/// Emturbovid: the player script holds urlPlay.
+class EmturbovidExtractor extends ExtractorApi {
+  EmturbovidExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Emturbovid';
+  @override
+  String get mainUrl => 'https://emturbovid.com';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url, referer: referer ?? '$mainUrl/');
+    final script = _scriptContaining(parseHtml(page), 'var urlPlay');
+    if (script.isEmpty) return const [];
+    final link = _between(script, "var urlPlay = '", "'");
+    if (link == null || link.isEmpty) return const [];
+    return [
+      ExtractorLink(
+        source: name,
+        name: name,
+        url: link,
+        referer: '$mainUrl/',
+        isM3u8: true,
+      ),
+    ];
+  }
+}
+
+/// Goodstream: a script lists the file.
+class GoodstreamExtractor extends ExtractorApi {
+  GoodstreamExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Goodstream';
+  @override
+  String get mainUrl => 'https://goodstream.uno';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final doc = parseHtml(await fetchText(url));
+    final links = <ExtractorLink>[];
+    for (final script in scriptTexts(doc)) {
+      if (!RegExp('file|player').hasMatch(script)) continue;
+      final link = group1(script, r'file: "(https:\/\/[a-z0-9.\/-_?=&]+)",');
+      if (link == null || link.isEmpty) continue;
+      links.add(
+        ExtractorLink(source: name, name: name, url: link, referer: mainUrl),
+      );
+    }
+    return links;
+  }
+}
+
+/// HDMomPlayer: a bePlayer call (AES-encrypted JSON) or a plain file entry.
+class HDMomPlayerExtractor extends ExtractorApi {
+  HDMomPlayerExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'HDMomPlayer';
+  @override
+  String get mainUrl => 'https://hdmomplayer.com';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final extRef = referer ?? '';
+    final page = await fetchText(url, referer: extRef);
+    String? m3uLink;
+    final bePlayer = firstMatch(
+      page,
+      r"bePlayer\('([^']+)',\s*'(\{[^\}]+\})'\);",
+      dotAll: false,
+    );
+    if (bePlayer != null) {
+      final password = bePlayer.group(1) ?? '';
+      final data = bePlayer.group(2) ?? '';
+      final clear = await _cryptoAesJson(data, password);
+      if (clear == null) return const [];
+      m3uLink = group1(clear.replaceAll('\\', ''), r'video_location":"([^"]+)');
+    } else {
+      m3uLink = group1(page, r'file:"([^"]+)');
+      final trackStr = group1(page, r'tracks:\[([^\]]+)');
+      if (trackStr != null) {
+        try {
+          final tracks = decodeJson('[$trackStr]');
+          if (tracks is List) {
+            for (final track in tracks) {
+              if (track is! Map) continue;
+              final file = (track['file'] ?? '').toString();
+              final label = (track['label'] ?? '').toString();
+              if (file.isEmpty || label.isEmpty) continue;
+              if (label.contains('Forced')) continue;
+              addSubtitle(
+                ExtractorSubtitle(
+                  url: fixUrl(mainUrl + file, mainUrl),
+                  label: label,
+                  language: label,
+                ),
+              );
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    if (m3uLink == null || m3uLink.isEmpty) return const [];
+    return [
+      ExtractorLink(
+        source: name,
+        name: name,
+        url: m3uLink,
+        referer: url,
+        isM3u8: true,
+      ),
+    ];
+  }
+}
+
+/// HDPlayerSystem: a hashed POST returns the secured link.
+class HDPlayerSystemExtractor extends ExtractorApi {
+  HDPlayerSystemExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'HDPlayerSystem';
+  @override
+  String get mainUrl => 'https://hdplayersystem.live';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final extRef = referer ?? '';
+    final vidId = url.contains('video/')
+        ? url.split('video/').last
+        : url.split('?data=').last;
+    final response = await postForm(
+      '$mainUrl/player/index.php?data=$vidId&do=getVideo',
+      {'hash': vidId, 'r': extRef},
+      referer: extRef,
+      headers: const {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    );
+    final secured = _textAt(_tryDecode(response.body), ['securedLink']);
+    if (secured.isEmpty) return const [];
+    return [
+      ExtractorLink(source: name, name: name, url: secured, referer: extRef),
+    ];
+  }
+}
+
+/// Decrypts CloudStream's AesHelper JSON (`{ct, iv, s}`) with [password].
+Future<String?> _cryptoAesJson(
+  String data,
+  String password, {
+  bool padding = true,
+}) async {
+  try {
+    final parsed = jsonDecode(data);
+    if (parsed is! Map) return null;
+    final ct = (parsed['ct'] ?? '').toString();
+    final iv = (parsed['iv'] ?? '').toString();
+    final salt = (parsed['s'] ?? '').toString();
+    final derived = deriveKeyAndIv(
+      utf8.encode(password),
+      hexToBytes(salt),
+      keyLength: 32,
+      ivLength: iv.length ~/ 2,
+    );
+    final clear = await aesCbcDecrypt(
+      base64ToBytes(ct),
+      derived.sublist(0, 32),
+      derived.sublist(32),
+      padding: padding,
+    );
+    return utf8.decode(clear, allowMalformed: true);
+  } catch (_) {
+    return null;
+  }
+}
+
 /// Whether [script] looks like a jwplayer setup the parser can read.
 bool _canParseJwScript(String script) =>
     script.contains('sources:') ||
@@ -2911,4 +3381,22 @@ final List<SiteExtractorBuilder> siteExtractors = [
       Up4StreamExtractor(fetch: fetch, decode: decode),
   ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
       UpstreamExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      ByseSXExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      CdaExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      CineMMRedirectExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      CloudMailRuExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      ContentXExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      EmturbovidExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      GoodstreamExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      HDMomPlayerExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      HDPlayerSystemExtractor(fetch: fetch, decode: decode),
 ];
