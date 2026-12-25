@@ -14,35 +14,13 @@
 
 import 'dart:convert';
 
-import 'package:http/http.dart' as http;
-
 import 'html.dart';
+import 'network.dart';
 
-/// Fetches a page as text; throws on a failed request.
-typedef ExtractorFetch = Future<String> Function(String url);
+export 'network.dart';
 
 /// Decodes JSON text into maps/lists; throws on invalid JSON.
 typedef ExtractorDecode = Object? Function(String source);
-
-/// The default fetcher: https GET with the same limits as the host bridge.
-Future<String> defaultExtractorFetch(String url) async {
-  final uri = Uri.tryParse(url);
-  if (uri == null ||
-      uri.scheme != 'https' ||
-      uri.host.isEmpty ||
-      uri.fragment.isNotEmpty) {
-    throw ArgumentError('only https:// URLs are allowed');
-  }
-  final client = http.Client();
-  try {
-    final response =
-        await client.get(uri).timeout(const Duration(seconds: 15));
-    final body = response.body;
-    return body.length > 200000 ? body.substring(0, 200000) : body;
-  } finally {
-    client.close();
-  }
-}
 
 /// The default JSON decoder.
 Object? defaultExtractorDecode(String source) => jsonDecode(source);
@@ -54,6 +32,7 @@ abstract class ExtractorApi {
 
   final ExtractorFetch _fetch;
   final ExtractorDecode _decode;
+  final List<ExtractorSubtitle> _subtitles = [];
 
   String get name;
   String get mainUrl;
@@ -64,8 +43,99 @@ abstract class ExtractorApi {
   /// The canonical page for an id, e.g. `$mainUrl/e/$id`.
   String getExtractorUrl(String id) => '$mainUrl/$id';
 
-  /// Fetches [url] with the injected fetcher.
-  Future<String> fetchText(String url) => _fetch(url);
+  /// Subtitles found during the last [extract] call.
+  List<ExtractorSubtitle> get subtitles => List.unmodifiable(_subtitles);
+
+  /// Records a subtitle track found by an extractor.
+  void addSubtitle(ExtractorSubtitle subtitle) => _subtitles.add(subtitle);
+
+  /// Runs [getUrl] and returns the links plus any subtitles it recorded.
+  Future<ExtractionResult> extract(String url, {String? referer}) async {
+    _subtitles.clear();
+    final links = await getUrl(url, referer: referer);
+    return ExtractionResult(
+        links: links, subtitles: List.unmodifiable(_subtitles));
+  }
+
+  /// Sends a full request and returns its response (status, final URL,
+  /// headers, cookies and body).
+  Future<ExtractorResponse> send(
+    String url, {
+    String method = 'GET',
+    Map<String, String>? headers,
+    String? referer,
+    String body = '',
+    bool followRedirects = true,
+  }) {
+    final merged = <String, String>{...?headers};
+    if (referer != null && referer.isNotEmpty) {
+      final hasReferer =
+          merged.keys.any((k) => k.toLowerCase() == 'referer');
+      if (!hasReferer) merged['Referer'] = referer;
+    }
+    return _fetch(ExtractorRequest(
+      url: url,
+      method: method,
+      headers: merged,
+      body: body,
+      followRedirects: followRedirects,
+    ));
+  }
+
+  /// Fetches [url] with optional headers/referer and returns the body text.
+  Future<String> fetchText(
+    String url, {
+    Map<String, String>? headers,
+    String? referer,
+    String method = 'GET',
+    String body = '',
+    bool followRedirects = true,
+  }) async {
+    final response = await send(url,
+        method: method,
+        headers: headers,
+        referer: referer,
+        body: body,
+        followRedirects: followRedirects);
+    return response.body;
+  }
+
+  /// POSTs an application/x-www-form-urlencoded form.
+  Future<ExtractorResponse> postForm(
+    String url,
+    Map<String, String> fields, {
+    Map<String, String>? headers,
+    String? referer,
+  }) {
+    final body = fields.entries
+        .map((e) =>
+            '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+        .join('&');
+    final merged = <String, String>{
+      'content-type': 'application/x-www-form-urlencoded',
+      ...?headers,
+    };
+    return send(url,
+        method: 'POST', headers: merged, referer: referer, body: body);
+  }
+
+  /// POSTs a JSON body.
+  Future<ExtractorResponse> postJson(
+    String url,
+    Object value, {
+    Map<String, String>? headers,
+    String? referer,
+  }) {
+    final merged = <String, String>{
+      'content-type': 'application/json',
+      ...?headers,
+    };
+    return send(url,
+        method: 'POST',
+        headers: merged,
+        referer: referer,
+        body: jsonEncode(value));
+  }
 
   /// Decodes JSON with the injected decoder.
   Object? decodeJson(String source) => _decode(source);
@@ -73,22 +143,38 @@ abstract class ExtractorApi {
   /// Splits [streamUrl] into its variants by fetching the playlist (a media
   /// playlist is returned as itself). One fetch is enough: the variants are
   /// links to the host's own player.
-  Future<List<ExtractorLink>> resolveM3u8(String streamUrl,
-      {String name = 'm3u8'}) async {
+  Future<List<ExtractorLink>> resolveM3u8(
+    String streamUrl, {
+    String name = 'm3u8',
+    String? referer,
+    Map<String, String> headers = const {},
+  }) async {
     var text = '';
     try {
-      text = await fetchText(streamUrl);
+      text = await fetchText(streamUrl, headers: headers, referer: referer);
     } catch (_) {
       return [
         ExtractorLink(
-            source: name, name: name, url: streamUrl, isM3u8: true)
+          source: name,
+          name: name,
+          url: streamUrl,
+          referer: referer,
+          headers: headers,
+          isM3u8: true,
+        )
       ];
     }
     final variants = parseM3u8(text, streamUrl);
     if (variants.isEmpty) {
       return [
         ExtractorLink(
-            source: name, name: name, url: streamUrl, isM3u8: true)
+          source: name,
+          name: name,
+          url: streamUrl,
+          referer: referer,
+          headers: headers,
+          isM3u8: true,
+        )
       ];
     }
     final links = <ExtractorLink>[];
@@ -98,6 +184,8 @@ abstract class ExtractorApi {
         name: v.quality == null ? name : '${v.quality}p',
         url: v.url,
         quality: v.quality,
+        referer: referer,
+        headers: headers,
         isM3u8: true,
       ));
     }
@@ -106,7 +194,11 @@ abstract class ExtractorApi {
 
   /// The links a jwplayer setup script holds (CloudStream's JwPlayerHelper):
   /// the "sources" files, or failing that any HLS url in the script.
-  List<ExtractorLink> jwPlayerLinks(String script, {required String base}) {
+  List<ExtractorLink> jwPlayerLinks(
+      String script, {
+      required String base,
+      Map<String, String> headers = const {},
+    }) {
     final links = <ExtractorLink>[];
     for (final block in allMatches(script, '"?sources"?:\\s*(\\[.*?\\])')) {
       final raw = block.group(1) ?? '';
@@ -141,6 +233,7 @@ abstract class ExtractorApi {
           url: fixUrl(file, base),
           quality: qualityFromName(label),
           referer: base,
+          headers: headers,
           isM3u8: file.contains('.m3u8') || file.contains('.txt'),
         ));
       }
@@ -156,6 +249,7 @@ abstract class ExtractorApi {
           name: 'JWPlayer',
           url: fixUrl(file, base),
           referer: base,
+          headers: headers,
           isM3u8: file.contains('.m3u8') || file.contains('.txt'),
         ));
       }
@@ -170,11 +264,57 @@ abstract class ExtractorApi {
           name: 'JWPlayer',
           url: fixUrl(url, base),
           referer: base,
+          headers: headers,
           isM3u8: true,
         ));
       }
     }
     return links;
+  }
+
+  /// The caption/subtitle tracks a jwplayer setup script holds.
+  List<ExtractorSubtitle> jwPlayerSubtitles(String script,
+      {required String base}) {
+    final subtitles = <ExtractorSubtitle>[];
+    for (final block in allMatches(script, '"?tracks"?:\\s*(\\[.*?\\])')) {
+      final raw = block.group(1) ?? '';
+      var marked = raw;
+      for (final key in ['file', 'kind', 'label']) {
+        marked = marked.replaceAll(
+            RegExp('"?' + key + '"?:'), '"' + key + '":');
+      }
+      dynamic data;
+      try {
+        data = decodeJson(marked);
+      } catch (_) {
+        try {
+          final fixed = marked
+              .replaceAll("'", '"')
+              .replaceAll(RegExp(r',\s*}'), '}')
+              .replaceAll(RegExp(r',\s*\]'), ']');
+          data = decodeJson(fixed);
+        } catch (_) {
+          data = null;
+        }
+      }
+      if (data is! List) continue;
+      for (final item in data) {
+        if (item is! Map) continue;
+        final file = (item['file'] ?? '').toString();
+        final label = (item['label'] ?? '').toString();
+        final kind = (item['kind'] ?? '').toString().toLowerCase();
+        if (file.isEmpty || label.isEmpty) continue;
+        if (!kind.contains('caption') && !kind.contains('subtitle')) continue;
+        subtitles.add(ExtractorSubtitle(
+          url: fixUrl(file, base),
+          label: label,
+          language: label,
+          kind: kind,
+          referer: base,
+        ));
+      }
+    }
+    return subtitles;
   }
 }
 
@@ -186,6 +326,7 @@ class ExtractorLink {
     required this.url,
     this.quality,
     this.referer,
+    this.headers = const {},
     this.isM3u8 = false,
   });
 
@@ -197,5 +338,46 @@ class ExtractorLink {
   final String url;
   final int? quality;
   final String? referer;
+  final Map<String, String> headers;
   final bool isM3u8;
+
+  /// [headers] plus the referer (when no Referer header is already set).
+  Map<String, String> get allHeaders {
+    final ref = referer;
+    if (ref == null || ref.isEmpty) return headers;
+    final hasReferer =
+        headers.keys.any((k) => k.toLowerCase() == 'referer');
+    if (hasReferer) return headers;
+    return {...headers, 'Referer': ref};
+  }
+}
+
+/// One subtitle track an extractor found.
+class ExtractorSubtitle {
+  const ExtractorSubtitle({
+    required this.url,
+    this.label = '',
+    this.language = '',
+    this.kind = '',
+    this.referer,
+    this.headers = const {},
+  });
+
+  final String url;
+  final String label;
+  final String language;
+  final String kind;
+  final String? referer;
+  final Map<String, String> headers;
+}
+
+/// Everything one extraction found.
+class ExtractionResult {
+  const ExtractionResult({
+    this.links = const [],
+    this.subtitles = const [],
+  });
+
+  final List<ExtractorLink> links;
+  final List<ExtractorSubtitle> subtitles;
 }

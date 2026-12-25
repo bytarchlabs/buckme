@@ -13,6 +13,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
@@ -329,6 +330,49 @@ Widget build(BuildContext context) {
           ExtensionLog.instance
               .forExtension(manifest.id)
               .any((line) => line.contains('stub-bridge-ok')),
+          isTrue);
+    });
+
+    testWidgets('an extension passes player headers through the host wrapper',
+        (tester) async {
+      final manifest = ExtensionManifest.parse(_validManifest).$1!;
+      ExtensionLog.instance.clear(manifest.id);
+      final sources = <String, String>{
+        'manifest.json': _validManifest,
+        'lib/main.dart': '''
+import 'package:flutter/material.dart';
+import 'package:ext_api/ext_api.dart';
+
+Widget build(BuildContext context) {
+  final id = hostVideoCreate('https://example.com/a.m3u8',
+      headers: {'Referer': 'https://ref.test/'});
+  hostLog('video-headers-ok ' + id);
+  return const Text('video-headers-ok');
+}
+''',
+      };
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(builder: (context) {
+          final Widget widget;
+          try {
+            widget = ExtensionRuntime.instance.build(
+              manifest: manifest,
+              sources: sources,
+              grants: const ExtensionGrants({ExtensionPermission.media}),
+              context: context,
+            );
+          } catch (e) {
+            throw StateError('build failed: $e\n'
+                '${ExtensionLog.instance.forExtension(manifest.id).join('\n')}');
+          }
+          return Scaffold(body: widget);
+        }),
+      ));
+      expect(find.text('video-headers-ok'), findsOneWidget);
+      expect(
+          ExtensionLog.instance
+              .forExtension(manifest.id)
+              .any((line) => line.contains('video-headers-ok vid-')),
           isTrue);
     });
 
@@ -1128,6 +1172,13 @@ Widget build(BuildContext context) {
           throwsA(isA<ArgumentError>()));
       final id = granted.createVideo('https://example.com/a.m3u8');
       expect(granted.videoState(id)['position'], 0);
+      expect(
+          () => granted.createVideo('https://example.com/b.m3u8',
+              headers: {'Referer': 'https://ref.test\r\nX: y'}),
+          throwsA(isA<ArgumentError>()));
+      final withHeaders = granted.createVideo('https://example.com/b.m3u8',
+          headers: {'Referer': 'https://ref.test/'});
+      expect(granted.videoState(withHeaders)['position'], 0);
       expect(() => granted.videoPlayer('vid-404'),
           throwsA(isA<ArgumentError>()));
     });
@@ -1159,9 +1210,9 @@ Widget build(BuildContext context) {
       }
     });
 
-    test('extractLinks needs the network grant and an https url', () async {
+    test('extractMedia needs the network grant and an https url', () async {
       final api = buildApi({});
-      await expectLater(api.extractLinks('https://www.mediafire.com/file/x'),
+      await expectLater(api.extractMedia('https://www.mediafire.com/file/x'),
           throwsA(isA<ExtensionPermissionException>()));
       final granted = buildApi({ExtensionPermission.network});
       for (final bad in [
@@ -1171,26 +1222,51 @@ Widget build(BuildContext context) {
         'https://example.com/a#frag',
       ]) {
         await expectLater(
-            granted.extractLinks(bad), throwsA(isA<ArgumentError>()));
+            granted.extractMedia(bad), throwsA(isA<ArgumentError>()));
       }
     });
 
-    test('extractLinks runs the native extractor with the stubbed client',
+    test('extractMedia runs the native extractor with the stubbed client',
         () async {
       final api = buildApi({ExtensionPermission.network});
-      api.clientFactory = () => _ExtractorStubClient({
-            'https://www.mediafire.com/file/abc/film':
-                '<div class="dl-btn-label">Film 1080p</div>'
-                    '<a id="downloadButton" '
-                    'href="https://download.mediafire.com/film.mp4">'
-                    'Download</a>',
-          });
-      final links =
-          await api.extractLinks('https://www.mediafire.com/file/abc/film');
+      final pages = {
+        'https://www.mediafire.com/file/abc/film':
+            '<div class="dl-btn-label">Film 1080p</div>'
+                '<a id="downloadButton" '
+                'href="https://download.mediafire.com/film.mp4">'
+                'Download</a>',
+      };
+      api.clientFactory =
+          () => MockClient((request) async => http.Response(pages[request.url.toString()] ?? '', 200));
+      final media =
+          await api.extractMedia('https://www.mediafire.com/file/abc/film');
+      final links = (media['links'] as List).cast<Map<String, dynamic>>();
       expect(links.single['source'], 'Mediafire');
       expect(links.single['url'], 'https://download.mediafire.com/film.mp4');
       expect(links.single['quality'], 1080);
       expect(links.single['isM3u8'], false);
+      expect(links.single['headers'], isEmpty);
+      expect(media['subtitles'], isEmpty);
+    });
+
+    test('extractMedia returns caption tracks and link headers', () async {
+      final api = buildApi({ExtensionPermission.network});
+      const page = '<script>jwplayer("v").setup({'
+          'sources: [{ file: "https://cdn.test/master.m3u8", label: "720p" }],'
+          'tracks: [{ file: "https://cdn.test/en.vtt", kind: "captions", '
+          'label: "English" }]'
+          '});</script>';
+      api.clientFactory = () => MockClient((request) async =>
+          http.Response(request.url.host == 'www.jwplayer.com' ? page : '', 200));
+      final media =
+          await api.extractMedia('https://www.jwplayer.com/embed/1');
+      final links = (media['links'] as List).cast<Map<String, dynamic>>();
+      expect(links.single['url'], 'https://cdn.test/master.m3u8');
+      expect(links.single['headers'], {'Referer': 'https://www.jwplayer.com/embed/1'});
+      final subs = (media['subtitles'] as List).cast<Map<String, dynamic>>();
+      expect(subs.single['url'], 'https://cdn.test/en.vtt');
+      expect(subs.single['label'], 'English');
+      expect(subs.single['kind'], 'captions');
     });
 
     test('location snapshot and distance with the location grant', () {
@@ -1438,22 +1514,6 @@ class StubClient implements http.Client {
   @override
   Future<http.Response> get(Uri url, {Map<String, String>? headers}) async =>
       http.Response('{"t":21}', 200);
-
-  @override
-  void close() {}
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// A stub HTTP client that serves a fixed page per URL for extractor tests.
-class _ExtractorStubClient implements http.Client {
-  _ExtractorStubClient(this.pages);
-  final Map<String, String> pages;
-
-  @override
-  Future<http.Response> get(Uri url, {Map<String, String>? headers}) async =>
-      http.Response(pages[url.toString()] ?? '', 200);
 
   @override
   void close() {}

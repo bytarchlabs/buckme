@@ -4,9 +4,13 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
+import 'package:buckme_savings/extractors/extractor_api.dart';
 import 'package:buckme_savings/extractors/extractors.dart';
 import 'package:buckme_savings/extractors/html.dart';
+import 'package:buckme_savings/extractors/network.dart';
 
 void main() {
   group('extractor helpers', () {
@@ -130,7 +134,7 @@ seg0.ts
 <a href="/download/item/notes.txt">Notes</a>
 <meta property="og:video" content="https://archive.org/download/item/meta.mp4">
 ''';
-      final ex = InternetArchiveExtractor(fetch: (_) async => page);
+      final ex = InternetArchiveExtractor(fetch: (_) async => ExtractorResponse.ok(page));
       final links = await ex.getUrl('https://archive.org/details/item');
       expect(links, hasLength(2));
       expect(links[0].name, 'film_720p.mp4');
@@ -145,7 +149,7 @@ seg0.ts
     test('Internet Archive falls back to the video meta', () async {
       const page =
           '<meta property="og:video" content="https://archive.org/download/x/f.mp4">';
-      final ex = InternetArchiveExtractor(fetch: (_) async => page);
+      final ex = InternetArchiveExtractor(fetch: (_) async => ExtractorResponse.ok(page));
       final links = await ex.getUrl('https://archive.org/details/x');
       expect(links.single.url, 'https://archive.org/download/x/f.mp4');
     });
@@ -160,7 +164,7 @@ seg0.ts
 ]};</script></body></html>
 ''';
       final ex = BloggerExtractor(
-          fetch: (_) async => page, decode: (source) => jsonDecode(source));
+          fetch: (_) async => ExtractorResponse.ok(page), decode: (source) => jsonDecode(source));
       final links =
           await ex.getUrl('https://www.blogger.com/video.g?token=x');
       expect(links.map((l) => l.quality).toList(), [360, 720, null]);
@@ -175,14 +179,14 @@ seg0.ts
 <div class="dl-btn-label">My Film 1080p</div>
 <a class="button" id="downloadButton" href="https://download123.mediafire.com/file/film.mp4/file">Download</a>
 ''';
-      final ex = MediafireExtractor(fetch: (_) async => page);
+      final ex = MediafireExtractor(fetch: (_) async => ExtractorResponse.ok(page));
       final links =
           await ex.getUrl('https://www.mediafire.com/file/abc/film.mp4/file');
       expect(links.single.quality, 1080);
       expect(links.single.name, '1080p');
       expect(links.single.url,
           'https://download123.mediafire.com/file/film.mp4/file');
-      final empty = MediafireExtractor(fetch: (_) async => '<html></html>');
+      final empty = MediafireExtractor(fetch: (_) async => ExtractorResponse.ok('<html></html>'));
       expect(await empty.getUrl('https://www.mediafire.com/file/x/y'), isEmpty);
     });
 
@@ -202,7 +206,7 @@ seg0.ts
       final requested = <String>[];
       final ex = SendvidExtractor(fetch: (url) async {
         requested.add(url);
-        return pages[url] ?? '';
+        return ExtractorResponse.ok(pages[url] ?? '');
       });
       final links = await ex.getUrl('https://sendvid.com/embed/abc');
       expect(requested,
@@ -226,7 +230,7 @@ jwplayer("vplayer").setup({
 </script>
 ''';
       final ex = JwPlayerExtractor(
-          fetch: (_) async => page, decode: (source) => jsonDecode(source));
+          fetch: (_) async => ExtractorResponse.ok(page), decode: (source) => jsonDecode(source));
       final links = await ex.getUrl('https://site.test/embed/1');
       expect(links.single.url, 'https://cdn.test/master.m3u8');
       expect(links.single.name, '1080p');
@@ -240,19 +244,45 @@ jwplayer("vplayer").setup({
           'type: "hls" }], "hls2": '
           '"https://cdn.test/stream/master.m3u8?t=1" });</script>';
       final ex = JwPlayerExtractor(
-          fetch: (_) async => page, decode: (source) => jsonDecode(source));
+          fetch: (_) async => ExtractorResponse.ok(page), decode: (source) => jsonDecode(source));
       final links = await ex.getUrl('https://site.test/embed/2');
       expect(links.single.url, 'https://cdn.test/stream/master.m3u8?t=1');
       expect(links.single.isM3u8, isTrue);
+    });
+
+    test('JWPlayer reads caption tracks and link headers', () async {
+      const page = '''
+<script>
+jwplayer("v").setup({
+  sources: [{ file: "https://cdn.test/master.m3u8", label: "720p" }],
+  tracks: [
+    { file: "https://cdn.test/subs/en.vtt", kind: "captions", label: "English" },
+    { file: "https://cdn.test/subs/es.vtt", kind: "subtitles", label: "Spanish" },
+    { file: "https://cdn.test/poster.jpg", kind: "thumbnails", label: "Thumb" }
+  ]
+});
+</script>
+''';
+      final ex = JwPlayerExtractor(
+          fetch: (_) async => ExtractorResponse.ok(page),
+          decode: (source) => jsonDecode(source));
+      final result = await ex.extract('https://site.test/embed/3');
+      expect(result.links.single.url, 'https://cdn.test/master.m3u8');
+      expect(result.links.single.allHeaders,
+          {'Referer': 'https://site.test/embed/3'});
+      expect(result.subtitles.map((s) => s.url).toList(),
+          ['https://cdn.test/subs/en.vtt', 'https://cdn.test/subs/es.vtt']);
+      expect(result.subtitles.first.label, 'English');
+      expect(result.subtitles.first.kind, 'captions');
     });
 
     test('Generic m3u8 splits a playlist URL', () async {
       final requested = <String>[];
       final ex = GenericM3u8Extractor(fetch: (url) async {
         requested.add(url);
-        return '#EXTM3U\n'
+        return ExtractorResponse.ok('#EXTM3U\n'
             '#EXT-X-STREAM-INF:RESOLUTION=1920x1080\n'
-            'high/index.m3u8\n';
+            'high/index.m3u8\n');
       });
       final links = await ex.getUrl('https://cdn.test/master.m3u8');
       expect(requested, ['https://cdn.test/master.m3u8']);
@@ -263,10 +293,10 @@ jwplayer("vplayer").setup({
     test('Generic m3u8 finds a playlist in a page', () async {
       final ex = GenericM3u8Extractor(fetch: (url) async {
         if (url == 'https://site.test/watch') {
-          return '<script>var hls = '
-              '"https://cdn.test/path/master.m3u8?token=1";</script>';
+          return ExtractorResponse.ok('<script>var hls = '
+              '"https://cdn.test/path/master.m3u8?token=1";</script>');
         }
-        return '#EXTM3U\n#EXTINF:4,\nseg.ts\n';
+        return ExtractorResponse.ok('#EXTM3U\n#EXTINF:4,\nseg.ts\n');
       });
       final links = await ex.getUrl('https://site.test/watch');
       expect(links.single.url, 'https://cdn.test/path/master.m3u8?token=1');
@@ -284,7 +314,7 @@ image: "https://img.test/thumb.jpg",
 jwplayer("player").setup(jwplayerOptions);
 </script></body></html>
 ''';
-      final ex = YourUploadExtractor(fetch: (_) async => page);
+      final ex = YourUploadExtractor(fetch: (_) async => ExtractorResponse.ok(page));
       final links = await ex.getUrl('https://www.yourupload.com/watch/abc');
       expect(links.single.url,
           'https://stream.yourupload.test/abc/video.mp4');
@@ -302,14 +332,16 @@ jwplayer("player").setup(jwplayerOptions);
     test('Krakenfiles reads the embed source', () async {
       final ex = KrakenfilesExtractor(fetch: (url) async {
         expect(url, 'https://krakenfiles.com/embed-video/abc123');
-        return '<video><source src="//cdn.krakenfiles.test/v/abc.mp4" '
-            'type="video/mp4"></video>';
+        return ExtractorResponse.ok('<video><source '
+            'src="//cdn.krakenfiles.test/v/abc.mp4" '
+            'type="video/mp4"></video>');
       });
       final links =
           await ex.getUrl('https://krakenfiles.com/view/abc123/file.html');
       expect(links.single.url, 'https://cdn.krakenfiles.test/v/abc.mp4');
       final relative = KrakenfilesExtractor(
-          fetch: (_) async => '<source src="/storage/abc.mp4" type="video/mp4">');
+          fetch: (_) async =>
+              ExtractorResponse.ok('<source src="/storage/abc.mp4" type="video/mp4">'));
       final rel = await relative.getUrl('https://krakenfiles.com/view/abc123/x');
       expect(rel.single.url, 'https://krakenfiles.com/storage/abc.mp4');
     });
@@ -333,15 +365,131 @@ jwplayer("player").setup(jwplayerOptions);
       expect(extractorFor('not a url'), isNull);
     });
 
-    test('extractLinks runs the page extractor best quality first', () async {
+    test('extractMedia runs the page extractor best quality first', () async {
       const page = '<div class="dl-btn-label">Film 1080p</div>'
           '<a id="downloadButton" href="https://download.mediafire.test/f.mp4">'
           'Download</a>';
-      final links = await extractLinks('https://www.mediafire.com/file/abc/f',
-          fetch: (_) async => page);
-      expect(links.single.url, 'https://download.mediafire.test/f.mp4');
-      expect(links.single.quality, 1080);
-      expect(await extractLinks('not a url'), isEmpty);
+      final result =
+          await extractMedia('https://www.mediafire.com/file/abc/f',
+              fetch: (_) async => ExtractorResponse.ok(page));
+      expect(result.links.single.url, 'https://download.mediafire.test/f.mp4');
+      expect(result.links.single.quality, 1080);
+      expect((await extractMedia('not a url')).links, isEmpty);
     });
   });
+
+  group('extractor http', () {
+    test('follows https redirects and keeps cookies/headers', () async {
+      final requests = <http.Request>[];
+      final mock = MockClient((request) async {
+        requests.add(request);
+        if (request.url.path == '/start') {
+          return http.Response('', 302, headers: {
+            'location': '/next',
+            'set-cookie': 'sid=abc; Path=/',
+          });
+        }
+        if (request.url.path == '/next') {
+          return http.Response('hello', 200, headers: {
+            'x-test': 'yes',
+            'set-cookie': 'theme=dark; Path=/',
+          });
+        }
+        return http.Response('third', 200);
+      });
+      final client = ExtractorHttpClient(clientFactory: () => mock);
+      final res = await client.send(ExtractorRequest(
+        url: 'https://site.test/start',
+        headers: {'Referer': 'https://ref.test/'},
+      ));
+      expect(res.url, 'https://site.test/next');
+      expect(res.statusCode, 200);
+      expect(res.isOk, isTrue);
+      expect(res.body, 'hello');
+      expect(res.header('X-Test'), 'yes');
+      expect(res.cookies, {'theme': 'dark'});
+      expect(_reqHeader(requests.first, 'referer'), 'https://ref.test/');
+      expect(_reqHeader(requests[1], 'cookie'), contains('sid=abc'));
+      final third =
+          await client.send(ExtractorRequest(url: 'https://site.test/third'));
+      expect(third.body, 'third');
+      expect(_reqHeader(requests[2], 'cookie'),
+          allOf(contains('sid=abc'), contains('theme=dark')));
+      final stopped = await client.send(ExtractorRequest(
+          url: 'https://site.test/start', followRedirects: false));
+      expect(stopped.statusCode, 302);
+      expect(stopped.header('location'), '/next');
+      client.close();
+    });
+
+    test('rejects non-https URLs and redirects', () async {
+      final client = ExtractorHttpClient(
+          clientFactory: () => MockClient((request) async => http.Response(
+              '', 302,
+              headers: {'location': 'http://insecure.test/'})));
+      for (final bad in [
+        'http://site.test/a',
+        'file:///x',
+        'not a url',
+        'https://site.test/a#frag',
+      ]) {
+        await expectLater(client.send(ExtractorRequest(url: bad)),
+            throwsA(isA<ArgumentError>()));
+      }
+      await expectLater(
+          client.send(ExtractorRequest(url: 'https://site.test/a')),
+          throwsA(isA<ArgumentError>()));
+      client.close();
+    });
+
+    test('postForm, postJson and send set method, body and headers', () async {
+      final requests = <http.Request>[];
+      final mock = MockClient((request) async {
+        requests.add(request);
+        return http.Response('{"ok":true}', 200,
+            headers: {'content-type': 'application/json'});
+      });
+      final client = ExtractorHttpClient(clientFactory: () => mock);
+      final ex = _ProbeExtractor(fetch: client.send);
+      final form = await ex.postForm(
+          'https://probe.test/form', {'a': 'bc', 'x': '1'},
+          referer: 'https://ref.test/');
+      expect(form.body, '{"ok":true}');
+      expect(requests.last.method, 'POST');
+      expect(requests.last.body, 'a=bc&x=1');
+      expect(_reqHeader(requests.last, 'content-type'),
+          'application/x-www-form-urlencoded');
+      expect(_reqHeader(requests.last, 'referer'), 'https://ref.test/');
+      await ex.postJson('https://probe.test/json', {'n': 1});
+      expect(requests.last.body, '{"n":1}');
+      expect(_reqHeader(requests.last, 'content-type'), 'application/json');
+      final res = await ex.send('https://probe.test/get',
+          referer: 'https://ref.test/');
+      expect(res.header('content-type'), 'application/json');
+      expect(_reqHeader(requests.last, 'referer'), 'https://ref.test/');
+      expect(await ex.fetchText('https://probe.test/get'), '{"ok":true}');
+      client.close();
+    });
+  });
+}
+
+class _ProbeExtractor extends ExtractorApi {
+  _ProbeExtractor({super.fetch});
+
+  @override
+  String get name => 'Probe';
+
+  @override
+  String get mainUrl => 'https://probe.test';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async =>
+      const [];
+}
+
+String _reqHeader(http.BaseRequest request, String name) {
+  for (final entry in request.headers.entries) {
+    if (entry.key.toLowerCase() == name.toLowerCase()) return entry.value;
+  }
+  return '';
 }

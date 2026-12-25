@@ -23,6 +23,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extractors/extractors.dart' as extractors;
+import 'package:buckme_savings/extractors/network.dart';
 import 'package:buckme_savings/services/navigator_key.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/extras.dart';
@@ -115,11 +116,13 @@ class ExtensionHostApi {
   http.Client _makeClient() =>
       clientFactory() ?? http.Client();
 
-  /// Runs the native extractor for [url] and returns its playable links,
-  /// best quality first. Each link is a map with `source`, `name`, `url`,
-  /// `quality`, `referer` and `isM3u8`. Only https, only with the `network`
-  /// permission, and every GET has the same limits as [fetch].
-  Future<List<Map<String, dynamic>>> extractLinks(String url) async {
+  /// Runs the native extractor for [url] and returns its playable links and
+  /// subtitles. Links are best quality first and carry `source`, `name`,
+  /// `url`, `quality`, `referer`, `headers` and `isM3u8`; subtitles carry
+  /// `url`, `label`, `language`, `kind`, `referer` and `headers`. Only https,
+  /// only with the `network` permission, and every request has the same
+  /// limits as [fetch].
+  Future<Map<String, dynamic>> extractMedia(String url) async {
     grants.require(ExtensionPermission.network);
     final uri = Uri.tryParse(url);
     if (uri == null ||
@@ -128,34 +131,34 @@ class ExtensionHostApi {
         uri.fragment.isNotEmpty) {
       throw ArgumentError('only https:// URLs are allowed');
     }
-    final client = _makeClient();
+    final client = ExtractorHttpClient(clientFactory: clientFactory);
     try {
-      Future<String> get(String target) async {
-        final page = Uri.tryParse(target);
-        if (page == null ||
-            page.scheme != 'https' ||
-            page.host.isEmpty ||
-            page.fragment.isNotEmpty) {
-          throw ArgumentError('only https:// URLs are allowed');
-        }
-        final response =
-            await client.get(page).timeout(const Duration(seconds: 15));
-        final body = response.body;
-        return body.length > 200000 ? body.substring(0, 200000) : body;
-      }
-
-      final links = await extractors.extractLinks(url, fetch: get);
-      return [
-        for (final link in links)
-          {
-            'source': link.source,
-            'name': link.name,
-            'url': link.url,
-            'quality': link.quality,
-            'referer': link.referer,
-            'isM3u8': link.isM3u8,
-          }
-      ];
+      final result = await extractors.extractMedia(url, fetch: client.send);
+      return <String, dynamic>{
+        'links': <Map<String, dynamic>>[
+          for (final link in result.links)
+            <String, dynamic>{
+              'source': link.source,
+              'name': link.name,
+              'url': link.url,
+              'quality': link.quality,
+              'referer': link.referer,
+              'headers': link.allHeaders,
+              'isM3u8': link.isM3u8,
+            }
+        ],
+        'subtitles': <Map<String, dynamic>>[
+          for (final sub in result.subtitles)
+            <String, dynamic>{
+              'url': sub.url,
+              'label': sub.label,
+              'language': sub.language,
+              'kind': sub.kind,
+              'referer': sub.referer,
+              'headers': sub.headers,
+            }
+        ],
+      };
     } finally {
       client.close();
     }
@@ -672,6 +675,7 @@ class ExtensionHostApi {
   static const int _maxPlayers = 4;
   final Map<String, VideoPlayerController> _players = {};
   final Map<String, String> _playerUrls = {};
+  final Map<String, Map<String, String>> _playerHeaders = {};
   final Map<String, String> _playerErrors = {};
   final List<String> _playerOrder = [];
   int _playerSeq = 0;
@@ -686,20 +690,37 @@ class ExtensionHostApi {
   /// network. Returns the player id: the widget for it ([videoPlayer]) does
   /// the loading and shows the errors, so nothing here has to be awaited
   /// before the UI can appear.
-  String createVideo(String url) {
+  String createVideo(String url, {Map<String, dynamic>? headers}) {
     grants.require(ExtensionPermission.media);
     final clean = url.trim();
     if (!clean.startsWith('https://') && !clean.startsWith('http://')) {
       throw ArgumentError('url must be http(s)');
     }
+    final cleanHeaders = <String, String>{};
+    if (headers != null) {
+      for (final entry in headers.entries) {
+        final key = entry.key.toString().trim();
+        final value = entry.value;
+        if (key.isEmpty || value is! String || value.isEmpty) continue;
+        if (key.contains('\r') ||
+            key.contains('\n') ||
+            value.contains('\r') ||
+            value.contains('\n')) {
+          throw ArgumentError('invalid header');
+        }
+        cleanHeaders[key] = value;
+      }
+    }
     final id = 'vid-${++_playerSeq}';
     _playerUrls[id] = clean;
+    _playerHeaders[id] = cleanHeaders;
     _playerOrder.add(id);
     // Close the oldest players past the cap.
     while (_playerOrder.length > _maxPlayers) {
       final old = _playerOrder.removeAt(0);
       final oldController = _players.remove(old);
       _playerUrls.remove(old);
+      _playerHeaders.remove(old);
       _playerErrors.remove(old);
       try {
         oldController?.dispose();
@@ -722,7 +743,8 @@ class ExtensionHostApi {
       controllerFor: (key) async {
         final existing = _players[id];
         if (existing != null) return existing;
-        final controller = VideoPlayerController.networkUrl(Uri.parse(key));
+        final controller = VideoPlayerController.networkUrl(Uri.parse(key),
+            httpHeaders: _playerHeaders[id] ?? const {});
         await controller.initialize();
         _players[id] = controller;
         return controller;
@@ -828,6 +850,8 @@ class ExtensionHostApi {
     grants.require(ExtensionPermission.media);
     final c = _players.remove(id);
     _playerOrder.remove(id);
+    _playerUrls.remove(id);
+    _playerHeaders.remove(id);
     try {
       await c?.dispose();
     } catch (_) {}

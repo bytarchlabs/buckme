@@ -815,6 +815,7 @@ class _TitleScreenState extends State<TitleScreen> {
         title: widget.title.name,
         videoUrl: videoUrl,
         subtitleUrl: links.subtitleUrl,
+        headers: links.headers,
         startAt: resume,
         onProgress: (seconds) => widget.onResumeChanged(videoUrl, seconds),
       ),
@@ -844,9 +845,12 @@ class _TitleScreenState extends State<TitleScreen> {
   Future<StreamLinks?> _extract(Entry entry) async {
     final page = entry.url.isNotEmpty ? entry.url : entry.data;
     if (page.isEmpty) return null;
-    final links = await hostExtractLinks(page);
+    final media = await hostExtractMedia(page);
+    final rawLinks = media['links'];
+    final links = rawLinks is List ? rawLinks : const [];
     var best = '';
     var bestQuality = -1;
+    var headers = null;
     for (final link in links) {
       final linkUrl = (link['url'] ?? '').toString();
       if (linkUrl.isEmpty) continue;
@@ -855,10 +859,25 @@ class _TitleScreenState extends State<TitleScreen> {
       if (best.isEmpty || quality > bestQuality) {
         best = linkUrl;
         bestQuality = quality;
+        headers = link['headers'];
       }
     }
     if (best.isEmpty) return null;
-    return StreamLinks(videoUrl: best);
+    String? subtitleUrl;
+    final rawSubs = media['subtitles'];
+    final subs = rawSubs is List ? rawSubs : const [];
+    for (final sub in subs) {
+      final subUrl = (sub['url'] ?? '').toString();
+      if (subUrl.isNotEmpty) {
+        subtitleUrl = subUrl;
+        break;
+      }
+    }
+    return StreamLinks(
+      videoUrl: best,
+      subtitleUrl: subtitleUrl,
+      headers: headers is Map ? headers : null,
+    );
   }
 
   void _changeStatus() {
@@ -1124,11 +1143,13 @@ class PlayerScreen extends StatefulWidget {
     required this.subtitleUrl,
     required this.startAt,
     required this.onProgress,
+    this.headers,
   });
 
   final String title;
   final String videoUrl;
   final String? subtitleUrl;
+  final dynamic headers;
   final int startAt;
   final void Function(int seconds) onProgress;
 
@@ -1157,7 +1178,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     super.initState();
     // Synchronous: the player widget loads the stream on its own.
     try {
-      final id = hostVideoCreate(widget.videoUrl);
+      final id = hostVideoCreate(widget.videoUrl, headers: widget.headers);
       _playerId = id;
       _poll = Timer.periodic(const Duration(milliseconds: 500), (_) => _tick());
       _save = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -1286,7 +1307,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
             });
             setState(() {
               try {
-                _playerId = hostVideoCreate(widget.videoUrl);
+                _playerId =
+                    hostVideoCreate(widget.videoUrl, headers: widget.headers);
               } catch (e) {
                 _error = shortError(e);
               }

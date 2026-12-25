@@ -67,8 +67,8 @@ Future<String> hostStorageGet(String key) =>
     buckmeHostCall($id, 'storageGet', key);
 Future<String> hostFetch(String url) =>
     buckmeHostCall($id, 'fetch', url);
-Future<List<Map<String, dynamic>>> hostExtractLinks(String url) =>
-    buckmeHostCall($id, 'extractLinks', url);
+Future<Map<String, dynamic>> hostExtractMedia(String url) =>
+    buckmeHostCall($id, 'extractMedia', url);
 Future<void> hostNotify({required String title, required String body}) =>
     buckmeHostCall($id, 'notify', title, body);
 String get hostUserName => buckmeHostCall($id, 'userName');
@@ -460,7 +460,8 @@ Future<void> hostOpenUpdateSettings() =>
     buckmeHostCall($id, 'openUpdateSettings');
 Future<void> hostInstallUpdate(String path) =>
     buckmeHostCall($id, 'installUpdate', path);
-String hostVideoCreate(String url) => buckmeHostCall($id, 'videoCreate', url);
+String hostVideoCreate(String url, {Map<String, dynamic>? headers}) =>
+    buckmeHostCall($id, 'videoCreate', url, headers);
 Widget hostVideoPlayer(String playerId, {double? aspectRatio}) =>
     buckmeHostCall($id, 'videoPlayer', playerId, aspectRatio);
 Map<String, dynamic> hostVideoState(String playerId) =>
@@ -529,6 +530,14 @@ Map<String, String> prepareExtensionSources({
   }
   prepared[kHostApiLibrary] = wrapper;
   return prepared;
+}
+
+/// Converts a map argument bridged from interpreted code, or null.
+Map<String, dynamic>? _hostMapArg(Object? raw) {
+  if (raw is! Map) return null;
+  return <String, dynamic>{
+    for (final entry in raw.entries) entry.key.toString(): entry.value,
+  };
 }
 
 class ExtensionLoadException implements Exception {
@@ -654,9 +663,9 @@ class ExtensionRuntime {
       case 'fetch':
         return api.fetch(
             D4.getRequiredArg<String>(positional, 2, 'url', 'hostFetch'));
-      case 'extractLinks':
-        return api.extractLinks(D4.getRequiredArg<String>(
-            positional, 2, 'url', 'hostExtractLinks'));
+      case 'extractMedia':
+        return api.extractMedia(D4.getRequiredArg<String>(
+            positional, 2, 'url', 'hostExtractMedia'));
       case 'notify':
         final title = D4.getRequiredArg<String>(
             positional, 2, 'title', 'hostNotify');
@@ -1551,7 +1560,10 @@ class ExtensionRuntime {
         }();
       case 'videoCreate':
         return api.createVideo(
-            D4.getRequiredArg<String>(positional, 2, 'url', 'hostVideoCreate'));
+            D4.getRequiredArg<String>(
+                positional, 2, 'url', 'hostVideoCreate'),
+            headers: _hostMapArg(
+                positional.length > 3 ? positional[3] : null));
       case 'videoPlayer':
         return api.videoPlayer(
             D4.getRequiredArg<String>(

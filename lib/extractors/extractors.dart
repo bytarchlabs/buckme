@@ -158,7 +158,7 @@ class SendvidExtractor extends ExtractorApi {
     final html = await fetchText(url);
     final media = metaContent(html, 'og:video:secure_url') ?? '';
     if (!media.contains('m3u8')) return const [];
-    return resolveM3u8(media, name: name);
+    return resolveM3u8(media, name: name, referer: url);
   }
 }
 
@@ -177,9 +177,12 @@ class JwPlayerExtractor extends ExtractorApi {
     final html = await fetchText(url);
     String? script;
     for (final s in scripts(html)) {
-      if (s.contains('sources:') || s.contains('"sources":')) {
+      for (final subtitle in jwPlayerSubtitles(s, base: url)) {
+        addSubtitle(subtitle);
+      }
+      if (script == null &&
+          (s.contains('sources:') || s.contains('"sources":'))) {
         script = s;
-        break;
       }
     }
     if (script == null) return const [];
@@ -200,14 +203,17 @@ class GenericM3u8Extractor extends ExtractorApi {
   @override
   Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
     // The url itself is a playlist: split it directly.
-    if (url.contains('.m3u8')) return resolveM3u8(url, name: name);
-    final html = await fetchText(url);
+    if (url.contains('.m3u8')) {
+      return resolveM3u8(url, name: name, referer: referer ?? url);
+    }
+    final html = await fetchText(url, referer: referer);
     final direct = group1(
         html, '["\'](https?://[^"\']+(?:master|index)\\.m3u8[^"\']*)["\']');
     final manifest =
         direct ?? group1(html, '["\']([^"\']+\\.m3u8[^"\']*)["\']');
     if (manifest == null) return const [];
-    return resolveM3u8(fixUrl(manifest, url), name: name);
+    return resolveM3u8(fixUrl(manifest, url),
+        name: name, referer: referer ?? url);
   }
 }
 
@@ -359,14 +365,14 @@ ExtractorApi? extractorFor(String url,
   return null;
 }
 
-/// The playable links for [url], best quality first; empty when no extractor
-/// applies or the page holds none.
-Future<List<ExtractorLink>> extractLinks(String url,
+/// The links (best quality first) and subtitles for [url]; empty when no
+/// extractor applies or the page holds none.
+Future<ExtractionResult> extractMedia(String url,
     {ExtractorFetch? fetch, ExtractorDecode? decode}) async {
   final extractor = extractorFor(url, fetch: fetch, decode: decode);
-  if (extractor == null) return const <ExtractorLink>[];
-  final links = await extractor.getUrl(url);
-  final sorted = [...links]
+  if (extractor == null) return const ExtractionResult();
+  final result = await extractor.extract(url);
+  final sorted = [...result.links]
     ..sort((a, b) => (b.quality ?? 0).compareTo(a.quality ?? 0));
-  return sorted;
+  return ExtractionResult(links: sorted, subtitles: result.subtitles);
 }

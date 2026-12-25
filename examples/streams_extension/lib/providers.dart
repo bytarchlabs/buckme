@@ -80,12 +80,14 @@ class TitleDetails {
   final List<Entry> entries;
 }
 
-/// What loadLinks found: a stream and an optional subtitle file.
+/// What loadLinks found: a stream, an optional subtitle file and the request
+/// headers the stream needs (e.g. Referer).
 class StreamLinks {
-  const StreamLinks({required this.videoUrl, this.subtitleUrl});
+  const StreamLinks({required this.videoUrl, this.subtitleUrl, this.headers});
 
   final String videoUrl;
   final String? subtitleUrl;
+  final dynamic headers;
 }
 
 /// A source. Implement each method with hostFetch.

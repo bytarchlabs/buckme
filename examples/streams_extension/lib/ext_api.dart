@@ -39,9 +39,11 @@ dynamic hostJsonDecode(String source) => throw UnimplementedError();
 
 // ---- video host extraction ----
 
-// Runs the host's extractor for a page URL. Each link map has `source`,
-// `name`, `url`, `quality`, `referer` and `isM3u8`, best quality first.
-Future<List<Map<String, dynamic>>> hostExtractLinks(String url) =>
+// Runs the host's extractor for a page URL. Returns a map with `links`
+// (best quality first; each has source, name, url, quality, referer, headers
+// and isM3u8) and `subtitles` (each has url, label, language, kind, referer
+// and headers).
+Future<Map<String, dynamic>> hostExtractMedia(String url) =>
     throw UnimplementedError();
 
 // ---- ai ----
@@ -353,7 +355,8 @@ Future<String> hostDownloadUpdate() => throw UnimplementedError();
 Future<bool> hostCanInstallUpdate() => throw UnimplementedError();
 Future<void> hostOpenUpdateSettings() => throw UnimplementedError();
 Future<void> hostInstallUpdate(String path) => throw UnimplementedError();
-String hostVideoCreate(String url) => throw UnimplementedError();
+String hostVideoCreate(String url, {Map<String, dynamic>? headers}) =>
+    throw UnimplementedError();
 Widget hostVideoPlayer(String playerId, {double? aspectRatio}) =>
     throw UnimplementedError();
 Map<String, dynamic> hostVideoState(String playerId) =>
