@@ -524,6 +524,254 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
       expect(extractorFor('https://uqload.cx/x'), isA<UqloadExtractor>());
     });
   });
+  group('batch 3 extractors', () {
+    test('Acefile reads the service-signed server URL', () async {
+      final pages = <String, String>{
+        'https://acefile.co/player/abc123':
+            'var script = 1;\nvar s = \'https://cdn.test/check&id=1srv\';\n'
+            "service = 'srv';",
+        'https://cdn.test/check&id=1srv':
+            '{"data":"https://cdn.test/video.mp4"}',
+      };
+      final ex = AcefileExtractor(
+        fetch: (request) async =>
+            ExtractorResponse.ok(pages[request.url] ?? '', url: request.url),
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://acefile.co/f/abc123');
+      expect(links.single.url, 'https://cdn.test/video.mp4');
+    });
+
+    test('Dailymotion reads the metadata qualities and subtitles', () async {
+      final ex = DailymotionExtractor(
+        fetch: (request) async {
+          expect(
+            request.url,
+            'https://www.dailymotion.com/player/metadata/video/x123abc',
+          );
+          expect(
+            request.headers['Referer'],
+            'https://www.dailymotion.com/video/x123abc',
+          );
+          return ExtractorResponse.ok(
+            '{"qualities":{"auto":[{"type":"video/mp4",'
+            '"url":"https://cdn.test/v.m3u8"}]},"subtitles":{"enable":true,'
+            '"data":{"en":{"label":"English","urls":["https://cdn.test/en.vtt"]}}}}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final result = await ex.extract(
+        'https://www.dailymotion.com/video/x123abc',
+      );
+      expect(result.links.single.url, 'https://cdn.test/v.m3u8');
+      expect(result.links.single.isM3u8, isTrue);
+      expect(result.subtitles.single.url, 'https://cdn.test/en.vtt');
+      expect(result.subtitles.single.label, 'English');
+    });
+
+    test('Embedgram reads the last video source', () async {
+      final ex = EmbedgramExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<video><source src="https://cdn.test/low.mp4" title="480p">'
+          '<source src="//cdn.test/high.mp4" title="1080p"></video>',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://embedgram.com/e/abc');
+      expect(links.single.url, 'https://cdn.test/high.mp4');
+      expect(links.single.quality, 1080);
+      expect(links.single.referer, 'https://embedgram.com/');
+      expect(links.single.headers, {'Range': 'bytes=0-'});
+    });
+
+    test('Evoload unlocks the SecurePlayer', () async {
+      final requested = <ExtractorRequest>[];
+      final ex = EvoloadExtractor(
+        fetch: (request) async {
+          requested.add(request);
+          if (request.url.startsWith('https://csrv.evosrv.com/')) {
+            return ExtractorResponse.ok('CAPTCHA', url: request.url);
+          }
+          if (request.url.startsWith('https://cd2.evosrv.com/')) {
+            return ExtractorResponse.ok(
+              "var captcha_pass = 'PASS';",
+              url: request.url,
+            );
+          }
+          return ExtractorResponse.ok(
+            '{"src":"https://cdn.test/ev.mp4"}',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://evoload.io/e/VID');
+      final post = requested.last;
+      expect(post.url, 'https://evoload.io/SecurePlayer');
+      expect(post.method, 'POST');
+      expect(post.body, 'code=VID&csrv_token=CAPTCHA&pass=PASS');
+      expect(links.single.url, 'https://cdn.test/ev.mp4');
+      expect(links.single.referer, 'https://evoload.io/e/VID');
+    });
+
+    test('Fastream unpacks the setup script', () async {
+      const setup =
+          'jwplayer("v").setup({sources:[{file:"https://cdn.test/f.mp4",'
+          'label:"720p"}]})';
+      final page =
+          "<script>eval(function(p,a,c,k,e,d){return p})"
+          "('0',10,1,'$setup'.split('|'),0,{})</script>";
+      final ex = FastreamExtractor(
+        fetch: (request) async => ExtractorResponse.ok(page, url: request.url),
+      );
+      final links = await ex.getUrl('https://fastream.to/e/abc');
+      expect(links.single.url, 'https://cdn.test/f.mp4');
+      expect(links.single.quality, 720);
+    });
+
+    test('Filegram reads the embed script', () async {
+      const setup =
+          'jwplayer("v").setup({sources:[{file:"https://cdn.test/fg.mp4",'
+          'label:"480p"}]})';
+      final page =
+          "<script>eval(function(p,a,c,k,e,d){return p})"
+          "('0',10,1,'$setup'.split('|'),0,{})</script>";
+      final requested = <String>[];
+      final ex = FilegramExtractor(
+        fetch: (request) async {
+          requested.add(request.url);
+          return ExtractorResponse.ok(page, url: request.url);
+        },
+      );
+      final links = await ex.getUrl('https://filegram.to/abc');
+      expect(requested.single, 'https://filegram.to/embed-abc');
+      expect(links.single.url, 'https://cdn.test/fg.mp4');
+    });
+
+    test('Firestream exchanges the token blob', () async {
+      final ex = FirestreamExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://firestream.to/e/abc') {
+            return ExtractorResponse.ok(
+              '<script id="token-blob">TOK</script>',
+              url: request.url,
+            );
+          }
+          expect(request.url, 'https://firestream.to/api/videos/abc/resolve');
+          expect(request.method, 'POST');
+          expect(request.body, '{"blob":"TOK"}');
+          return ExtractorResponse.ok(
+            '{"signedVideoUrl":"https://cdn.test/signed.mp4"}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://firestream.to/e/abc');
+      expect(links.single.url, 'https://cdn.test/signed.mp4');
+    });
+
+    test('GamoVideo reads the first setup script', () async {
+      final ex = GamoVideoExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script>var x = 1;</script>'
+          '<script>jwplayer("v").setup({sources:[{file:"https://cdn.test/g.mp4",'
+          'label:"360p"}]})</script>',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://gamovideo.com/e/abc');
+      expect(links.single.url, 'https://cdn.test/g.mp4');
+      expect(links.single.quality, 360);
+    });
+
+    test('Hexload posts the data dictionary', () async {
+      final ex = HexloadExtractor(
+        fetch: (request) async {
+          if (request.method == 'GET') {
+            return ExtractorResponse.ok(
+              'var cfg = { data: { op: "download", file_code: "abc" }, success: true }',
+              url: request.url,
+            );
+          }
+          expect(request.url, 'https://hexload.com/download');
+          expect(request.body, 'op=download&file_code=abc');
+          return ExtractorResponse.ok(
+            '{"result":{"url":"https://cdn.test/h.mp4"},"status":200}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://hexload.com/abc');
+      expect(links.single.url, 'https://cdn.test/h.mp4');
+    });
+
+    test('Jeniusplay resolves the hashed HLS source', () async {
+      final pages = <String, String>{
+        'https://jeniusplay.com/abc?data=HASH': '<script>var x = 1;</script>',
+        'https://cdn.test/master.m3u8':
+            '#EXTM3U\n'
+            '#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720/index.m3u8\n',
+      };
+      final ex = JeniusplayExtractor(
+        fetch: (request) async {
+          if (request.method == 'POST') {
+            expect(
+              request.url,
+              'https://jeniusplay.com/player/index.php?data=HASH&do=getVideo',
+            );
+            expect(request.body, 'hash=HASH&r=https%3A%2F%2Fref.test%2F');
+            expect(request.headers['X-Requested-With'], 'XMLHttpRequest');
+            return ExtractorResponse.ok(
+              '{"hls":true,"videoSource":"https://cdn.test/master.m3u8"}',
+              url: request.url,
+            );
+          }
+          return ExtractorResponse.ok(
+            pages[request.url] ?? '',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl(
+        'https://jeniusplay.com/abc?data=HASH',
+        referer: 'https://ref.test/',
+      );
+      expect(links.single.url, 'https://cdn.test/720/index.m3u8');
+      expect(links.single.quality, 720);
+    });
+
+    test('the registry routes batch 3 hosts', () {
+      expect(extractorFor('https://acefile.co/f/x'), isA<AcefileExtractor>());
+      expect(
+        extractorFor('https://www.dailymotion.com/video/x1'),
+        isA<DailymotionExtractor>(),
+      );
+      expect(
+        extractorFor('https://embedgram.com/e/x'),
+        isA<EmbedgramExtractor>(),
+      );
+      expect(extractorFor('https://evoload.io/e/x'), isA<EvoloadExtractor>());
+      expect(extractorFor('https://fastream.to/e/x'), isA<FastreamExtractor>());
+      expect(extractorFor('https://filegram.to/x'), isA<FilegramExtractor>());
+      expect(
+        extractorFor('https://firestream.site/e/x'),
+        isA<FirestreamExtractor>(),
+      );
+      expect(
+        extractorFor('https://gamovideo.com/e/x'),
+        isA<GamoVideoExtractor>(),
+      );
+      expect(extractorFor('https://hexload.com/x'), isA<HexloadExtractor>());
+      expect(
+        extractorFor('https://jeniusplay.com/x'),
+        isA<JeniusplayExtractor>(),
+      );
+    });
+  });
 }
 
 /// The inverse of Voe's decoder, to build a fixture payload.

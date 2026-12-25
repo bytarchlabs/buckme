@@ -1138,6 +1138,338 @@ class UqloadExtractor extends ExtractorApi {
   }
 }
 
+/// Acefile: the player script names a service and a signed server URL.
+class AcefileExtractor extends ExtractorApi {
+  AcefileExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Acefile';
+  @override
+  String get mainUrl => 'https://acefile.co';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final id = group1(url, r'/(?:d|download|player|f|file)/(\w+)');
+    if (id == null) return const [];
+    final script = getAndUnpack(await fetchText('$mainUrl/player/$id'));
+    final service = group1(script, 'service\\s*=\\s*[\'"]([^\'"]+)');
+    var serverUrl = group1(script, r'''['"](\S+check&id\S+?)['"]''');
+    if (serverUrl == null) return const [];
+    serverUrl = serverUrl.replaceAll('"+service+"', service ?? '');
+    final video = _textAt(
+      _tryDecode(await fetchText(serverUrl, referer: '$mainUrl/')),
+      ['data'],
+    );
+    if (video.isEmpty) return const [];
+    return [ExtractorLink(source: name, name: name, url: video)];
+  }
+}
+
+/// Dailymotion: the player metadata JSON lists the HLS qualities and the
+/// subtitle tracks.
+class DailymotionExtractor extends ExtractorApi {
+  DailymotionExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Dailymotion';
+  @override
+  String get mainUrl => 'https://www.dailymotion.com';
+  @override
+  List<String> get aliases => const ['https://geo.dailymotion.com'];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    var embedUrl = url;
+    if (!url.contains('/embed/') && !url.contains('/video/')) {
+      if (!url.contains('geo.dailymotion.com')) return const [];
+      embedUrl = '$mainUrl/embed/video/${url.split('video=').last}';
+    }
+    final path = Uri.parse(embedUrl).path;
+    final id = path.split('/video/').length > 1
+        ? path.split('/video/').last
+        : '';
+    if (!RegExp(r'^[kx][a-zA-Z0-9]+$').hasMatch(id)) return const [];
+    final meta = _tryDecode(
+      await fetchText('$mainUrl/player/metadata/video/$id', referer: embedUrl),
+    );
+    final links = <ExtractorLink>[];
+    final auto = _at(meta, ['qualities', 'auto']);
+    if (auto is List) {
+      for (final quality in auto) {
+        final videoUrl = _textAt(quality, ['url']);
+        if (videoUrl.isEmpty || !videoUrl.contains('.m3u8')) continue;
+        links.add(
+          ExtractorLink(source: name, name: name, url: videoUrl, isM3u8: true),
+        );
+      }
+    }
+    final data = _at(meta, ['subtitles', 'data']);
+    if (data is Map) {
+      for (final sub in data.values) {
+        final label = _textAt(sub, ['label']);
+        final urls = _at(sub, ['urls']);
+        if (urls is! List) continue;
+        for (final subUrl in urls) {
+          if (subUrl is! String || subUrl.isEmpty) continue;
+          addSubtitle(
+            ExtractorSubtitle(url: subUrl, label: label, language: label),
+          );
+        }
+      }
+    }
+    return links;
+  }
+}
+
+/// Embedgram: the last <source> of the video holds the file and its title.
+class EmbedgramExtractor extends ExtractorApi {
+  EmbedgramExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Embedgram';
+  @override
+  String get mainUrl => 'https://embedgram.com';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final doc = parseHtml(await fetchText(url, referer: referer));
+    final sources = selectAll(doc, 'video source');
+    final source = sources.isEmpty ? null : sources.last;
+    final link = attrOfNode(source, 'src') ?? '';
+    if (link.isEmpty) return const [];
+    final quality = attrOfNode(source, 'title');
+    return [
+      ExtractorLink(
+        source: name,
+        name: name,
+        url: httpsify(link),
+        quality: qualityFromName(quality),
+        referer: '$mainUrl/',
+        headers: const {'Range': 'bytes=0-'},
+      ),
+    ];
+  }
+}
+
+/// Evoload: a captcha token and pass unlock the SecurePlayer endpoint.
+class EvoloadExtractor extends ExtractorApi {
+  EvoloadExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Evoload';
+  @override
+  String get mainUrl => 'https://www.evoload.io';
+  @override
+  List<String> get aliases => const ['https://evoload.io'];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final id = url.split('/').last;
+    final token = await fetchText('https://csrv.evosrv.com/captcha?m412548=');
+    final js = await fetchText('https://cd2.evosrv.com/html/jsx/e.jsx');
+    final head = js.length > 300 ? js.substring(0, 300) : js;
+    final pass = _between(head, "captcha_pass = '", "'");
+    if (pass == null) return const [];
+    final response = await postForm('https://evoload.io/SecurePlayer', {
+      'code': id,
+      'csrv_token': token,
+      'pass': pass,
+    });
+    final link = group1(response.body, 'src":"(.*?)"');
+    if (link == null || link.isEmpty) return const [];
+    return [ExtractorLink(source: name, name: name, url: link, referer: url)];
+  }
+}
+
+/// Fastream: every packed script holds a jwplayer setup.
+class FastreamExtractor extends ExtractorApi {
+  FastreamExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Fastream';
+  @override
+  String get mainUrl => 'https://fastream.to';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    String page;
+    if (RegExp('emb.html.*fastream').hasMatch(url)) {
+      final id = group1(url, r'emb.html\?(.*)=') ?? '';
+      final response = await postForm(
+        '$mainUrl/dl',
+        {'op': 'embed', 'file_code': id, 'auto': '1'},
+        headers: const {'Referer': 'https://fastream.to/'},
+      );
+      page = response.body;
+    } else {
+      page = await fetchText(url, referer: url);
+    }
+    final links = <ExtractorLink>[];
+    for (final script in scriptTexts(parseHtml(page))) {
+      if (getPacked(script) == null) continue;
+      links.addAll(_jwPlayerAll(this, getAndUnpack(script), base: mainUrl));
+    }
+    return links;
+  }
+}
+
+/// Filegram: the embed page's packed script holds the player setup.
+class FilegramExtractor extends ExtractorApi {
+  FilegramExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Filegram';
+  @override
+  String get mainUrl => 'https://filegram.to';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final videoId =
+        (url.startsWith(mainUrl)
+                ? url.substring(mainUrl.length)
+                : url.split('/').last)
+            .replaceFirst(RegExp(r'^/+'), '');
+    final embedUrl = url.contains('/embed-') ? url : '$mainUrl/embed-$videoId';
+    final doc = parseHtml(await fetchText(embedUrl, referer: referer));
+    final packed = _scriptContaining(doc, 'eval(function(p,a,c,k,e,d)');
+    if (packed.isEmpty) return const [];
+    return _jwPlayerAll(
+      this,
+      getAndUnpack(packed),
+      base: mainUrl,
+      headers: <String, String>{
+        'Accept': '*/*',
+        'Accept-language': 'en-US,en;q=0.9',
+        'Origin': mainUrl,
+        'Sec-Fetch-Dest': 'empty',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Site': 'same-site',
+      },
+    );
+  }
+}
+
+/// Firestream: a token blob is exchanged for the signed video URL.
+class FirestreamExtractor extends ExtractorApi {
+  FirestreamExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Firestream';
+  @override
+  String get mainUrl => 'https://firestream.to';
+  @override
+  List<String> get aliases => const ['https://firestream.site'];
+
+  @override
+  String getExtractorUrl(String id) => '$mainUrl/e/$id';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final id = url
+        .replaceFirst(RegExp(r'/$'), '')
+        .split('/')
+        .last
+        .split('?')
+        .first;
+    final doc = parseHtml(await fetchText(getExtractorUrl(id)));
+    final token = textOf(selectFirst(doc, 'script[id="token-blob"]'));
+    if (token.isEmpty) return const [];
+    final response = await postJson('$mainUrl/api/videos/$id/resolve', {
+      'blob': token,
+    });
+    final signed = _textAt(_tryDecode(response.body), ['signedVideoUrl']);
+    if (signed.isEmpty) return const [];
+    return [ExtractorLink(source: name, name: name, url: signed)];
+  }
+}
+
+/// GamoVideo: the first script with a jwplayer setup holds the sources.
+class GamoVideoExtractor extends ExtractorApi {
+  GamoVideoExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'GamoVideo';
+  @override
+  String get mainUrl => 'https://gamovideo.com';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final doc = parseHtml(await fetchText(url, referer: referer));
+    for (final script in scriptTexts(doc)) {
+      if (!_canParseJwScript(script)) continue;
+      return _jwPlayerAll(this, script, base: mainUrl);
+    }
+    return const [];
+  }
+}
+
+/// Hexload: a data dictionary becomes the download form, whose JSON answer
+/// holds the file URL.
+class HexloadExtractor extends ExtractorApi {
+  HexloadExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Hexload';
+  @override
+  String get mainUrl => 'https://hexload.com';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url);
+    final data = _between(page, 'data: {', 'success');
+    if (data == null) return const [];
+    final fields = <String, String>{};
+    for (final match in RegExp(
+      '(\\w+):\\s*[\'\"](\\w+)[\'"]',
+    ).allMatches(data)) {
+      fields[match.group(1)!] = match.group(2)!;
+    }
+    final response = await postForm('$mainUrl/download', fields);
+    final stream = _textAt(_tryDecode(response.body), ['result', 'url']);
+    if (stream.isEmpty) return const [];
+    return [ExtractorLink(source: name, name: name, url: stream)];
+  }
+}
+
+/// Jeniusplay: a hashed POST returns the HLS source; packed scripts hold the
+/// rest.
+class JeniusplayExtractor extends ExtractorApi {
+  JeniusplayExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Jeniusplay';
+  @override
+  String get mainUrl => 'https://jeniusplay.com';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final doc = parseHtml(await fetchText(url, referer: '$mainUrl/'));
+    final last = url.split('/').last;
+    final hash = last.contains('data=') ? last.split('data=').last : last;
+    final response = await postForm(
+      '$mainUrl/player/index.php?data=$hash&do=getVideo',
+      {'hash': hash, 'r': referer ?? ''},
+      referer: url,
+      headers: const {'X-Requested-With': 'XMLHttpRequest'},
+    );
+    final m3uLink = _textAt(_tryDecode(response.body), ['videoSource']);
+    final links = m3uLink.isEmpty
+        ? <ExtractorLink>[]
+        : await resolveM3u8(m3uLink, name: name, referer: url);
+    for (final script in scriptTexts(doc)) {
+      if (getPacked(script) == null) continue;
+      links.addAll(_jwPlayerAll(this, getAndUnpack(script), base: mainUrl));
+    }
+    return links;
+  }
+}
+
+/// Whether [script] looks like a jwplayer setup the parser can read.
+bool _canParseJwScript(String script) =>
+    script.contains('sources:') ||
+    script.contains('"sources"') ||
+    script.contains('jwplayer(');
+
 /// The value at [path] in a decoded JSON tree, or null.
 dynamic _at(dynamic value, List<Object> path) {
   var current = value;
@@ -1222,4 +1554,24 @@ final List<SiteExtractorBuilder> siteExtractors = [
       StreamlareExtractor(fetch: fetch, decode: decode),
   ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
       UqloadExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      AcefileExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      DailymotionExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      EmbedgramExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      EvoloadExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      FastreamExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      FilegramExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      FirestreamExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      GamoVideoExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      HexloadExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      JeniusplayExtractor(fetch: fetch, decode: decode),
 ];
