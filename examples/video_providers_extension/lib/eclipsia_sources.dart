@@ -1,4 +1,4 @@
-﻿// Every Eclipsia source this extension ships, in provider-picker order.
+// Every Eclipsia source this extension ships, in provider-picker order.
 //
 // One entry per ported CloudStream plugin: add the source file in lib/ and
 // list its class here. providers.dart turns each into an EclipsiaProvider

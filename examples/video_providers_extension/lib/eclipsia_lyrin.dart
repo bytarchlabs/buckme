@@ -1,4 +1,4 @@
-﻿// MlsBd, ported from the Eclipsia CloudStream source `lyrin.js`.
+// MlsBd, ported from the Eclipsia CloudStream source `lyrin.js`.
 //
 // Searches the site's WordPress REST API for the TMDB title, keeps the posts
 // whose title matches, reads the per-section download links out of the post

@@ -9,6 +9,8 @@
 // Every provider uses the host's network/HTML/JSON helpers; nothing in this
 // file touches the network or a file directly.
 
+import 'eclipsia_framework.dart';
+import 'eclipsia_sources.dart';
 import 'ext_api.dart';
 
 /// One title: where it came from, its poster and the card badges.
@@ -86,11 +88,24 @@ class TitleDetails {
 /// What loadLinks found: a stream, an optional subtitle file and the request
 /// headers the stream needs (e.g. Referer).
 class StreamLinks {
-  const StreamLinks({required this.videoUrl, this.subtitleUrl, this.headers});
+  const StreamLinks({
+    required this.videoUrl,
+    this.subtitleUrl,
+    this.headers,
+    this.sources = const [],
+    this.subtitles = const [],
+  });
 
   final String videoUrl;
   final String? subtitleUrl;
   final dynamic headers;
+
+  /// Extra playable sources, best first, each with url, label, quality and
+  /// headers. The player lists them so the user can switch server.
+  final List<Map<String, dynamic>> sources;
+
+  /// Extra subtitle tracks, each with url, label and headers.
+  final List<Map<String, dynamic>> subtitles;
 }
 
 /// A source. Every provider returns plain data objects.
@@ -1137,6 +1152,161 @@ class YouTubeProvider extends Provider {
   }
 }
 
+// ---- Eclipsia sources ----
+//
+// Each Eclipsia source is a CloudStream-style stream resolver keyed by TMDB
+// id. The catalog around it (home, search, details, episodes) is TMDB, shared
+// by every source; the source itself only resolves streams.
+
+class EclipsiaProvider extends Provider {
+  EclipsiaProvider();
+
+  /// The Eclipsia sources, tried in this order.
+  List<ESource> get sources => kESources;
+
+  @override
+  String get id => 'eclipsia';
+
+  @override
+  String get name => 'Eclipsia';
+
+  @override
+  String get description =>
+      'Movie and TV streams from ${kESources.length} Eclipsia sources';
+
+  @override
+  String get siteUrl => 'https://eclipsia.dpdns.org';
+
+  MediaTitle _titleOf(ETmdbTitle t) => MediaTitle(
+        name: t.year.isEmpty ? t.name : '${t.name} (${t.year})',
+        url: t.url,
+        providerId: id,
+        providerName: name,
+        posterUrl: t.poster,
+        score: t.score,
+        type: t.type == 'tv' ? 'TV' : 'Movie',
+      );
+
+  @override
+  Future<List<MediaTitle>> homeItems() async {
+    final titles = await eTmdbTrending();
+    return [for (final t in titles) _titleOf(t)];
+  }
+
+  @override
+  Future<List<MediaTitle>> search(String query) async {
+    final titles = await eTmdbSearch(query);
+    return [for (final t in titles) _titleOf(t)];
+  }
+
+  @override
+  Future<TitleDetails> load(MediaTitle title) async {
+    final t = ETmdbTitle.fromUrl(title.url,
+        name: title.name, poster: title.posterUrl);
+    if (t == null) {
+      return const TitleDetails(entries: []);
+    }
+    final details = await eTmdbDetails(t);
+    final entries = <Entry>[];
+    if (t.type == 'movie') {
+      entries.add(Entry(
+          name: 'Play · Movie', subtitle: name, data: 'movie|${t.id}|0|0'));
+    } else {
+      final episodes = await eTmdbEpisodes(t.id);
+      for (final episode in episodes) {
+        entries.add(Entry(
+          name: episode.label,
+          subtitle: episode.airDate,
+          data: episode.data(t.id, 'tv'),
+        ));
+      }
+      if (entries.isEmpty) {
+        entries.add(Entry(name: 'Play · S1E1', subtitle: name, data: 'tv|${t.id}|1|1'));
+      }
+    }
+    final posterPath = es(details['poster_path']);
+    final date = es(details['release_date']).isNotEmpty
+        ? es(details['release_date'])
+        : es(details['first_air_date']);
+    final vote = details['vote_average'];
+    final tags = <String>[
+      for (final genre in eMapList(details['genres'])) es(genre['name'])
+    ];
+    return TitleDetails(
+      description: es(details['overview']),
+      posterUrl: posterPath.isEmpty ? title.posterUrl : '$kTmdbImage$posterPath',
+      type: t.type == 'tv' ? 'TV' : 'Movie',
+      year: date.length >= 4 ? date.substring(0, 4) : '',
+      score: vote is num && vote > 0 ? vote.toStringAsFixed(1) : '',
+      status: es(details['status']),
+      tags: tags,
+      entries: entries,
+    );
+  }
+
+  @override
+  Future<StreamLinks?> loadLinks(MediaTitle title, Entry entry) async {
+    final parts = entry.data.split('|');
+    if (parts.length < 4) return null;
+    final type = parts[0] == 'tv' ? 'tv' : 'movie';
+    final tmdbId = parts[1];
+    final season = int.tryParse(parts[2]) ?? 0;
+    final episode = int.tryParse(parts[3]) ?? 0;
+    if (tmdbId.isEmpty) return null;
+    final query = EQuery(
+      tmdbId: tmdbId,
+      mediaType: type,
+      season: season,
+      episode: episode,
+      title: title.name,
+    );
+    final all = <EStream>[];
+    // Resolve every source in order. Each hit is pushed to the player right
+    // away so playback can start on the first one while the rest load; the
+    // call returns the complete sorted list at the end.
+    for (final source in sources) {
+      List<EStream> found;
+      try {
+        found = await source.streams(query);
+      } catch (_) {
+        found = const <EStream>[];
+      }
+      if (found.isEmpty) continue;
+      all.addAll(found);
+      final subtitles = <ESubtitle>[];
+      for (final stream in found) {
+        subtitles.addAll(stream.subtitles);
+      }
+      ePushSources(found, subtitles: subtitles, tag: entry.data);
+    }
+    final ordered = eSortStreams(eDedupe(all));
+    if (ordered.isEmpty) return null;
+    final best = ordered.first;
+    return StreamLinks(
+      videoUrl: best.url,
+      subtitleUrl: best.subtitles.isEmpty ? null : best.subtitles.first.url,
+      headers: best.headers,
+      sources: [
+        for (final stream in ordered)
+          <String, dynamic>{
+            'url': stream.url,
+            'label': stream.label.isEmpty ? name : stream.label,
+            'quality': eQualityOf(stream.quality),
+            'headers': stream.headers,
+          }
+      ],
+      subtitles: [
+        for (final subtitle in best.subtitles)
+          <String, dynamic>{
+            'url': subtitle.url,
+            'label': subtitle.label,
+            'headers': <String, String>{},
+          }
+      ],
+    );
+  }
+}
+
 /// Every provider this extension ships.
 final List<Provider> kProviders = [
   YouTubeProvider(),
@@ -1144,6 +1314,7 @@ final List<Provider> kProviders = [
   InternetArchiveProvider(),
   InvidiousProvider(),
   TwitchProvider(),
+  EclipsiaProvider(),
 ];
 
 /// Provider names for the provider selector.
