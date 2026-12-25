@@ -15,7 +15,7 @@
 /// What an extension may ask the host for. Each entry maps to a concrete
 /// host API surface; nothing outside this list is reachable at all.
 enum ExtensionPermission {
-  /// Make HTTP GET requests to https URLs (hostFetch).
+  /// Make HTTP requests to https URLs (hostFetch, hostHttp, hostPost*).
   network,
 
   /// Show local notifications (hostNotify).
@@ -105,7 +105,7 @@ extension ExtensionPermissionX on ExtensionPermission {
   /// What the user is told this permission means.
   String get explanation => switch (this) {
         ExtensionPermission.network =>
-          'Make network requests to external services',
+          'Make network requests (GET/POST) to external services',
         ExtensionPermission.notifications =>
           'Show notifications',
         ExtensionPermission.storage =>

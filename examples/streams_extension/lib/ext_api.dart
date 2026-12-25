@@ -12,7 +12,29 @@ import 'package:flutter/material.dart';
 Future<void> hostStorageSet(String key, String value) =>
     throw UnimplementedError();
 Future<String> hostStorageGet(String key) => throw UnimplementedError();
-Future<String> hostFetch(String url) => throw UnimplementedError();
+Future<String> hostFetch(String url,
+        {Map<String, String>? headers,
+        String? referer,
+        String method = 'GET',
+        String body = ''}) =>
+    throw UnimplementedError();
+// Rich https request returning a map with url (after redirects), status,
+// headers, cookies and body. Supports GET/POST/HEAD, custom headers and
+// cookies; requires the network permission.
+Future<Map<String, dynamic>> hostHttp(String url,
+        {String method = 'GET',
+        Map<String, String>? headers,
+        Map<String, String>? cookies,
+        String body = '',
+        bool followRedirects = true}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostPostForm(String url,
+        Map<String, String> fields,
+        {Map<String, String>? headers}) =>
+    throw UnimplementedError();
+Future<Map<String, dynamic>> hostPostJson(String url, Object? value,
+        {Map<String, String>? headers}) =>
+    throw UnimplementedError();
 Future<void> hostNotify({required String title, required String body}) =>
     throw UnimplementedError();
 String get hostUserName => throw UnimplementedError();
@@ -44,6 +66,59 @@ dynamic hostJsonDecode(String source) => throw UnimplementedError();
 // and isM3u8) and `subtitles` (each has url, label, language, kind, referer
 // and headers).
 Future<Map<String, dynamic>> hostExtractMedia(String url) =>
+    throw UnimplementedError();
+
+// ---- html / js / crypto / url helpers ----
+//
+// DOM nodes are host-side ids: parse html, select nodes, then read attrs/text
+// /html from each id. Call hostHtmlClear() when done with a large document.
+
+String hostHtmlParse(String html) => throw UnimplementedError();
+List<String> hostHtmlSelect(String nodeId, String selector) =>
+    throw UnimplementedError();
+String hostHtmlAttr(String nodeId, String name) => throw UnimplementedError();
+String hostHtmlText(String nodeId) => throw UnimplementedError();
+String hostHtmlOwnText(String nodeId) => throw UnimplementedError();
+String hostHtmlInnerHtml(String nodeId) => throw UnimplementedError();
+String hostHtmlOuterHtml(String nodeId) => throw UnimplementedError();
+String hostHtmlTag(String nodeId) => throw UnimplementedError();
+String? hostHtmlParent(String nodeId) => throw UnimplementedError();
+void hostHtmlClear() => throw UnimplementedError();
+Map<String, String> hostFormFields(String html) => throw UnimplementedError();
+String hostFormQuery(Map<String, String> fields) => throw UnimplementedError();
+List<String> hostEmbeddedUrls(String html, String base) =>
+    throw UnimplementedError();
+// P.A.C.K.E.R. script helpers.
+String hostUnpackJs(String script) => throw UnimplementedError();
+String? hostGetPacked(String script) => throw UnimplementedError();
+String? hostUnpackPacker(String script) => throw UnimplementedError();
+// Crypto helpers; hostAesCbc* take base64 data and a hex or base64 key/iv
+// (encoding: 'hex' or 'base64').
+Future<String> hostCryptoJsDecrypt(String password, String cipherText) =>
+    throw UnimplementedError();
+Future<String> hostCryptoJsEncrypt(String password, String plainText) =>
+    throw UnimplementedError();
+Future<String> hostAesCbcDecrypt(String data, String key, String iv,
+        {bool padding = true, String encoding = 'hex'}) =>
+    throw UnimplementedError();
+Future<String> hostAesCbcEncrypt(String text, String key, String iv,
+        {bool padding = true, String encoding = 'hex'}) =>
+    throw UnimplementedError();
+String hostMd5(String text) => throw UnimplementedError();
+String hostBase64Encode(String text) => throw UnimplementedError();
+String hostBase64Decode(String data) => throw UnimplementedError();
+String hostHexEncode(String text) => throw UnimplementedError();
+String hostHexDecode(String hex) => throw UnimplementedError();
+String hostUrlEncode(String text) => throw UnimplementedError();
+String hostUrlDecode(String text) => throw UnimplementedError();
+String hostFixUrl(String url, String base) => throw UnimplementedError();
+int? hostQualityFromName(String label) => throw UnimplementedError();
+String hostQualityLabel(int quality) => throw UnimplementedError();
+String hostNormalizeLanguage(String label) => throw UnimplementedError();
+String hostLanguageName(String code) => throw UnimplementedError();
+Map<String, dynamic> hostParseHls(String text, String base) =>
+    throw UnimplementedError();
+List<Map<String, dynamic>> hostManifestLinks(String json) =>
     throw UnimplementedError();
 
 // ---- ai ----

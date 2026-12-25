@@ -17,13 +17,20 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/extractors/crypto.dart' as extractor_crypto;
+import 'package:buckme_savings/extractors/dom.dart' as extractor_dom;
 import 'package:buckme_savings/extractors/extractors.dart' as extractors;
+import 'package:buckme_savings/extractors/html.dart' as extractor_html;
+import 'package:buckme_savings/extractors/js.dart' as extractor_js;
 import 'package:buckme_savings/extractors/network.dart';
+import 'package:buckme_savings/extractors/subtitles.dart' as extractor_subtitles;
 import 'package:buckme_savings/services/navigator_key.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/extras.dart';
@@ -87,34 +94,149 @@ class ExtensionHostApi {
         '';
   }
 
-  /// HTTPS GET returning the response body as a string. Only https, only
-  /// GET, only with the network permission; a size cap keeps a hostile
-  /// server from filling the phone's memory through an extension.
-  Future<String> fetch(String url) async {
-    grants.require(ExtensionPermission.network);
-    final uri = Uri.tryParse(url);
-    if (uri == null ||
-        uri.scheme != 'https' ||
-        uri.host.isEmpty ||
-        uri.fragment.isNotEmpty) {
-      throw ArgumentError('only https:// URLs are allowed');
+  Map<String, String> _checkedHeaders(Map<String, String> headers) {
+    if (headers.length > 32) {
+      throw ArgumentError('too many headers (max 32)');
     }
-    final client = _makeClient();
+    final out = <String, String>{};
+    for (final entry in headers.entries) {
+      final key = entry.key.trim();
+      final value = entry.value;
+      if (key.isEmpty || key.length > 100) {
+        throw ArgumentError('invalid header name');
+      }
+      if (value.length > 4000) {
+        throw ArgumentError('header value too long');
+      }
+      if (key.contains('\r') ||
+          key.contains('\n') ||
+          value.contains('\r') ||
+          value.contains('\n')) {
+        throw ArgumentError('invalid header');
+      }
+      out[key] = value;
+    }
+    return out;
+  }
+
+  /// Rich HTTPS request returning `url` (after redirects), `status`,
+  /// `headers`, `cookies` and `body` as a map. Supports POST bodies, custom
+  /// headers and cookies; only with the `network` permission.
+  Future<Map<String, dynamic>> httpRequest(
+    String url, {
+    String method = 'GET',
+    Map<String, String> headers = const {},
+    Map<String, String> cookies = const {},
+    String body = '',
+    bool followRedirects = true,
+  }) async {
+    grants.require(ExtensionPermission.network);
+    final cleanMethod = method.trim().toUpperCase();
+    if (cleanMethod != 'GET' &&
+        cleanMethod != 'POST' &&
+        cleanMethod != 'HEAD') {
+      throw ArgumentError('method must be GET, POST or HEAD');
+    }
+    if (body.length > 200000) {
+      throw ArgumentError('body too large (max 200000 chars)');
+    }
+    final merged = _checkedHeaders(headers);
+    if (cookies.isNotEmpty) {
+      if (cookies.length > 50) throw ArgumentError('too many cookies');
+      final parts = <String>[];
+      for (final entry in cookies.entries) {
+        final name = entry.key.trim();
+        final value = entry.value;
+        if (name.isEmpty || value.length > 4000) {
+          throw ArgumentError('invalid cookie');
+        }
+        if (name.contains('\r') ||
+            name.contains('\n') ||
+            name.contains(';') ||
+            value.contains('\r') ||
+            value.contains('\n') ||
+            value.contains(';')) {
+          throw ArgumentError('invalid cookie');
+        }
+        parts.add('$name=$value');
+      }
+      if (!merged.keys.any((k) => k.toLowerCase() == 'cookie')) {
+        merged['Cookie'] = parts.join('; ');
+      }
+    }
+    final client = ExtractorHttpClient(clientFactory: clientFactory);
     try {
-      final response =
-          await client.get(uri).timeout(const Duration(seconds: 15));
-      final body = response.body;
-      return body.length > 200000 ? body.substring(0, 200000) : body;
+      final response = await client.send(ExtractorRequest(
+        url: url,
+        method: cleanMethod,
+        headers: merged,
+        body: body,
+        followRedirects: followRedirects,
+      ));
+      return <String, dynamic>{
+        'url': response.url,
+        'status': response.statusCode,
+        'headers': response.headers,
+        'cookies': response.cookies,
+        'body': response.body,
+      };
     } finally {
       client.close();
     }
   }
 
+  /// HTTPS GET/POST returning the response body as a string.
+  Future<String> fetch(
+    String url, {
+    Map<String, String> headers = const {},
+    String? referer,
+    String method = 'GET',
+    String body = '',
+  }) async {
+    final merged = <String, String>{...headers};
+    if (referer != null && referer.isNotEmpty) {
+      if (!merged.keys.any((k) => k.toLowerCase() == 'referer')) {
+        merged['Referer'] = referer;
+      }
+    }
+    final response = await httpRequest(url,
+        method: method, headers: merged, body: body);
+    return response['body'] as String? ?? '';
+  }
+
+  /// POSTs an application/x-www-form-urlencoded form.
+  Future<Map<String, dynamic>> postForm(
+    String url,
+    Map<String, String> fields, {
+    Map<String, String> headers = const {},
+  }) {
+    final body = fields.entries
+        .map((e) =>
+            '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}')
+        .join('&');
+    final merged = <String, String>{
+      'content-type': 'application/x-www-form-urlencoded',
+      ...headers,
+    };
+    return httpRequest(url, method: 'POST', headers: merged, body: body);
+  }
+
+  /// POSTs a JSON body.
+  Future<Map<String, dynamic>> postJson(
+    String url,
+    Object? value, {
+    Map<String, String> headers = const {},
+  }) {
+    final merged = <String, String>{
+      'content-type': 'application/json',
+      ...headers,
+    };
+    return httpRequest(url,
+        method: 'POST', headers: merged, body: jsonEncode(value));
+  }
+
   /// A short-lived HTTP client. Injected so tests can stub the network.
   http.Client? Function() clientFactory = () => http.Client();
-
-  http.Client _makeClient() =>
-      clientFactory() ?? http.Client();
 
   /// Runs the native extractor for [url] and returns its playable links and
   /// subtitles. Links are best quality first and carry `source`, `name`,
@@ -162,6 +284,279 @@ class ExtensionHostApi {
     } finally {
       client.close();
     }
+  }
+
+  // ---- html DOM ----
+  //
+  // Extensions cannot import package:html, so they parse and query HTML on
+  // the host. Nodes are addressed by short ids in a bounded per-extension
+  // registry; no host data is exposed by these calls.
+
+  final Map<String, dom.Node> _htmlNodes = <String, dom.Node>{};
+  int _htmlSeq = 0;
+  static const int _maxHtmlNodes = 400;
+
+  String _storeHtmlNode(dom.Node node) {
+    for (final entry in _htmlNodes.entries) {
+      if (identical(entry.value, node)) {
+        _htmlNodes.remove(entry.key);
+        _htmlNodes[entry.key] = node;
+        return entry.key;
+      }
+    }
+    final id = 'dom-${++_htmlSeq}';
+    _htmlNodes[id] = node;
+    while (_htmlNodes.length > _maxHtmlNodes) {
+      _htmlNodes.remove(_htmlNodes.keys.first);
+    }
+    return id;
+  }
+
+  dom.Node _htmlNode(String id) {
+    final node = _htmlNodes[id];
+    if (node == null) throw ArgumentError('no such html node: $id');
+    _htmlNodes.remove(id);
+    _htmlNodes[id] = node;
+    return node;
+  }
+
+  String htmlParse(String html) {
+    if (html.length > 500000) {
+      throw ArgumentError('html too large (max 500000 chars)');
+    }
+    return _storeHtmlNode(html_parser.parse(html));
+  }
+
+  List<String> htmlSelect(String nodeId, String selector) {
+    final cleanSelector = selector.trim();
+    if (cleanSelector.isEmpty || cleanSelector.length > 200) {
+      throw ArgumentError('selector must be 1-200 characters');
+    }
+    final node = _htmlNode(nodeId);
+    List<dom.Element> found;
+    try {
+      if (node is dom.Document) {
+        found = node.querySelectorAll(cleanSelector);
+      } else if (node is dom.Element) {
+        found = node.querySelectorAll(cleanSelector);
+      } else {
+        found = const [];
+      }
+    } on UnimplementedError {
+      throw ArgumentError('unsupported selector: $cleanSelector');
+    } on FormatException {
+      throw ArgumentError('invalid selector: $cleanSelector');
+    }
+    return <String>[
+      for (final element in found.take(200)) _storeHtmlNode(element)
+    ];
+  }
+
+  String htmlAttr(String nodeId, String name) {
+    final node = _htmlNode(nodeId);
+    if (node is! dom.Element) return '';
+    return extractor_dom.attrOfNode(node, name) ?? '';
+  }
+
+  String htmlText(String nodeId) {
+    final node = _htmlNode(nodeId);
+    if (node is dom.Element) return extractor_dom.textOf(node);
+    if (node is dom.Document) {
+      final body = node.body;
+      return body == null ? '' : extractor_dom.textOf(body);
+    }
+    if (node is dom.Text) return node.data.trim();
+    return '';
+  }
+
+  String htmlOwnText(String nodeId) {
+    final node = _htmlNode(nodeId);
+    if (node is! dom.Element) return '';
+    return extractor_dom.ownTextOf(node);
+  }
+
+  String htmlInnerHtml(String nodeId) {
+    final node = _htmlNode(nodeId);
+    if (node is dom.Element) return extractor_dom.htmlOf(node);
+    return '';
+  }
+
+  String htmlOuterHtml(String nodeId) {
+    final node = _htmlNode(nodeId);
+    if (node is dom.Element) return node.outerHtml;
+    if (node is dom.Document) return node.outerHtml;
+    return '';
+  }
+
+  String htmlTag(String nodeId) {
+    final node = _htmlNode(nodeId);
+    if (node is dom.Element) return node.localName ?? '';
+    return '';
+  }
+
+  String? htmlParent(String nodeId) {
+    final node = _htmlNode(nodeId);
+    final parent = node.parentNode;
+    if (parent == null) return null;
+    return _storeHtmlNode(parent);
+  }
+
+  void htmlClear() {
+    _htmlNodes.clear();
+  }
+
+  Map<String, String> formFields(String html) {
+    if (html.length > 500000) {
+      throw ArgumentError('html too large (max 500000 chars)');
+    }
+    return extractor_dom.formFields(html);
+  }
+
+  String formQuery(Map<String, String> fields) {
+    if (fields.length > 200) throw ArgumentError('too many form fields');
+    return extractor_dom.formQuery(fields);
+  }
+
+  List<String> embeddedUrls(String html, String base) {
+    if (html.length > 500000) {
+      throw ArgumentError('html too large (max 500000 chars)');
+    }
+    return extractor_dom.embeddedUrls(html, base);
+  }
+
+  // ---- js / crypto / url helpers ----
+
+  String unpackJs(String script) {
+    if (script.length > 500000) throw ArgumentError('script too large');
+    return extractor_js.getAndUnpack(script);
+  }
+
+  String? getPacked(String script) {
+    if (script.length > 500000) throw ArgumentError('script too large');
+    return extractor_js.getPacked(script);
+  }
+
+  String? unpackPacker(String script) {
+    if (script.length > 500000) throw ArgumentError('script too large');
+    return extractor_js.unpackPacker(script);
+  }
+
+  Future<String> cryptoJsDecrypt(String password, String cipherText) =>
+      extractor_crypto.cryptoJsDecrypt(password, cipherText);
+
+  Future<String> cryptoJsEncrypt(String password, String plainText) =>
+      extractor_crypto.cryptoJsEncrypt(password, plainText);
+
+  List<int> _decodeKeyOrIv(String value, String encoding) {
+    final enc = encoding.trim().toLowerCase();
+    if (enc == 'hex') return extractor_crypto.hexToBytes(value);
+    if (enc == 'base64') return extractor_crypto.base64ToBytes(value);
+    throw ArgumentError("encoding must be 'hex' or 'base64'");
+  }
+
+  Future<String> aesCbcDecrypt(
+    String dataBase64,
+    String key,
+    String iv, {
+    bool padding = true,
+    String encoding = 'hex',
+  }) async {
+    final data = extractor_crypto.base64ToBytes(dataBase64);
+    if (data.length > 2 * 1024 * 1024) {
+      throw ArgumentError('ciphertext too large');
+    }
+    final clear = await extractor_crypto.aesCbcDecrypt(
+        data, _decodeKeyOrIv(key, encoding), _decodeKeyOrIv(iv, encoding),
+        padding: padding);
+    return utf8.decode(clear, allowMalformed: true);
+  }
+
+  Future<String> aesCbcEncrypt(
+    String plainText,
+    String key,
+    String iv, {
+    bool padding = true,
+    String encoding = 'hex',
+  }) async {
+    final encrypted = await extractor_crypto.aesCbcEncrypt(
+        utf8.encode(plainText),
+        _decodeKeyOrIv(key, encoding),
+        _decodeKeyOrIv(iv, encoding),
+        padding: padding);
+    return extractor_crypto.bytesToBase64(encrypted);
+  }
+
+  String md5Text(String text) => extractor_crypto.md5Hex(text);
+
+  String base64EncodeText(String text) =>
+      extractor_crypto.bytesToBase64(utf8.encode(text));
+
+  String base64DecodeText(String data) => utf8.decode(
+      extractor_crypto.base64ToBytes(data),
+      allowMalformed: true);
+
+  String hexEncodeText(String text) =>
+      extractor_crypto.bytesToHex(utf8.encode(text));
+
+  String hexDecodeText(String hex) =>
+      utf8.decode(extractor_crypto.hexToBytes(hex), allowMalformed: true);
+
+  String urlEncodeText(String text) => extractor_crypto.urlEncode(text);
+
+  String urlDecodeText(String text) => extractor_crypto.urlDecode(text);
+
+  String fixUrlForExtension(String url, String base) =>
+      extractor_html.fixUrl(url, base);
+
+  int? qualityFromNameForExtension(String label) =>
+      extractor_html.qualityFromName(label);
+
+  String qualityLabelForExtension(int quality) =>
+      extractor_html.qualityLabel(quality);
+
+  String normalizeLanguageForExtension(String label) =>
+      extractor_subtitles.normalizeLanguage(label);
+
+  String languageNameForExtension(String code) =>
+      extractor_subtitles.languageName(code);
+
+  Map<String, dynamic> parseHlsForExtension(String text, String base) {
+    if (text.length > 2000000) throw ArgumentError('playlist too large');
+    final playlist = extractor_html.parseHls(text, base);
+    return <String, dynamic>{
+      'variants': <Map<String, dynamic>>[
+        for (final v in playlist.variants)
+          <String, dynamic>{
+            'url': v.url,
+            'quality': v.quality,
+            'bandwidth': v.bandwidth,
+            'codecs': v.codecs,
+            'audioGroup': v.audioGroup,
+          }
+      ],
+      'media': <Map<String, dynamic>>[
+        for (final m in playlist.media)
+          <String, dynamic>{
+            'type': m.type,
+            'groupId': m.groupId,
+            'name': m.name,
+            'language': m.language,
+            'default': m.defaultTrack,
+            'autoSelect': m.autoSelect,
+            'uri': m.uri,
+          }
+      ],
+      'isMedia': playlist.isMedia,
+      'iFramesOnly': playlist.iFramesOnly,
+    };
+  }
+
+  List<Map<String, dynamic>> manifestLinksForExtension(String json) {
+    final links = extractor_html.manifestLinks(json);
+    return <Map<String, dynamic>>[
+      for (final link in links)
+        <String, dynamic>{'url': link.url, 'quality': link.quality}
+    ];
   }
 
   /// Shows a local notification.

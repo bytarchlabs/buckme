@@ -376,6 +376,56 @@ Widget build(BuildContext context) {
           isTrue);
     });
 
+    testWidgets('an extension uses the html/js/helper host wrappers',
+        (tester) async {
+      final manifest = ExtensionManifest.parse(_validManifest).$1!;
+      ExtensionLog.instance.clear(manifest.id);
+      final sources = <String, String>{
+        'manifest.json': _validManifest,
+        'lib/main.dart': '''
+import 'package:flutter/material.dart';
+import 'package:ext_api/ext_api.dart';
+
+Widget build(BuildContext context) {
+  final doc = hostHtmlParse('<div class="x"><a href="/watch">Watch</a></div>');
+  final nodes = hostHtmlSelect(doc, 'div.x a');
+  final link = nodes[0];
+  final href = hostHtmlAttr(link, 'href');
+  final text = hostHtmlText(link);
+  final fixed = hostFixUrl(href, 'https://site.test/');
+  final unpacked = hostUnpackJs("eval(function(p,a,c,k,e,d){return p}('0.1',10,2,'var|foo'.split('|'),0,{}))");
+  hostLog('helpers-ok ' + text + ' ' + fixed + ' ' + unpacked);
+  hostHtmlClear();
+  return const Text('helpers-ok');
+}
+''',
+      };
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(builder: (context) {
+          final Widget widget;
+          try {
+            widget = ExtensionRuntime.instance.build(
+              manifest: manifest,
+              sources: sources,
+              grants: const ExtensionGrants({}),
+              context: context,
+            );
+          } catch (e) {
+            throw StateError('build failed: $e\n'
+                '${ExtensionLog.instance.forExtension(manifest.id).join('\n')}');
+          }
+          return Scaffold(body: widget);
+        }),
+      ));
+      expect(find.text('helpers-ok'), findsOneWidget);
+      expect(
+          ExtensionLog.instance
+              .forExtension(manifest.id)
+              .any((line) => line.contains(
+                  'helpers-ok Watch https://site.test/watch var.foo')),
+          isTrue);
+    });
+
     testWidgets('the Weather example renders with its local ext_api stub',
         (tester) async {
       final manifestRaw =
@@ -603,21 +653,170 @@ Widget build(BuildContext context) {
         'not a url',
         '',
       ]) {
-        expect(() => api.fetch(url), throwsA(isA<ArgumentError>()),
+        await expectLater(api.fetch(url), throwsA(isA<ArgumentError>()),
             reason: url);
       }
     });
 
-    test('fetch without the grant throws before any URL check', () {
+    test('fetch without the grant throws before any URL check', () async {
       final api = buildApi({});
-      expect(() => api.fetch('https://example.com'),
+      await expectLater(api.fetch('https://example.com'),
           throwsA(isA<ExtensionPermissionException>()));
     });
 
     test('fetch hits the network when granted (stubbed client)', () async {
       final api = buildApi({ExtensionPermission.network});
-      api.clientFactory = () => StubClient();
-      expect(await api.fetch('https://api.example.com/weather'), '{"t":21}');
+      late http.BaseRequest seen;
+      api.clientFactory = () => MockClient((request) async {
+            seen = request;
+            return http.Response('{"t":21}', 200);
+          });
+      expect(
+          await api.fetch('https://api.example.com/weather',
+              headers: {'User-Agent': 'UA'}, referer: 'https://ref.test/'),
+          '{"t":21}');
+      expect(seen.url.toString(), 'https://api.example.com/weather');
+      expect(_reqHeader(seen, 'user-agent'), 'UA');
+      expect(_reqHeader(seen, 'referer'), 'https://ref.test/');
+    });
+
+    test('http needs network, validates and returns response metadata',
+        () async {
+      final denied = buildApi({});
+      await expectLater(denied.httpRequest('https://example.com'),
+          throwsA(isA<ExtensionPermissionException>()));
+      final api = buildApi({ExtensionPermission.network});
+      for (final bad in const [
+        'http://example.com',
+        'file:///x',
+        'not a url',
+        'https://example.com#frag',
+      ]) {
+        await expectLater(
+            api.httpRequest(bad), throwsA(isA<ArgumentError>()));
+      }
+      await expectLater(api.httpRequest('https://example.com', method: 'DELETE'),
+          throwsA(isA<ArgumentError>()));
+      await expectLater(
+          api.httpRequest('https://example.com', headers: {'X': 'a\r\nb'}),
+          throwsA(isA<ArgumentError>()));
+      final seen = <http.Request>[];
+      api.clientFactory = () => MockClient((request) async {
+            seen.add(request);
+            if (request.method == 'POST') {
+              return http.Response('ok', 200,
+                  headers: {'set-cookie': 'sid=1; Path=/'});
+            }
+            return http.Response('{"x":1}', 200,
+                headers: {'x-test': 'yes'});
+          });
+      final res = await api.httpRequest('https://example.com/api',
+          method: 'GET',
+          headers: {'Accept': 'application/json'},
+          cookies: {'a': 'b'});
+      expect(res['status'], 200);
+      expect(res['url'], 'https://example.com/api');
+      expect(res['body'], '{"x":1}');
+      expect((res['headers'] as Map)['x-test'], 'yes');
+      expect(_reqHeader(seen.single, 'cookie'), 'a=b');
+      expect(_reqHeader(seen.single, 'accept'), 'application/json');
+      final post = await api.postForm(
+          'https://example.com/form', {'x': '1', 'y': 'a b'});
+      expect(post['body'], 'ok');
+      expect(seen.last.method, 'POST');
+      expect(seen.last.body, 'x=1&y=a+b');
+      expect(_reqHeader(seen.last, 'content-type'),
+          'application/x-www-form-urlencoded');
+      expect((post['cookies'] as Map)['sid'], '1');
+      final json = await api.postJson('https://example.com/json', {'n': 2});
+      expect(json['body'], 'ok');
+      expect(seen.last.body, '{"n":2}');
+      expect(_reqHeader(seen.last, 'content-type'), 'application/json');
+    });
+
+    test('html DOM helpers parse, query and read nodes', () {
+      final api = buildApi({});
+      const page = '''<html><head><title>Film 720p</title></head><body>
+<div class="card"><a href="/watch" data-id="7">Watch <b>now</b></a>
+<iframe src="https://player.test/e/1"></iframe></div></body></html>''';
+      final doc = api.htmlParse(page);
+      final links = api.htmlSelect(doc, 'div.card a');
+      expect(links, hasLength(1));
+      final link = links.single;
+      expect(api.htmlTag(link), 'a');
+      expect(api.htmlAttr(link, 'href'), '/watch');
+      expect(api.htmlAttr(link, 'class'), '');
+      expect(api.htmlText(link), 'Watch now');
+      expect(api.htmlOwnText(link), 'Watch');
+      expect(api.htmlInnerHtml(link), contains('Watch'));
+      expect(api.htmlOuterHtml(link), contains('href="/watch"'));
+      final parent = api.htmlParent(link);
+      expect(parent, isNotNull);
+      expect(api.htmlAttr(parent!, 'class'), 'card');
+      expect(api.htmlText(api.htmlSelect(doc, 'div.card').single), 'Watch now');
+      expect(api.htmlSelect(doc, 'script'), isEmpty);
+      expect(
+          api.formFields(
+              '<form><input name="a" value="1">'
+              '<input type="checkbox" name="b" checked></form>'),
+          {'a': '1', 'b': ''});
+      expect(api.formQuery({'a': '1', 'b': 'x y'}), 'a=1&b=x+y');
+      expect(
+          api.embeddedUrls(
+              '<iframe src="https://player.test/e/1"></iframe>',
+              'https://host.test/'),
+          ['https://player.test/e/1']);
+      expect(() => api.htmlSelect('missing', 'a'), throwsArgumentError);
+      expect(() => api.htmlSelect(doc, ''), throwsArgumentError);
+      expect(() => api.htmlParse('x' * 500001), throwsArgumentError);
+      api.htmlClear();
+      expect(() => api.htmlText(link), throwsArgumentError);
+    });
+
+    test('js, crypto, encoding and playlist helpers', () async {
+      final api = buildApi({});
+      const packed = "eval(function(p,a,c,k,e,d){return p}"
+          "('0.1',10,2,'var|foo'.split('|'),0,{}))";
+      expect(api.unpackJs('x $packed y'), 'x var.foo y');
+      expect(api.getPacked(packed), isNotNull);
+      expect(api.unpackPacker(packed), 'var.foo');
+      expect(api.md5Text('hello'), '5d41402abc4b2a76b9719d911017c592');
+      expect(api.base64EncodeText('hi'), 'aGk=');
+      expect(api.base64DecodeText('aGk='), 'hi');
+      expect(api.hexEncodeText('hi'), '6869');
+      expect(api.hexDecodeText('6869'), 'hi');
+      expect(api.urlEncodeText('a b/c'), 'a%20b%2Fc');
+      expect(api.urlDecodeText('a+b%20c'), 'a b c');
+      expect(api.fixUrlForExtension('a.mp4', 'https://site.test/watch/1'),
+          'https://site.test/watch/a.mp4');
+      expect(api.qualityFromNameForExtension('4K'), 2160);
+      expect(api.qualityLabelForExtension(2160), '4K');
+      expect(api.normalizeLanguageForExtension('English - CC'), 'en');
+      expect(api.languageNameForExtension('en'), 'English');
+      expect(
+          await api.cryptoJsDecrypt(
+              'secret', 'U2FsdGVkX18BAgMEBQYHCN4vTQH4jGLp+Wak1VrMt48='),
+          'hello');
+      expect((await api.cryptoJsEncrypt('secret', 'hello')).isNotEmpty, isTrue);
+      const key = '000102030405060708090a0b0c0d0e0f'
+          '101112131415161718191a1b1c1d1e1f';
+      const iv = '000102030405060708090a0b0c0d0e0f';
+      expect(await api.aesCbcDecrypt('f9Etr7fpWZ0LhJrYwuPCHw==', key, iv),
+          'hello');
+      expect(await api.aesCbcEncrypt('hello', key, iv),
+          'f9Etr7fpWZ0LhJrYwuPCHw==');
+      final hls = api.parseHlsForExtension(
+          '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360\n'
+              '360.m3u8\n',
+          'https://cdn.test/master.m3u8');
+      final variants = (hls['variants'] as List).cast<Map<String, dynamic>>();
+      expect(variants.single['url'], 'https://cdn.test/360.m3u8');
+      expect(variants.single['quality'], 360);
+      expect(hls['isMedia'], isFalse);
+      final manifest = api.manifestLinksForExtension(
+          '{"720":"https://cdn.test/720.m3u8",'
+          '"1080":"https://cdn.test/1080.m3u8"}');
+      expect(manifest.first['quality'], '1080p');
     });
 
     test('aiChat without the grant throws', () {
@@ -1508,16 +1707,9 @@ Widget build(BuildContext context) {
   });
 }
 
-/// An HTTP client stub for the fetch test: returns a fixed body without
-/// touching the network.
-class StubClient implements http.Client {
-  @override
-  Future<http.Response> get(Uri url, {Map<String, String>? headers}) async =>
-      http.Response('{"t":21}', 200);
-
-  @override
-  void close() {}
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+String _reqHeader(http.BaseRequest request, String name) {
+  for (final entry in request.headers.entries) {
+    if (entry.key.toLowerCase() == name.toLowerCase()) return entry.value;
+  }
+  return '';
 }

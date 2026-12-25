@@ -65,10 +65,98 @@ Future<void> hostStorageSet(String key, String value) =>
     buckmeHostCall($id, 'storageSet', key, value);
 Future<String> hostStorageGet(String key) =>
     buckmeHostCall($id, 'storageGet', key);
-Future<String> hostFetch(String url) =>
-    buckmeHostCall($id, 'fetch', url);
+Future<String> hostFetch(String url,
+        {Map<String, String>? headers,
+        String? referer,
+        String method = 'GET',
+        String body = ''}) =>
+    buckmeHostCall($id, 'fetch', url, headers, referer, method, body);
+Future<Map<String, dynamic>> hostHttp(String url,
+        {String method = 'GET',
+        Map<String, String>? headers,
+        Map<String, String>? cookies,
+        String body = '',
+        bool followRedirects = true}) =>
+    buckmeHostCall($id, 'http', url, method, headers, cookies, body,
+        followRedirects);
+Future<Map<String, dynamic>> hostPostForm(String url,
+        Map<String, String> fields,
+        {Map<String, String>? headers}) =>
+    buckmeHostCall($id, 'postForm', url, fields, headers);
+Future<Map<String, dynamic>> hostPostJson(String url, Object? value,
+        {Map<String, String>? headers}) =>
+    buckmeHostCall($id, 'postJson', url, value, headers);
 Future<Map<String, dynamic>> hostExtractMedia(String url) =>
     buckmeHostCall($id, 'extractMedia', url);
+
+// ---- html / js / crypto / url helpers ----
+
+String hostHtmlParse(String html) =>
+    buckmeHostCall($id, 'htmlParse', html);
+List<String> hostHtmlSelect(String nodeId, String selector) =>
+    buckmeHostCall($id, 'htmlSelect', nodeId, selector);
+String hostHtmlAttr(String nodeId, String name) =>
+    buckmeHostCall($id, 'htmlAttr', nodeId, name);
+String hostHtmlText(String nodeId) =>
+    buckmeHostCall($id, 'htmlText', nodeId);
+String hostHtmlOwnText(String nodeId) =>
+    buckmeHostCall($id, 'htmlOwnText', nodeId);
+String hostHtmlInnerHtml(String nodeId) =>
+    buckmeHostCall($id, 'htmlInnerHtml', nodeId);
+String hostHtmlOuterHtml(String nodeId) =>
+    buckmeHostCall($id, 'htmlOuterHtml', nodeId);
+String hostHtmlTag(String nodeId) =>
+    buckmeHostCall($id, 'htmlTag', nodeId);
+String? hostHtmlParent(String nodeId) =>
+    buckmeHostCall($id, 'htmlParent', nodeId);
+void hostHtmlClear() {
+  buckmeHostCall($id, 'htmlClear');
+}
+Map<String, String> hostFormFields(String html) =>
+    buckmeHostCall($id, 'formFields', html);
+String hostFormQuery(Map<String, String> fields) =>
+    buckmeHostCall($id, 'formQuery', fields);
+List<String> hostEmbeddedUrls(String html, String base) =>
+    buckmeHostCall($id, 'embeddedUrls', html, base);
+String hostUnpackJs(String script) =>
+    buckmeHostCall($id, 'unpackJs', script);
+String? hostGetPacked(String script) =>
+    buckmeHostCall($id, 'getPacked', script);
+String? hostUnpackPacker(String script) =>
+    buckmeHostCall($id, 'unpackPacker', script);
+Future<String> hostCryptoJsDecrypt(String password, String cipherText) =>
+    buckmeHostCall($id, 'cryptoJsDecrypt', password, cipherText);
+Future<String> hostCryptoJsEncrypt(String password, String plainText) =>
+    buckmeHostCall($id, 'cryptoJsEncrypt', password, plainText);
+Future<String> hostAesCbcDecrypt(String data, String key, String iv,
+        {bool padding = true, String encoding = 'hex'}) =>
+    buckmeHostCall($id, 'aesDecrypt', data, key, iv, padding, encoding);
+Future<String> hostAesCbcEncrypt(String text, String key, String iv,
+        {bool padding = true, String encoding = 'hex'}) =>
+    buckmeHostCall($id, 'aesEncrypt', text, key, iv, padding, encoding);
+String hostMd5(String text) => buckmeHostCall($id, 'md5', text);
+String hostBase64Encode(String text) =>
+    buckmeHostCall($id, 'base64Encode', text);
+String hostBase64Decode(String data) =>
+    buckmeHostCall($id, 'base64Decode', data);
+String hostHexEncode(String text) => buckmeHostCall($id, 'hexEncode', text);
+String hostHexDecode(String hex) => buckmeHostCall($id, 'hexDecode', hex);
+String hostUrlEncode(String text) => buckmeHostCall($id, 'urlEncode', text);
+String hostUrlDecode(String text) => buckmeHostCall($id, 'urlDecode', text);
+String hostFixUrl(String url, String base) =>
+    buckmeHostCall($id, 'fixUrl', url, base);
+int? hostQualityFromName(String label) =>
+    buckmeHostCall($id, 'qualityFromName', label);
+String hostQualityLabel(int quality) =>
+    buckmeHostCall($id, 'qualityLabel', quality);
+String hostNormalizeLanguage(String label) =>
+    buckmeHostCall($id, 'normalizeLanguage', label);
+String hostLanguageName(String code) =>
+    buckmeHostCall($id, 'languageName', code);
+Map<String, dynamic> hostParseHls(String text, String base) =>
+    buckmeHostCall($id, 'parseHls', text, base);
+List<Map<String, dynamic>> hostManifestLinks(String json) =>
+    buckmeHostCall($id, 'manifestLinks', json);
 Future<void> hostNotify({required String title, required String body}) =>
     buckmeHostCall($id, 'notify', title, body);
 String get hostUserName => buckmeHostCall($id, 'userName');
@@ -540,6 +628,29 @@ Map<String, dynamic>? _hostMapArg(Object? raw) {
   };
 }
 
+Map<String, String> _hostStringMapArg(Object? raw) {
+  if (raw is! Map) return const <String, String>{};
+  return <String, String>{
+    for (final entry in raw.entries)
+      entry.key.toString(): entry.value?.toString() ?? '',
+  };
+}
+
+String _optStringArg(List<Object?> positional, int index, String fallback) =>
+    positional.length > index && positional[index] is String
+        ? positional[index] as String
+        : fallback;
+
+String? _optNullableStringArg(List<Object?> positional, int index) =>
+    positional.length > index && positional[index] is String
+        ? positional[index] as String
+        : null;
+
+bool _optBoolArg(List<Object?> positional, int index, bool fallback) =>
+    positional.length > index && positional[index] is bool
+        ? positional[index] as bool
+        : fallback;
+
 class ExtensionLoadException implements Exception {
   ExtensionLoadException(this.message);
   final String message;
@@ -662,10 +773,181 @@ class ExtensionRuntime {
             positional, 2, 'key', 'hostStorageGet'));
       case 'fetch':
         return api.fetch(
-            D4.getRequiredArg<String>(positional, 2, 'url', 'hostFetch'));
+          D4.getRequiredArg<String>(positional, 2, 'url', 'hostFetch'),
+          headers: _hostStringMapArg(
+              positional.length > 3 ? positional[3] : null),
+          referer: _optNullableStringArg(positional, 4),
+          method: _optStringArg(positional, 5, 'GET'),
+          body: _optStringArg(positional, 6, ''),
+        );
+      case 'http':
+        return api.httpRequest(
+          D4.getRequiredArg<String>(positional, 2, 'url', 'hostHttp'),
+          method: _optStringArg(positional, 3, 'GET'),
+          headers: _hostStringMapArg(
+              positional.length > 4 ? positional[4] : null),
+          cookies: _hostStringMapArg(
+              positional.length > 5 ? positional[5] : null),
+          body: _optStringArg(positional, 6, ''),
+          followRedirects: _optBoolArg(positional, 7, true),
+        );
+      case 'postForm':
+        return api.postForm(
+          D4.getRequiredArg<String>(positional, 2, 'url', 'hostPostForm'),
+          _hostStringMapArg(positional.length > 3 ? positional[3] : null),
+          headers: _hostStringMapArg(
+              positional.length > 4 ? positional[4] : null),
+        );
+      case 'postJson':
+        return api.postJson(
+          D4.getRequiredArg<String>(positional, 2, 'url', 'hostPostJson'),
+          positional.length > 3 ? positional[3] : null,
+          headers: _hostStringMapArg(
+              positional.length > 4 ? positional[4] : null),
+        );
       case 'extractMedia':
         return api.extractMedia(D4.getRequiredArg<String>(
             positional, 2, 'url', 'hostExtractMedia'));
+      case 'htmlParse':
+        return api.htmlParse(D4.getRequiredArg<String>(
+            positional, 2, 'html', 'hostHtmlParse'));
+      case 'htmlSelect':
+        return api.htmlSelect(
+            D4.getRequiredArg<String>(
+                positional, 2, 'nodeId', 'hostHtmlSelect'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'selector', 'hostHtmlSelect'));
+      case 'htmlAttr':
+        return api.htmlAttr(
+            D4.getRequiredArg<String>(
+                positional, 2, 'nodeId', 'hostHtmlAttr'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'name', 'hostHtmlAttr'));
+      case 'htmlText':
+        return api.htmlText(D4.getRequiredArg<String>(
+            positional, 2, 'nodeId', 'hostHtmlText'));
+      case 'htmlOwnText':
+        return api.htmlOwnText(D4.getRequiredArg<String>(
+            positional, 2, 'nodeId', 'hostHtmlOwnText'));
+      case 'htmlInnerHtml':
+        return api.htmlInnerHtml(D4.getRequiredArg<String>(
+            positional, 2, 'nodeId', 'hostHtmlInnerHtml'));
+      case 'htmlOuterHtml':
+        return api.htmlOuterHtml(D4.getRequiredArg<String>(
+            positional, 2, 'nodeId', 'hostHtmlOuterHtml'));
+      case 'htmlTag':
+        return api.htmlTag(D4.getRequiredArg<String>(
+            positional, 2, 'nodeId', 'hostHtmlTag'));
+      case 'htmlParent':
+        return api.htmlParent(D4.getRequiredArg<String>(
+            positional, 2, 'nodeId', 'hostHtmlParent'));
+      case 'htmlClear':
+        api.htmlClear();
+        return null;
+      case 'formFields':
+        return api.formFields(D4.getRequiredArg<String>(
+            positional, 2, 'html', 'hostFormFields'));
+      case 'formQuery':
+        return api.formQuery(
+            _hostStringMapArg(positional.length > 2 ? positional[2] : null));
+      case 'embeddedUrls':
+        return api.embeddedUrls(
+            D4.getRequiredArg<String>(
+                positional, 2, 'html', 'hostEmbeddedUrls'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'base', 'hostEmbeddedUrls'));
+      case 'unpackJs':
+        return api.unpackJs(D4.getRequiredArg<String>(
+            positional, 2, 'script', 'hostUnpackJs'));
+      case 'getPacked':
+        return api.getPacked(D4.getRequiredArg<String>(
+            positional, 2, 'script', 'hostGetPacked'));
+      case 'unpackPacker':
+        return api.unpackPacker(D4.getRequiredArg<String>(
+            positional, 2, 'script', 'hostUnpackPacker'));
+      case 'cryptoJsDecrypt':
+        return api.cryptoJsDecrypt(
+            D4.getRequiredArg<String>(
+                positional, 2, 'password', 'hostCryptoJsDecrypt'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'cipherText', 'hostCryptoJsDecrypt'));
+      case 'cryptoJsEncrypt':
+        return api.cryptoJsEncrypt(
+            D4.getRequiredArg<String>(
+                positional, 2, 'password', 'hostCryptoJsEncrypt'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'plainText', 'hostCryptoJsEncrypt'));
+      case 'aesDecrypt':
+        return api.aesCbcDecrypt(
+          D4.getRequiredArg<String>(
+              positional, 2, 'data', 'hostAesCbcDecrypt'),
+          D4.getRequiredArg<String>(
+              positional, 3, 'key', 'hostAesCbcDecrypt'),
+          D4.getRequiredArg<String>(
+              positional, 4, 'iv', 'hostAesCbcDecrypt'),
+          padding: _optBoolArg(positional, 5, true),
+          encoding: _optStringArg(positional, 6, 'hex'),
+        );
+      case 'aesEncrypt':
+        return api.aesCbcEncrypt(
+          D4.getRequiredArg<String>(
+              positional, 2, 'text', 'hostAesCbcEncrypt'),
+          D4.getRequiredArg<String>(
+              positional, 3, 'key', 'hostAesCbcEncrypt'),
+          D4.getRequiredArg<String>(
+              positional, 4, 'iv', 'hostAesCbcEncrypt'),
+          padding: _optBoolArg(positional, 5, true),
+          encoding: _optStringArg(positional, 6, 'hex'),
+        );
+      case 'md5':
+        return api.md5Text(D4.getRequiredArg<String>(
+            positional, 2, 'text', 'hostMd5'));
+      case 'base64Encode':
+        return api.base64EncodeText(D4.getRequiredArg<String>(
+            positional, 2, 'text', 'hostBase64Encode'));
+      case 'base64Decode':
+        return api.base64DecodeText(D4.getRequiredArg<String>(
+            positional, 2, 'data', 'hostBase64Decode'));
+      case 'hexEncode':
+        return api.hexEncodeText(D4.getRequiredArg<String>(
+            positional, 2, 'text', 'hostHexEncode'));
+      case 'hexDecode':
+        return api.hexDecodeText(D4.getRequiredArg<String>(
+            positional, 2, 'hex', 'hostHexDecode'));
+      case 'urlEncode':
+        return api.urlEncodeText(D4.getRequiredArg<String>(
+            positional, 2, 'text', 'hostUrlEncode'));
+      case 'urlDecode':
+        return api.urlDecodeText(D4.getRequiredArg<String>(
+            positional, 2, 'text', 'hostUrlDecode'));
+      case 'fixUrl':
+        return api.fixUrlForExtension(
+            D4.getRequiredArg<String>(positional, 2, 'url', 'hostFixUrl'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'base', 'hostFixUrl'));
+      case 'qualityFromName':
+        return api.qualityFromNameForExtension(D4.getRequiredArg<String>(
+            positional, 2, 'label', 'hostQualityFromName'));
+      case 'qualityLabel':
+        final quality = positional.length > 2 && positional[2] is num
+            ? (positional[2] as num).toInt()
+            : 0;
+        return api.qualityLabelForExtension(quality);
+      case 'normalizeLanguage':
+        return api.normalizeLanguageForExtension(D4.getRequiredArg<String>(
+            positional, 2, 'label', 'hostNormalizeLanguage'));
+      case 'languageName':
+        return api.languageNameForExtension(D4.getRequiredArg<String>(
+            positional, 2, 'code', 'hostLanguageName'));
+      case 'parseHls':
+        return api.parseHlsForExtension(
+            D4.getRequiredArg<String>(
+                positional, 2, 'text', 'hostParseHls'),
+            D4.getRequiredArg<String>(
+                positional, 3, 'base', 'hostParseHls'));
+      case 'manifestLinks':
+        return api.manifestLinksForExtension(D4.getRequiredArg<String>(
+            positional, 2, 'json', 'hostManifestLinks'));
       case 'notify':
         final title = D4.getRequiredArg<String>(
             positional, 2, 'title', 'hostNotify');
