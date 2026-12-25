@@ -1058,17 +1058,20 @@ class EclipsiaProvider extends Provider {
     List<ESource>? sources,
     String? description,
     String? siteUrl,
+    bool animeOnly = false,
   })  : _id = id,
         _name = name,
         _sources = sources ?? kESources,
         _description = description,
-        _siteUrl = siteUrl;
+        _siteUrl = siteUrl,
+        _animeOnly = animeOnly;
 
   final String _id;
   final String _name;
   final List<ESource> _sources;
   final String? _description;
   final String? _siteUrl;
+  final bool _animeOnly;
 
   /// The Eclipsia sources, tried in this order.
   List<ESource> get sources => _sources;
@@ -1106,13 +1109,19 @@ class EclipsiaProvider extends Provider {
   @override
   Future<List<MediaTitle>> homeItems() async {
     final titles = await eTmdbTrending();
-    return [for (final t in titles) _titleOf(t)];
+    return [
+      for (final t in titles)
+        if (!_animeOnly || t.isAnime) _titleOf(t)
+    ];
   }
 
   @override
   Future<List<MediaTitle>> search(String query) async {
     final titles = await eTmdbSearch(query);
-    return [for (final t in titles) _titleOf(t)];
+    return [
+      for (final t in titles)
+        if (!_animeOnly || t.isAnime) _titleOf(t)
+    ];
   }
 
   @override
@@ -1249,12 +1258,14 @@ final List<Provider> kProviders = [
       id: 'eclipsia_kitsu',
       name: 'EclipsiaKitsu',
       description: 'Kitsu catalog with every Eclipsia source',
-      siteUrl: 'https://kitsu.app'),
+      siteUrl: 'https://kitsu.app',
+      animeOnly: true),
   EclipsiaProvider(
       id: 'eclipsia_anilist',
       name: 'EclipsiaAnilist',
       description: 'AniList catalog with every Eclipsia source',
-      siteUrl: 'https://anilist.co'),
+      siteUrl: 'https://anilist.co',
+      animeOnly: true),
   EclipsiaProvider(
     id: 'eclipsia_bdix',
     name: 'EclipsiaBDIX',

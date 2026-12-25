@@ -691,6 +691,8 @@ class ETmdbTitle {
     this.overview = '',
     this.score = '',
     this.year = '',
+    this.genres = const <int>[],
+    this.language = '',
   });
 
   final int id;
@@ -700,6 +702,11 @@ class ETmdbTitle {
   final String overview;
   final String score;
   final String year;
+  final List<int> genres;
+  final String language;
+
+  /// Anime in TMDB's terms: animation, or Japanese original language.
+  bool get isAnime => genres.contains(16) || language == 'ja';
 
   /// The library url the provider uses to carry this title: tmdb:<id>:<type>.
   String get url => 'tmdb:$id:$type';
@@ -730,6 +737,11 @@ class ETmdbTitle {
       overview: es(item['overview']),
       score: score,
       year: date.length >= 4 ? date.substring(0, 4) : '',
+      genres: <int>[
+        for (final genre in eList(item['genre_ids']))
+          if (genre is num) genre.toInt()
+      ],
+      language: es(item['original_language']),
     );
   }
 
