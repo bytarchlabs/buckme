@@ -845,7 +845,12 @@ class _TitleScreenState extends State<TitleScreen> {
   Future<StreamLinks?> _extract(Entry entry) async {
     final page = entry.url.isNotEmpty ? entry.url : entry.data;
     if (page.isEmpty) return null;
-    final media = await hostExtractMedia(page);
+    dynamic media;
+    try {
+      media = await hostExtractMedia(page);
+    } catch (_) {
+      return null;
+    }
     final rawLinks = media['links'];
     final links = rawLinks is List ? rawLinks : const [];
     var best = '';

@@ -985,6 +985,8 @@ class YouTubeProvider extends Provider {
     final sourceUrl = entry.data.isEmpty ? title.url : entry.data;
     final videoId = _videoIdOf(sourceUrl);
     if (videoId.isEmpty) return null;
+    final innertube = await _innertubeStream(videoId);
+    if (innertube.isNotEmpty) return StreamLinks(videoUrl: innertube);
     try {
       final html =
           await hostFetch('$_base/watch?v=$videoId&hl=en&gl=US');
@@ -1019,6 +1021,59 @@ class YouTubeProvider extends Provider {
       } catch (_) {}
     }
     return null;
+  }
+
+  Future<String> _innertubeStream(String videoId) async {
+    try {
+      final body = <String, dynamic>{
+        'context': <String, dynamic>{
+          'client': <String, dynamic>{
+            'clientName': 'ANDROID_VR',
+            'clientVersion': '1.60.19',
+            'androidSdkVersion': 32,
+            'deviceMake': 'Oculus',
+            'deviceModel': 'Quest 3',
+            'osName': 'Android',
+            'osVersion': '12',
+            'hl': 'en',
+            'gl': 'US',
+          },
+        },
+        'videoId': videoId,
+        'contentCheckOk': true,
+        'racyCheckOk': true,
+      };
+      final response = await hostPostJson(
+          '$_base/youtubei/v1/player?prettyPrint=false', body,
+          headers: <String, String>{
+            'User-Agent':
+                'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US; Quest 3 Build/SQ3A.220605.009.A1) gzip',
+            'X-YouTube-Client-Name': '28',
+            'X-YouTube-Client-Version': '1.60.19',
+            'Origin': 'https://www.youtube.com',
+            'Referer': 'https://www.youtube.com/',
+          });
+      final rawBody = _s(response['body']);
+      if (rawBody.isEmpty) return '';
+      final player = _mapOf(hostJsonDecode(rawBody));
+      final formats = _mapOf(player['streamingData'])['formats'];
+      if (formats is List) {
+        var best = '';
+        var bestHeight = -1;
+        for (final item in formats) {
+          if (item is! Map) continue;
+          final url = _s(item['url']);
+          if (!url.startsWith('http')) continue;
+          final height = int.tryParse(_s(item['height'])) ?? 0;
+          if (best.isEmpty || height > bestHeight) {
+            best = url;
+            bestHeight = height;
+          }
+        }
+        return best;
+      }
+    } catch (_) {}
+    return '';
   }
 
   static String _videoIdOf(String url) {
@@ -1084,12 +1139,15 @@ class YouTubeProvider extends Provider {
 
 /// Every provider this extension ships.
 final List<Provider> kProviders = [
+  YouTubeProvider(),
   DailymotionProvider(),
   InternetArchiveProvider(),
   InvidiousProvider(),
   TwitchProvider(),
-  YouTubeProvider(),
 ];
+
+/// Provider names for the provider selector.
+final List<String> kProviderNames = [for (final p in kProviders) p.name];
 
 Provider? providerById(String id) {
   for (final p in kProviders) {

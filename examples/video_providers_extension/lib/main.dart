@@ -289,6 +289,7 @@ class _HomeScreenState extends State<HomeScreen> {
   List<MediaTitle> _trending = [];
   bool _busy = true;
   final int _hero = 0;
+  int _provider = 0;
 
   @override
   void initState() {
@@ -297,13 +298,15 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _loadHome() async {
+    final wanted = _provider;
     final out = <MediaTitle>[];
-    for (final p in kProviders) {
+    if (wanted >= 0 && wanted < kProviders.length) {
+      final p = kProviders[wanted];
       try {
         out.addAll(await p.homeItems());
       } catch (_) {}
     }
-    if (!mounted) return;
+    if (!mounted || wanted != _provider) return;
     setState(() {
       _trending = out;
       _busy = false;
@@ -326,6 +329,22 @@ class _HomeScreenState extends State<HomeScreen> {
         child: ListView(
           padding: EdgeInsets.zero,
           children: [
+            SafeArea(
+              bottom: false,
+              child: CsChipRow(
+                labels: kProviderNames,
+                selected: _provider,
+                onSelect: (i) {
+                  if (i == _provider) return;
+                  setState(() {
+                    _provider = i;
+                    _busy = true;
+                    _trending = [];
+                  });
+                  _loadHome();
+                },
+              ),
+            ),
             if (hero != null)
               CsHero(
                 image: hostPoster(hero.posterUrl,
@@ -430,6 +449,7 @@ class _SearchScreenState extends State<SearchScreen> {
   bool _searched = false;
   String? _error;
   int _type = 0;
+  int _provider = 0;
   static const List<String> _types = ['All', 'Movies', 'TV'];
 
   @override
@@ -461,7 +481,8 @@ class _SearchScreenState extends State<SearchScreen> {
     });
     final out = <MediaTitle>[];
     final errors = <String>[];
-    for (final p in kProviders) {
+    if (_provider >= 0 && _provider < kProviders.length) {
+      final p = kProviders[_provider];
       try {
         out.addAll(await p.search(q));
       } catch (e) {
@@ -504,6 +525,15 @@ class _SearchScreenState extends State<SearchScreen> {
             ),
 
             CsChipRow(
+              labels: kProviderNames,
+              selected: _provider,
+              onSelect: (i) {
+                if (i == _provider) return;
+                setState(() => _provider = i);
+                _rerun();
+              },
+            ),
+            CsChipRow(
               labels: _types,
               selected: _type,
               onSelect: (i) {
@@ -526,8 +556,9 @@ class _SearchScreenState extends State<SearchScreen> {
         message: _error!,
         onReload: () => _search(_query.text),
         onOpenInBrowser: () {
-          final p = kProviders.isEmpty ? null : kProviders.first;
-          if (p != null) hostOpenUrl(p.siteUrl);
+          if (kProviders.isEmpty) return;
+          final p = kProviders[_provider < kProviders.length ? _provider : 0];
+          hostOpenUrl(p.siteUrl);
         },
       );
     }
@@ -846,7 +877,12 @@ class _TitleScreenState extends State<TitleScreen> {
   Future<StreamLinks?> _extract(Entry entry) async {
     final page = entry.url.isNotEmpty ? entry.url : entry.data;
     if (page.isEmpty) return null;
-    final media = await hostExtractMedia(page);
+    dynamic media;
+    try {
+      media = await hostExtractMedia(page);
+    } catch (_) {
+      return null;
+    }
     final rawLinks = media['links'];
     final links = rawLinks is List ? rawLinks : const [];
     var best = '';
