@@ -6,6 +6,7 @@
 // has no JavaScript engine. Everything the page serves as HTML, JSON or a
 // packed script is handled.
 
+import 'dart:convert';
 import 'dart:math';
 
 import 'crypto.dart';
@@ -722,6 +723,459 @@ class VidHideProExtractor extends ExtractorApi {
   }
 }
 
+/// Gdriveplayer: an AES-encrypted, packed player script holds the sources.
+class GdriveplayerExtractor extends ExtractorApi {
+  GdriveplayerExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Gdrive';
+  @override
+  String get mainUrl => 'https://gdriveplayer.to';
+  @override
+  List<String> get aliases => const [
+    'https://databasegdriveplayer.co',
+    'https://series.databasegdriveplayer.co',
+    'https://gdriveplayerapi.com',
+    'https://gdriveplayer.app',
+    'https://gdriveplayer.fun',
+    'https://gdriveplayer.io',
+    'https://gdriveplayer.me',
+    'https://gdriveplayer.biz',
+    'https://gdriveplayer.org',
+    'https://gdriveplayer.us',
+    'https://gdriveplayer.co',
+  ];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final doc = parseHtml(await fetchText(url));
+    final packed = _scriptContaining(doc, 'eval(function(p,a,c,k,e,d)');
+    if (packed.isEmpty) return const [];
+    final eval = getAndUnpack(packed).replaceAll('\\', '');
+    final data = group1(eval, r"data='(\S+?)'");
+    if (data == null) return const [];
+    final digits = group1(eval, 'null,[\'|"](\\w+)');
+    if (digits == null) return const [];
+    final joined = digits
+        .split(RegExp(r'\D+'))
+        .where((part) => part.isNotEmpty)
+        .map((part) => String.fromCharCode(int.tryParse(part) ?? 0))
+        .join();
+    final password = group1(joined, r'var pass = "(\S+?)"');
+    if (password == null) return const [];
+    final key = await _decrypt(data, password);
+    if (key == null) return const [];
+    final sourceData = _between(key, 'sources:[', '],');
+    final subData = _between(key, 'tracks:[', '],');
+    final links = <ExtractorLink>[];
+    final seen = <String>{};
+    for (final match in RegExp(
+      r'"file":"(\S+?)".*?res=(\d+)',
+    ).allMatches(sourceData ?? '')) {
+      final link = match.group(1) ?? '';
+      final quality = match.group(2) ?? '';
+      if (link.isEmpty || !seen.add(quality)) continue;
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: name,
+          url: '${httpsify(link)}&res=$quality',
+          quality: int.tryParse(quality),
+          referer: mainUrl,
+          headers: const {'Range': 'bytes=0-'},
+        ),
+      );
+    }
+    if (subData != null) {
+      var marked = subData;
+      for (final key in ['file', 'kind', 'label']) {
+        marked = marked.replaceAll(RegExp('"?$key"?:'), '"$key":');
+      }
+      try {
+        final tracks = decodeJson('[$marked]');
+        if (tracks is List) {
+          for (final track in tracks) {
+            if (track is! Map) continue;
+            final file = (track['file'] ?? '').toString();
+            final label = (track['label'] ?? '').toString();
+            if (file.isEmpty || label.isEmpty) continue;
+            addSubtitle(
+              ExtractorSubtitle(
+                url: httpsify(file),
+                label: label,
+                kind: 'subtitles',
+              ),
+            );
+          }
+        }
+      } catch (_) {}
+    }
+    return links;
+  }
+
+  Future<String?> _decrypt(String data, String password) async {
+    try {
+      final parsed = decodeJson(data);
+      if (parsed is! Map) return null;
+      final ct = (parsed['ct'] ?? '').toString();
+      final iv = (parsed['iv'] ?? '').toString();
+      final salt = (parsed['s'] ?? '').toString();
+      final ivLength = iv.length ~/ 2;
+      final derived = deriveKeyAndIv(
+        utf8.encode(password),
+        hexToBytes(salt),
+        keyLength: 32,
+        ivLength: ivLength,
+      );
+      final clear = await aesCbcDecrypt(
+        base64ToBytes(ct),
+        derived.sublist(0, 32),
+        derived.sublist(32),
+        padding: false,
+      );
+      return getAndUnpack(utf8.decode(clear, allowMalformed: true))
+          .replaceAll('\\', '');
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// GUpload: a JSON player config holds the video URL.
+class GUploadExtractor extends ExtractorApi {
+  GUploadExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'GUpload';
+  @override
+  String get mainUrl => 'https://gupload.xyz';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url, referer: referer);
+    final configString = _between(page, 'const config = ', ';');
+    if (configString == null) return const [];
+    final videoUrl = _textAt(decodeJson(configString), ['videoUrl']);
+    if (videoUrl.isEmpty) return const [];
+    return [
+      ExtractorLink(
+        source: name,
+        name: name,
+        url: videoUrl,
+        quality: qualityFromName(group1(videoUrl, r'/(\d+p)\.')),
+      ),
+    ];
+  }
+}
+
+/// Gofile: the contents API lists every file of a folder with its direct
+/// link.
+class GofileExtractor extends ExtractorApi {
+  GofileExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Gofile';
+  @override
+  String get mainUrl => 'https://gofile.io';
+
+  static const String _mainApi = 'https://api.gofile.io';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final id = group1(url, r'/(?:\?c=|d/)([\da-zA-Z-]+)');
+    if (id == null) return const [];
+    final account = await send('$_mainApi/accounts', method: 'POST');
+    final token = _textAt(_tryDecode(account.body), ['data', 'token']);
+    if (token.isEmpty) return const [];
+    final config = await fetchText('$mainUrl/dist/js/config.js');
+    final wt = group1(config, 'appdata\\.wt\\s*=\\s*["\']([^"\']+)["\']') ?? '';
+    if (wt.isEmpty) return const [];
+    final contents = await send(
+      '$_mainApi/contents/$id?contentFilter=&page=1&pageSize=1000'
+      '&sortField=name&sortDirection=1',
+      headers: {'Authorization': 'Bearer $token', 'X-Website-Token': wt},
+    );
+    final children = _at(_tryDecode(contents.body), ['data', 'children']);
+    if (children is! Map) return const [];
+    final links = <ExtractorLink>[];
+    for (final file in children.values) {
+      if (file is! Map) continue;
+      final link = (file['link'] ?? '').toString();
+      if (link.isEmpty || file['type'] != 'file') continue;
+      final fileName = (file['name'] ?? '').toString();
+      final size = int.tryParse('${file['size'] ?? 0}') ?? 0;
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: '[Gofile] $fileName [${_formatBytes(size)}]',
+          url: link,
+          quality: qualityFromName(fileName),
+          headers: {'Cookie': 'accountToken=$token'},
+        ),
+      );
+    }
+    return links;
+  }
+
+  static String _formatBytes(int bytes) {
+    const mb = 1024 * 1024;
+    const gb = mb * 1024;
+    String round(double value) {
+      final rounded = (value * 100).round() / 100;
+      final intPart = rounded.truncate();
+      final decPart = ((rounded - intPart) * 100).round();
+      return '$intPart.${decPart.toString().padLeft(2, '0')}';
+    }
+
+    return bytes < gb ? '${round(bytes / mb)} MB' : '${round(bytes / gb)} GB';
+  }
+}
+
+/// Filesim (Streamhide and friends): an iframe or packed script holds the
+/// jwplayer setup.
+class FilesimExtractor extends ExtractorApi {
+  FilesimExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Filesim';
+  @override
+  String get mainUrl => 'https://files.im';
+  @override
+  List<String> get aliases => const [
+    'https://multimoviesshg.com',
+    'https://guccihide.com',
+    'https://ahvsh.com',
+    'https://moviesm4u.com',
+    'https://streamhide.to',
+    'https://streamhide.com',
+    'https://movhide.pro',
+    'https://ztreamhub.com',
+  ];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    var response = await send(
+      url.replaceFirst('/download/', '/e/'),
+      referer: referer,
+    );
+    final iframe = attrOfNode(
+      selectFirst(parseHtml(response.body), 'iframe'),
+      'src',
+    );
+    if (iframe != null && iframe.isNotEmpty) {
+      response = await send(
+        fixUrl(iframe, response.url),
+        headers: const {
+          'Accept-Language': 'en-US,en;q=0.5',
+          'Sec-Fetch-Dest': 'iframe',
+        },
+        referer: response.url,
+      );
+    }
+    final script = getPacked(response.body) != null
+        ? getAndUnpack(response.body)
+        : _scriptContaining(parseHtml(response.body), 'sources:');
+    if (script.isEmpty) return const [];
+    return _jwPlayerAll(this, script, base: mainUrl);
+  }
+}
+
+/// Flyfile: the streaming API assigns an HLS master playlist to a file id.
+class FlyfileExtractor extends ExtractorApi {
+  FlyfileExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'FlyFile';
+  @override
+  String get mainUrl => 'https://flyfile.app';
+
+  String get apiUrl => 'https://api.flyfile.app';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final videoId = url.split('/').last;
+    final info = _tryDecode(
+      await fetchText('$apiUrl/api/streaming/assign/$videoId'),
+    );
+    final streamUrl =
+        '${_textAt(info, ['url'])}/hls/${_textAt(info, ['token'])}/master.m3u8';
+    if (!streamUrl.startsWith('http')) return const [];
+    return [
+      ExtractorLink(source: name, name: name, url: streamUrl, isM3u8: true),
+    ];
+  }
+}
+
+/// Hxfile: every script is either packed or a jwplayer setup.
+class HxfileExtractor extends ExtractorApi {
+  HxfileExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Hxfile';
+  @override
+  String get mainUrl => 'https://hxfile.co';
+  @override
+  List<String> get aliases => const [
+    'https://neonime.fun',
+    'https://8njctn.neonime.net',
+    'https://nontonanimeid.bio',
+    'https://yufiles.com',
+    'https://aico.pw',
+  ];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final doc = parseHtml(await fetchText(url, referer: referer));
+    final links = <ExtractorLink>[];
+    for (final script in scriptTexts(doc)) {
+      if (getPacked(script) != null) {
+        links.addAll(_jwPlayerAll(this, getAndUnpack(script), base: mainUrl));
+      } else if (script.contains('sources:') || script.contains('jwplayer(')) {
+        links.addAll(_jwPlayerAll(this, script, base: mainUrl));
+      }
+    }
+    return links;
+  }
+}
+
+/// Streamhub: a packed eval block holds `sources: [{src: "..."}]`.
+class StreamhubExtractor extends ExtractorApi {
+  StreamhubExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Streamhub';
+  @override
+  String get mainUrl => 'https://streamhub.to';
+
+  @override
+  String getExtractorUrl(String id) => '$mainUrl/e/$id';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url);
+    final jsEval = group1(page, r'eval((.|\n)*?)</script>');
+    if (jsEval == null) return const [];
+    final unpacked = unpackPacker('eval$jsEval');
+    if (unpacked == null) return const [];
+    final link = group1(unpacked, r'sources:\[\{src:"(.*?)"');
+    if (link == null || link.isEmpty) return const [];
+    return [ExtractorLink(source: name, name: name, url: link)];
+  }
+}
+
+/// Streamlare / Slmaxed: one JSON POST returns every stream of the video.
+class StreamlareExtractor extends ExtractorApi {
+  StreamlareExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Streamlare';
+  @override
+  String get mainUrl => 'https://slmaxed.com';
+  @override
+  List<String> get aliases => const ['https://streamlare.com'];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final id = group1(url, r'/e/([^/]*)');
+    if (id == null) return const [];
+    final response = await send(
+      '$mainUrl/api/video/stream/get',
+      method: 'POST',
+      headers: const {'content-type': 'application/json'},
+      body: '{"id":"$id"}',
+    );
+    final result = _at(_tryDecode(response.body), ['result']);
+    if (result is! Map) return const [];
+    final links = <ExtractorLink>[];
+    for (final entry in result.values) {
+      final file = _textAt(entry, ['file']);
+      if (file.isEmpty) continue;
+      final label = _textAt(entry, ['label']);
+      final type = _textAt(entry, ['type']).toLowerCase();
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: label.isEmpty ? name : label,
+          url: file,
+          quality: int.tryParse(label.replaceAll('p', '').trim()),
+          referer: url,
+          isM3u8: type.contains('hls'),
+        ),
+      );
+    }
+    return links;
+  }
+}
+
+/// Uqload: a `sources:` line holds the file.
+class UqloadExtractor extends ExtractorApi {
+  UqloadExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Uqload';
+  @override
+  String get mainUrl => 'https://www.uqload.com';
+  @override
+  List<String> get aliases => const [
+    'https://uqload.com',
+    'https://uqload.co',
+    'https://uqload.cx',
+    'https://uqload.bz',
+  ];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url);
+    final link = firstMatch(
+      page,
+      r'sources:.*?"(https?[^"]+)"',
+      dotAll: false,
+    )?.group(1);
+    if (link == null || link.isEmpty) return const [];
+    return [
+      ExtractorLink(source: name, name: name, url: link, referer: '$mainUrl/'),
+    ];
+  }
+}
+
+/// The value at [path] in a decoded JSON tree, or null.
+dynamic _at(dynamic value, List<Object> path) {
+  var current = value;
+  for (final key in path) {
+    if (key is int) {
+      if (current is! List || key >= current.length) return null;
+      current = current[key];
+    } else {
+      if (current is! Map) return null;
+      current = current[key];
+    }
+  }
+  return current;
+}
+
+/// [path] in a decoded JSON tree as text, or '' when it is missing.
+String _textAt(dynamic value, List<Object> path) =>
+    _at(value, path)?.toString() ?? '';
+
+/// Decoded JSON, or null when [source] is not valid JSON.
+dynamic _tryDecode(String source) {
+  try {
+    return jsonDecode(source);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The text between [start] and [end] in [source], or null.
+String? _between(String source, String start, String end) {
+  final from = source.indexOf(start);
+  if (from < 0) return null;
+  final begin = from + start.length;
+  final to = source.indexOf(end, begin);
+  if (to < 0) return null;
+  return source.substring(begin, to);
+}
+
 /// Builds one site extractor with the fetcher/decoder the host supplies.
 typedef SiteExtractorBuilder = ExtractorApi Function({
   ExtractorFetch? fetch,
@@ -750,4 +1204,22 @@ final List<SiteExtractorBuilder> siteExtractors = [
       StreamWishExtractor(fetch: fetch, decode: decode),
   ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
       VidHideProExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      GdriveplayerExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      GUploadExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      GofileExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      FilesimExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      FlyfileExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      HxfileExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      StreamhubExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      StreamlareExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      UqloadExtractor(fetch: fetch, decode: decode),
 ];

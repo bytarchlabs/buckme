@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:buckme_savings/extractors/crypto.dart';
 import 'package:buckme_savings/extractors/extractor_api.dart';
 import 'package:buckme_savings/extractors/extractors.dart';
 import 'package:buckme_savings/extractors/js.dart';
@@ -301,6 +302,226 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
         extractorFor('https://filelions.to/e/x'),
         isA<VidHideProExtractor>(),
       );
+    });
+  });
+  group('batch 2 extractors', () {
+    test('Gdriveplayer decrypts the AES blob', () async {
+      const decrypted =
+          'var cfg = {sources:['
+          '{"file":"https://cdn.test/720.mp4","label":"720p","res=720"},'
+          '{"file":"https://cdn.test/360.mp4","label":"360p","res=360"}],'
+          'tracks:[{"file":"https://cdn.test/en.vtt","kind":"captions",'
+          '"label":"English"}],};';
+      final padded = decrypted.padRight((decrypted.length / 16).ceil() * 16);
+      final salt = List<int>.generate(16, (i) => i + 1);
+      final derived = deriveKeyAndIv(
+        utf8.encode('SECRET'),
+        salt,
+        keyLength: 32,
+        ivLength: 16,
+      );
+      final ct = bytesToBase64(
+        await aesCbcEncrypt(
+          utf8.encode(padded),
+          derived.sublist(0, 32),
+          derived.sublist(32),
+          padding: false,
+        ),
+      );
+      final data = jsonEncode({
+        'ct': ct,
+        'iv': List.filled(16, '00').join(),
+        's': bytesToHex(salt),
+      });
+      final passText = 'var pass = "SECRET"';
+      final digits = passText.codeUnits.join('_');
+      final page =
+          '<script>eval(function(p,a,c,k,e,d){return p})\n'
+          "var data='$data'; var x = null,'$digits';</script>";
+      final ex = GdriveplayerExtractor(
+        fetch: (request) async => ExtractorResponse.ok(page, url: request.url),
+        decode: (source) => jsonDecode(source),
+      );
+      final result = await ex.extract('https://gdriveplayer.to/embed/x');
+      expect(result.links.map((l) => l.quality).toList(), [720, 360]);
+      expect(result.links.first.url, 'https://cdn.test/720.mp4&res=720');
+      expect(result.links.first.referer, 'https://gdriveplayer.to');
+      expect(result.links.first.headers, {'Range': 'bytes=0-'});
+      expect(result.subtitles.single.url, 'https://cdn.test/en.vtt');
+      expect(result.subtitles.single.label, 'English');
+    });
+
+    test('GUpload reads the player config', () async {
+      final ex = GUploadExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script>const config = '
+          '{"videoUrl":"https://cdn.test/1080p.mp4","posterUrl":null};'
+          '</script>',
+          url: request.url,
+        ),
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://gupload.xyz/e/abc');
+      expect(links.single.url, 'https://cdn.test/1080p.mp4');
+      expect(links.single.quality, 1080);
+    });
+
+    test('Gofile lists the folder files', () async {
+      final requested = <ExtractorRequest>[];
+      final ex = GofileExtractor(
+        fetch: (request) async {
+          requested.add(request);
+          if (request.url == 'https://api.gofile.io/accounts') {
+            return ExtractorResponse.ok(
+              '{"data":{"token":"tok"}}',
+              url: request.url,
+            );
+          }
+          if (request.url == 'https://gofile.io/dist/js/config.js') {
+            return ExtractorResponse.ok(
+              "appdata.wt = 'wt123';",
+              url: request.url,
+            );
+          }
+          return ExtractorResponse.ok(
+            '{"data":{"children":{"a":{"type":"file",'
+            '"name":"Film 720p.mp4","link":"https://cdn.test/f1.mp4",'
+            '"size":1572864},"b":{"type":"folder","name":"x",'
+            '"link":"https://cdn.test/f2"}}}}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://gofile.io/d/AbC123');
+      expect(requested.first.method, 'POST');
+      expect(requested.last.url, contains('/contents/AbC123?'));
+      expect(requested.last.headers['Authorization'], 'Bearer tok');
+      expect(requested.last.headers['X-Website-Token'], 'wt123');
+      expect(links.single.url, 'https://cdn.test/f1.mp4');
+      expect(links.single.name, '[Gofile] Film 720p.mp4 [1.50 MB]');
+      expect(links.single.quality, 720);
+      expect(links.single.headers, {'Cookie': 'accountToken=tok'});
+    });
+
+    test('Filesim follows the iframe', () async {
+      final pages = <String, String>{
+        'https://files.im/e/abc': '<iframe src="/embed/abc"></iframe>',
+        'https://files.im/embed/abc':
+            '<script>jwplayer("v").setup({ '
+            'sources: [{ file: "https://cdn.test/m.m3u8", label: "720p" }] '
+            '});</script>',
+      };
+      final ex = FilesimExtractor(
+        fetch: (request) async =>
+            ExtractorResponse.ok(pages[request.url] ?? '', url: request.url),
+      );
+      final links = await ex.getUrl('https://files.im/download/abc');
+      expect(links.single.url, 'https://cdn.test/m.m3u8');
+      expect(links.single.quality, 720);
+    });
+
+    test('Flyfile builds the HLS master', () async {
+      final ex = FlyfileExtractor(
+        fetch: (request) async {
+          expect(
+            request.url,
+            'https://api.flyfile.app/api/streaming/assign/abc',
+          );
+          return ExtractorResponse.ok(
+            '{"url":"https://cdn.fly.test","token":"t1"}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://flyfile.app/e/abc');
+      expect(links.single.url, 'https://cdn.fly.test/hls/t1/master.m3u8');
+      expect(links.single.isM3u8, isTrue);
+    });
+
+    test('Hxfile reads the setup script', () async {
+      final ex = HxfileExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script>jwplayer("v").setup({ sources: '
+          '[{ file: "https://cdn.test/h.mp4", label: "480p" }] });'
+          '</script>',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://hxfile.co/abc');
+      expect(links.single.quality, 480);
+    });
+
+    test('Streamhub unpacks the eval block', () async {
+      const payload = 'sources:[{src:"https://cdn.test/s.mp4"}';
+      final page =
+          "<script>eval(function(p,a,c,k,e,d){return p}"
+          "('0',10,1,'$payload'.split('|'),0,{})</script>";
+      final ex = StreamhubExtractor(
+        fetch: (request) async => ExtractorResponse.ok(page, url: request.url),
+      );
+      final links = await ex.getUrl('https://streamhub.to/e/abc');
+      expect(links.single.url, 'https://cdn.test/s.mp4');
+    });
+
+    test('Streamlare posts the id and reads the result map', () async {
+      final ex = StreamlareExtractor(
+        fetch: (request) async {
+          expect(request.method, 'POST');
+          expect(request.url, 'https://slmaxed.com/api/video/stream/get');
+          expect(request.body, '{"id":"abc"}');
+          return ExtractorResponse.ok(
+            '{"result":{"a":{"label":"720p","file":"https://cdn.test/a.m3u8",'
+            '"type":"hls"},"b":{"label":"360p",'
+            '"file":"https://cdn.test/b.mp4","type":"mp4"}}}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://slmaxed.com/e/abc');
+      expect(links.map((l) => l.quality).toList(), [720, 360]);
+      expect(links.first.isM3u8, isTrue);
+      expect(links.last.isM3u8, isFalse);
+      expect(links.first.referer, 'https://slmaxed.com/e/abc');
+    });
+
+    test('Uqload reads the sources line', () async {
+      final ex = UqloadExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script>var player = new Playerjs({ sources: '
+          '[{file: "https://cdn.test/u.mp4"}] });</script>',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://uqload.com/embed-x.html');
+      expect(links.single.url, 'https://cdn.test/u.mp4');
+      expect(links.single.referer, 'https://www.uqload.com/');
+    });
+
+    test('the registry routes batch 2 hosts', () {
+      expect(
+        extractorFor('https://gdriveplayer.io/x'),
+        isA<GdriveplayerExtractor>(),
+      );
+      expect(extractorFor('https://gupload.xyz/x'), isA<GUploadExtractor>());
+      expect(extractorFor('https://gofile.io/d/x'), isA<GofileExtractor>());
+      expect(
+        extractorFor('https://streamhide.to/e/x'),
+        isA<FilesimExtractor>(),
+      );
+      expect(extractorFor('https://flyfile.app/e/x'), isA<FlyfileExtractor>());
+      expect(extractorFor('https://hxfile.co/x'), isA<HxfileExtractor>());
+      expect(
+        extractorFor('https://streamhub.to/e/x'),
+        isA<StreamhubExtractor>(),
+      );
+      expect(
+        extractorFor('https://streamlare.com/e/x'),
+        isA<StreamlareExtractor>(),
+      );
+      expect(extractorFor('https://uqload.cx/x'), isA<UqloadExtractor>());
     });
   });
 }
