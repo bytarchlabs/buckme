@@ -1943,6 +1943,176 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
       expect(extractorFor('https://vidmoxy.com/e/x'), isA<VidMoxyExtractor>());
     });
   });
+  group('batch 9 extractors', () {
+    test('Vido reads the sources line', () async {
+      final ex = VidoExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://vido.lol/embed-abc');
+          return ExtractorResponse.ok(
+            'var p = { sources: ["https://cdn.test/vido.m3u8"] };',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://vido.lol/e/abc');
+      expect(links.single.url, 'https://cdn.test/vido.m3u8');
+      expect(links.single.isM3u8, isTrue);
+    });
+
+    test('Vidoza reads the sourcesCode array', () async {
+      final ex = VidozaExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script>var cfg = {\n'
+          'sourcesCode: [{ src: "https://cdn.test/vz.mp4", type: "video/mp4", '
+          'label: "SD", res: "720"}],\n'
+          '};\n</script>',
+          url: request.url,
+        ),
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://vidoza.net/e/abc');
+      expect(links.single.url, 'https://cdn.test/vz.mp4');
+      expect(links.single.quality, 720);
+    });
+
+    test('Vids reads the constant', () async {
+      final ex = VidsExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          r'const url = "https:\/\/cdn.test\/vids.mp4";',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://vids.st/e/abc');
+      expect(links.single.url, 'https://cdn.test/vids.mp4');
+    });
+
+    test('Vidsonic decodes the reversed hex URL', () async {
+      const target = 'https://cdn.test/vs/master.m3u8';
+      final encoded = target
+          .split('')
+          .reversed
+          .map((c) => c.codeUnitAt(0).toRadixString(16).padLeft(2, '0'))
+          .join('|');
+      final ex = VidsonicExtractor(
+        fetch: (request) async =>
+            ExtractorResponse.ok("const _0x1 = '$encoded';", url: request.url),
+      );
+      final links = await ex.getUrl('https://vidsonic.net/e/abc');
+      expect(links.single.url, target);
+    });
+
+    test('Vixeo reads the base64 config', () async {
+      const json = '{"source":"https://cdn.test/vix.m3u8"}';
+      final config = base64Encode(utf8.encode(json));
+      final ex = VixeoExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<div id="streamsonic-player-root" data-config="$config"></div>',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://vixeo.io/e/abc');
+      expect(links.single.url, 'https://cdn.test/vix.m3u8');
+    });
+
+    test('Vidstack decrypts the API answer', () async {
+      const key = 'kiemtienmua911ca';
+      const iv = '1234567890oiuytr';
+      const decrypted =
+          '{"source":"https://cdn.test/vs.m3u8","subtitle":{"English":"/sub.vtt#x"}}';
+      final encrypted = bytesToHex(
+        await aesCbcEncrypt(
+          utf8.encode(decrypted),
+          utf8.encode(key),
+          utf8.encode(iv),
+        ),
+      );
+      final ex = VidStackExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://vidstack.io/api/v1/video?id=HASH');
+          return ExtractorResponse.ok(encrypted, url: request.url);
+        },
+      );
+      final result = await ex.extract('https://vidstack.io/#/HASH');
+      expect(result.links.single.url, 'https://cdn.test/vs.m3u8');
+      expect(result.subtitles.single.url, 'https://vidstack.io/sub.vtt');
+      expect(result.subtitles.single.label, 'English');
+    });
+
+    test('Vk reads the renditions and manifests', () async {
+      final ex = VkExtractor(
+        fetch: (request) async {
+          if (!request.headers.containsKey('Cookie')) {
+            return ExtractorResponse(
+              url: request.url,
+              statusCode: 302,
+              body: '',
+              cookies: {'sid': 'abc'},
+            );
+          }
+          expect(request.headers['Cookie'], 'sid=abc');
+          return ExtractorResponse.ok(
+            'var opts = {"url720":"https:\\/\\/cdn.test\\/vk720.mp4",'
+            '"hls":"https:\\/\\/cdn.test\\/vk.m3u8"};',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://vkvideo.ru/video1');
+      expect(links.map((l) => l.url).toList(), [
+        'https://cdn.test/vk720.mp4',
+        'https://cdn.test/vk.m3u8',
+      ]);
+      expect(links.first.quality, 720);
+      expect(links.last.isM3u8, isTrue);
+      expect(links.last.source, 'Vk HLS');
+    });
+
+    test('Vtbe unpacks the setup', () async {
+      const setup =
+          'jwplayer("v").setup({sources:[{file:"https://cdn.test/vt.mp4",'
+          'label:"480p"}]})';
+      final page =
+          "eval(function(p,a,c,k,e,d){return p}"
+          "('0',10,1,'$setup'.split('|'),0,{}))";
+      final ex = VtbeExtractor(
+        fetch: (request) async =>
+            ExtractorResponse.ok('<script>$page</script>', url: request.url),
+      );
+      final links = await ex.getUrl('https://vtbe.to/e/abc');
+      expect(links.single.url, 'https://cdn.test/vt.mp4');
+      expect(links.single.quality, 480);
+    });
+
+    test('Wibufile reads the src entry', () async {
+      final ex = WibufileExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          "var cfg = { src: 'https://cdn.test/wb.mp4' };",
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://wibufile.com/e/abc');
+      expect(links.single.url, 'https://cdn.test/wb.mp4');
+      expect(links.single.referer, 'https://wibufile.com/');
+    });
+
+    test('the registry routes batch 9 hosts', () {
+      expect(extractorFor('https://vido.lol/e/x'), isA<VidoExtractor>());
+      expect(extractorFor('https://vidoza.net/e/x'), isA<VidozaExtractor>());
+      expect(extractorFor('https://vids.st/e/x'), isA<VidsExtractor>());
+      expect(
+        extractorFor('https://vidsonic.net/e/x'),
+        isA<VidsonicExtractor>(),
+      );
+      expect(extractorFor('https://vixeo.io/e/x'), isA<VixeoExtractor>());
+      expect(extractorFor('https://vidstack.io/x'), isA<VidStackExtractor>());
+      expect(extractorFor('https://vkvideo.ru/video1'), isA<VkExtractor>());
+      expect(extractorFor('https://vtbe.to/e/x'), isA<VtbeExtractor>());
+      expect(
+        extractorFor('https://wibufile.com/e/x'),
+        isA<WibufileExtractor>(),
+      );
+    });
+  });
 }
 
 /// The inverse of Voe's decoder, to build a fixture payload.

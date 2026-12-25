@@ -3669,6 +3669,347 @@ class VidMoxyExtractor extends RapidVidExtractor {
   List<String> get aliases => const [];
 }
 
+/// Vido: a jwplayer sources line holds the HLS URL.
+class VidoExtractor extends ExtractorApi {
+  VidoExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Vido';
+  @override
+  String get mainUrl => 'https://vido.lol';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url.replaceFirst('/e/', '/embed-'));
+    final link = group1(page, r'sources:\s*\["(.*?)"\]');
+    if (link == null || link.isEmpty) return const [];
+    return [
+      ExtractorLink(
+        source: name,
+        name: name,
+        url: link,
+        referer: url,
+        isM3u8: true,
+      ),
+    ];
+  }
+}
+
+/// Vidoza: the sourcesCode array is almost JSON; its keys only need quotes.
+class VidozaExtractor extends ExtractorApi {
+  VidozaExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Vidoza';
+  @override
+  String get mainUrl => 'https://vidoza.net';
+  @override
+  List<String> get aliases => const ['https://videzz.net'];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final doc = parseHtml(await fetchText(url));
+    final script = _scriptContaining(doc, 'sourcesCode');
+    if (script.isEmpty) return const [];
+    final marker = script.indexOf('sourcesCode:');
+    var sourcesArray = script.substring(marker + 'sourcesCode:'.length);
+    for (final key in ['src', 'type', 'label', 'res']) {
+      sourcesArray = sourcesArray.replaceAll(RegExp('"?$key"?:'), '"$key":');
+    }
+    final start = sourcesArray.indexOf('[');
+    final end = sourcesArray.lastIndexOf(']');
+    if (start < 0 || end <= start) return const [];
+    final data = _tryDecode(sourcesArray.substring(start, end + 1));
+    if (data is! List) return const [];
+    final links = <ExtractorLink>[];
+    for (final stream in data) {
+      final source = _textAt(stream, ['src']);
+      if (source.isEmpty) continue;
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: name,
+          url: source,
+          quality: qualityFromName(_textAt(stream, ['res'])),
+        ),
+      );
+    }
+    return links;
+  }
+}
+
+/// Vids: a constant holds the stream URL.
+class VidsExtractor extends ExtractorApi {
+  VidsExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Vids';
+  @override
+  String get mainUrl => 'https://vids.st';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url);
+    final stream = group1(page, r'const url = "(.*?)";');
+    if (stream == null) return const [];
+    return [
+      ExtractorLink(source: name, name: name, url: stream.replaceAll('\\', '')),
+    ];
+  }
+}
+
+/// Vidsonic: a hex-encoded, reversed stream URL.
+class VidsonicExtractor extends ExtractorApi {
+  VidsonicExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Vidsonic';
+  @override
+  String get mainUrl => 'https://vidsonic.net';
+
+  /// The encoded URL in [response]'s page.
+  String extractEncodedVideoUrl(ExtractorResponse response) =>
+      _between(response.body, 'const _0x1 = ', ';')?.replaceAll("'", '') ?? '';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final response = await send(url);
+    final encoded = extractEncodedVideoUrl(response);
+    if (encoded.isEmpty) return const [];
+    final cleaned = encoded.replaceAll('|', '');
+    final chars = <int>[
+      for (var i = 0; i + 1 < cleaned.length; i += 2)
+        int.tryParse(cleaned.substring(i, i + 2), radix: 16) ?? 0,
+    ];
+    final stream = String.fromCharCodes(chars).split('').reversed.join();
+    if (stream.isEmpty) return const [];
+    return [ExtractorLink(source: name, name: name, url: stream, isM3u8: true)];
+  }
+}
+
+/// Vixeo: the stream config is a base64 JSON attribute.
+class VixeoExtractor extends VidsonicExtractor {
+  VixeoExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Vixeo';
+  @override
+  String get mainUrl => 'https://vixeo.io';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final source = extractEncodedVideoUrl(await send(url));
+    if (source.isEmpty) return const [];
+    return [ExtractorLink(source: name, name: name, url: source, isM3u8: true)];
+  }
+
+  @override
+  String extractEncodedVideoUrl(ExtractorResponse response) {
+    final encoded = attrOfNode(
+      selectFirst(parseHtml(response.body), '#streamsonic-player-root'),
+      'data-config',
+    );
+    if (encoded == null || encoded.isEmpty) return '';
+    try {
+      final config = jsonDecode(String.fromCharCodes(base64ToBytes(encoded)));
+      return _textAt(config, ['source']);
+    } catch (_) {
+      return '';
+    }
+  }
+}
+
+/// Vidstack: the API answers hex ciphertext; two candidate IVs are tried.
+class VidStackExtractor extends ExtractorApi {
+  VidStackExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Vidstack';
+  @override
+  String get mainUrl => 'https://vidstack.io';
+  @override
+  List<String> get aliases => const ['https://server1.uns.bio'];
+
+  static const String _key = 'kiemtienmua911ca';
+  static const List<String> _ivs = ['1234567890oiuytr', '0123456789abcdef'];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final hash = url.split('#').last.split('/').last;
+    final baseUrl = _originOf(url);
+    final encoded = (await fetchText('$baseUrl/api/v1/video?id=$hash')).trim();
+    String? decrypted;
+    for (final iv in _ivs) {
+      try {
+        final clear = await aesCbcDecrypt(
+          hexToBytes(encoded),
+          utf8.encode(_key),
+          utf8.encode(iv),
+        );
+        decrypted = utf8.decode(clear, allowMalformed: true);
+        break;
+      } catch (_) {}
+    }
+    if (decrypted == null) return const [];
+    final m3u8 =
+        group1(decrypted, r'"source":"(.*?)"')?.replaceAll(r'\/', '/') ?? '';
+    final section = group1(decrypted, r'"subtitle":\{(.*?)\}');
+    if (section != null) {
+      for (final match in RegExp(
+        r'"([^"]+)":\s*"([^"]+)"',
+      ).allMatches(section)) {
+        final lang = match.group(1) ?? '';
+        final rawPath = (match.group(2) ?? '').split('#').first;
+        if (rawPath.isEmpty) continue;
+        final path = rawPath.replaceAll(r'\/', '/');
+        addSubtitle(
+          ExtractorSubtitle(
+            url: fixUrl('$mainUrl$path', mainUrl),
+            label: lang,
+            language: lang,
+          ),
+        );
+      }
+    }
+    if (m3u8.isEmpty) return const [];
+    return [
+      ExtractorLink(
+        source: name,
+        name: name,
+        url: m3u8,
+        referer: url,
+        isM3u8: true,
+      ),
+    ];
+  }
+}
+
+/// Vk: the page holds every rendition as url<N> entries plus the HLS/DASH
+/// manifests.
+class VkExtractor extends ExtractorApi {
+  VkExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Vk';
+  @override
+  String get mainUrl => 'https://vkvideo.ru';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final userAgent =
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) '
+        'Gecko/20100101 Firefox/144.0';
+    final headers = <String, String>{
+      'User-Agent': userAgent,
+      'Accept':
+          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.5',
+      'Sec-GPC': '1',
+      'Connection': 'keep-alive',
+      'Upgrade-Insecure-Requests': '1',
+      'Sec-Fetch-Dest': 'document',
+      'Sec-Fetch-Mode': 'navigate',
+      'Sec-Fetch-Site': 'none',
+      'Sec-Fetch-User': '?1',
+      'Priority': 'u=0, i',
+      'Pragma': 'no-cache',
+      'Cache-Control': 'no-cache',
+    };
+    final first = await send(url, headers: headers, followRedirects: false);
+    final cookie = first.cookies.entries
+        .map((entry) => '${entry.key}=${entry.value}')
+        .join('; ');
+    final page = await fetchText(
+      url,
+      headers: {...headers, if (cookie.isNotEmpty) 'Cookie': cookie},
+      followRedirects: false,
+    );
+    final links = <ExtractorLink>[];
+    final playHeaders = <String, String>{
+      'User-Agent': userAgent,
+      'Accept': '*/*',
+      'Accept-Language': 'en-US,en;q=0.5',
+      'Referer': '$mainUrl/',
+    };
+    for (final match in RegExp(
+      r'"url([0-9]+)":"([^"]*)"',
+      caseSensitive: false,
+    ).allMatches(page)) {
+      final video = (match.group(2) ?? '').replaceAll('\\', '');
+      final quality = (match.group(1) ?? '').replaceAll('\\', '');
+      if (video.isEmpty) continue;
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: name,
+          url: video,
+          quality: qualityFromName(quality),
+          referer: '$mainUrl/',
+          headers: playHeaders,
+        ),
+      );
+    }
+    for (final linkType in ['dash_sep', 'hls']) {
+      final video = group1(
+        page,
+        '"$linkType":"([^"]*)"',
+        group: 1,
+      )?.replaceAll('\\', '');
+      if (video == null || video.isEmpty) continue;
+      final type = linkType.contains('hls') ? 'HLS' : 'Dash';
+      links.add(
+        ExtractorLink(
+          source: '$name $type',
+          name: '$name $type',
+          url: video,
+          referer: '$mainUrl/',
+          headers: playHeaders,
+          isM3u8: linkType.contains('hls'),
+        ),
+      );
+    }
+    return links;
+  }
+}
+
+/// Vtbe: the packed script holds the player setup.
+class VtbeExtractor extends ExtractorApi {
+  VtbeExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Vtbe';
+  @override
+  String get mainUrl => 'https://vtbe.to';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final doc = parseHtml(await fetchText(url, referer: mainUrl));
+    final packed = _scriptContaining(doc, 'function(p,a,c,k,e,d)');
+    if (packed.isEmpty) return const [];
+    return _jwPlayerAll(this, getAndUnpack(packed), base: mainUrl);
+  }
+}
+
+/// Wibufile: a src entry holds the file.
+class WibufileExtractor extends ExtractorApi {
+  WibufileExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Wibufile';
+  @override
+  String get mainUrl => 'https://wibufile.com';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url);
+    final video = group1(page, r'''src: ['"](.*?)['"]''');
+    if (video == null) return const [];
+    return [
+      ExtractorLink(source: name, name: name, url: video, referer: '$mainUrl/'),
+    ];
+  }
+}
+
 /// Whether [script] looks like a jwplayer setup the parser can read.
 bool _canParseJwScript(String script) =>
     script.contains('sources:') ||
@@ -3873,4 +4214,22 @@ final List<SiteExtractorBuilder> siteExtractors = [
       VidmolyExtractor(fetch: fetch, decode: decode),
   ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
       VidMoxyExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      VidoExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      VidozaExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      VidsExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      VidsonicExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      VixeoExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      VidStackExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      VkExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      VtbeExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      WibufileExtractor(fetch: fetch, decode: decode),
 ];
