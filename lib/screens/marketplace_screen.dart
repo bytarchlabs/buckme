@@ -5,6 +5,7 @@ import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/registry.dart';
+import 'package:buckme_savings/services/extension_task_service.dart';
 import 'package:buckme_savings/screens/extension_detail_screen.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
@@ -207,25 +208,15 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   Future<void> _install(RegistryListing listing) async {
     if (_installing) return;
     setState(() => _installing = true);
-    try {
-      final sources =
-          await ExtensionRegistry.instance.downloadBundle(listing);
-      final error =
-          await ExtensionManager.instance.install(sources: sources);
-      if (!mounted) return;
-      if (error != null) {
-        AppToast.warning(context, error);
-        return;
-      }
-      AppToast.success(
-          context, '${listing.manifest.name} ${listing.manifest.version} installed');
-    } catch (_) {
-      if (mounted) {
-        AppToast.warning(context, 'Could not download that extension');
-      }
-    } finally {
-      if (mounted) setState(() => _installing = false);
+    final error = await ExtensionTaskService.instance.install(listing);
+    if (!mounted) return;
+    setState(() => _installing = false);
+    if (error != null) {
+      AppToast.warning(context, error);
+      return;
     }
+    AppToast.success(
+        context, '${listing.manifest.name} ${listing.manifest.version} installed');
   }
 
   /// The installed version for [listing]'s extension id, or null when it is

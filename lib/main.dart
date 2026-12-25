@@ -15,6 +15,7 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/feed.dart';
 import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/services/notification_service.dart';
+import 'package:buckme_savings/services/extension_task_service.dart';
 import 'package:buckme_savings/screens/splash_screen.dart';
 import 'package:buckme_savings/screens/onboarding_screen.dart';
 import 'package:buckme_savings/screens/home_screen.dart';
@@ -98,6 +99,8 @@ Future<void> main() async {
       .isReady()
       .then((ready) => AppData().applyRoutingMode(roadGraphReady: ready)));
   await NotificationService.instance.init();
+  // Extension installs show their progress in the root messenger.
+  ExtensionTaskService.instance.messengerKey = appMessengerKey;
   // Notification taps open the matching screen (e.g. a tip opens /tips).
   // Retries briefly: a tap that launched the app arrives before the
   // navigator has built its first route.

@@ -16,6 +16,7 @@ import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/registry.dart';
+import 'package:buckme_savings/services/extension_task_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
@@ -121,26 +122,18 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
     final listing = _update;
     if (listing == null || _updating) return;
     setState(() => _updating = true);
-    try {
-      final sources =
-          await ExtensionRegistry.instance.downloadBundle(listing);
-      final error = await ExtensionManager.instance.install(sources: sources);
-      if (!mounted) return;
-      if (error != null) {
-        AppToast.warning(context, error);
-        return;
-      }
-      AppToast.success(context,
-          '${listing.manifest.name} ${listing.manifest.version} installed');
-      setState(() => _update = null);
-      _refresh();
-    } catch (_) {
-      if (mounted) {
-        AppToast.warning(context, 'Could not download that extension');
-      }
-    } finally {
-      if (mounted) setState(() => _updating = false);
+    final error =
+        await ExtensionTaskService.instance.install(listing, update: true);
+    if (!mounted) return;
+    setState(() => _updating = false);
+    if (error != null) {
+      AppToast.warning(context, error);
+      return;
     }
+    AppToast.success(context,
+        '${listing.manifest.name} ${listing.manifest.version} installed');
+    setState(() => _update = null);
+    _refresh();
   }
 
   Future<void> _toggle() async {
@@ -177,8 +170,13 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    await ExtensionManager.instance.uninstall(widget.manifest.id);
+    final error = await ExtensionTaskService.instance
+        .uninstall(widget.manifest.id, widget.manifest.name);
     if (!mounted) return;
+    if (error != null) {
+      AppToast.warning(context, error);
+      return;
+    }
     Navigator.pop(context);
     AppToast.success(context, 'Uninstalled');
   }

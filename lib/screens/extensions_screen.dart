@@ -7,6 +7,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/registry.dart';
 import 'package:buckme_savings/services/extension_defaults_service.dart';
+import 'package:buckme_savings/services/extension_task_service.dart';
 import 'package:buckme_savings/screens/extension_detail_screen.dart';
 import 'package:buckme_savings/screens/marketplace_screen.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
@@ -107,9 +108,8 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
         'lib/main.dart': await rootBundle.loadString('$base/lib/main.dart'),
         'lib/ext_api.dart': await rootBundle.loadString('$base/lib/ext_api.dart'),
       };
-      final error = await ExtensionManager.instance.install(
-        sources: sources,
-      );
+      final error = await ExtensionTaskService.instance
+          .installSources(sources, 'Extension');
       if (!mounted) return;
       if (error != null) {
         AppToast.warning(context, error);
@@ -153,9 +153,8 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
         }
         return;
       }
-      final error = await ExtensionManager.instance.install(
-        sources: sources,
-      );
+      final error = await ExtensionTaskService.instance
+          .installSources(sources, 'Extension');
       if (!mounted) return;
       if (error != null) {
         AppToast.warning(context, error);
@@ -209,7 +208,8 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
       ),
     );
     if (ok != true || !mounted) return;
-    await ExtensionManager.instance.uninstall(ext.manifest.id);
+    await ExtensionTaskService.instance
+        .uninstall(ext.manifest.id, ext.manifest.name);
     // An explicit uninstall also opts out of the catalog's default install,
     // so it never comes back on its own.
     await ExtensionDefaultsService.instance.optOut(ext.manifest.id);

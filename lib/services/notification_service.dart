@@ -120,6 +120,48 @@ class NotificationService {
         id: 100,
       );
 
+  static const String progressChannelId = 'buckme_extension_tasks';
+  static const String progressChannelName = 'Extension changes';
+
+  /// The ongoing notification of an extension install/update/removal: a
+  /// progress bar replaced in place as the task advances, so the state stays
+  /// visible while the app is in the background.
+  Future<void> extensionProgress({
+    required int id,
+    required String title,
+    required String body,
+    int progress = 0,
+    bool indeterminate = false,
+    bool ongoing = true,
+  }) async {
+    if (!_initialized) await init();
+    final details = AndroidNotificationDetails(
+      progressChannelId,
+      progressChannelName,
+      channelDescription: 'Installing, updating and removing extensions',
+      importance: Importance.low,
+      priority: Priority.low,
+      icon: '@drawable/ic_stat_buckme',
+      showProgress: true,
+      maxProgress: 100,
+      progress: progress.clamp(0, 100).toInt(),
+      indeterminate: indeterminate,
+      ongoing: ongoing,
+      autoCancel: !ongoing,
+      onlyAlertOnce: true,
+      playSound: false,
+      enableVibration: false,
+    );
+    try {
+      await _plugin.show(
+        id: id,
+        title: title,
+        body: body,
+        notificationDetails: NotificationDetails(android: details),
+      );
+    } catch (_) {}
+  }
+
   /// Schedules a one-off notification for [when] (local Belize time).
   Future<bool> schedule({
     required int id,
