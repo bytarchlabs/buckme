@@ -1721,6 +1721,228 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
       );
     });
   });
+  group('batch 8 extractors', () {
+    test('StreamEmbed builds the master URL', () async {
+      final ex = StreamEmbedExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://watch.gxplayer.xyz/e/abc') {
+            return ExtractorResponse.ok(
+              'var video = {"id":"1","uid":"U","slug":"s","title":"t",'
+              '"quality":"720p","type":"mp4","status":"ok","md5":"M"};',
+              url: request.url,
+            );
+          }
+          expect(
+            request.url,
+            'https://watch.gxplayer.xyz/m3u8/U/M/master.txt?s=1&id=1&cache=ok',
+          );
+          return ExtractorResponse.ok(
+            '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720/index.m3u8\n',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://watch.gxplayer.xyz/e/abc');
+      expect(links.single.quality, 720);
+    });
+
+    test('Userscloud reads the video source', () async {
+      final ex = UserscloudExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<div class="innerTB"><h2><b>1080p</b></h2></div>'
+          '<video id="vjsplayer"><source src="https://cdn.test/uc.mp4">'
+          '</video>',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://userscloud.com/abc');
+      expect(links.single.url, 'https://cdn.test/uc.mp4');
+      expect(links.single.quality, 1080);
+    });
+
+    test('Uservideo resolves the host and servers', () async {
+      final ex = UservideoExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://uservideo.xyz/e/abc720p') {
+            return ExtractorResponse.ok(
+              '<script>var hosts = ["https://cdn.user.test"]; '
+              'var servers = "s1";</script>',
+              url: request.url,
+            );
+          }
+          expect(request.url, 'https://cdn.user.test/s/s1');
+          return ExtractorResponse.ok(
+            '{"sources":[{"src":"https://cdn.test/u1.mp4","type":"mp4",'
+            '"label":"720p"}],"other":1}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://uservideo.xyz/e/abc720p');
+      expect(links.single.url, 'https://cdn.test/u1.mp4');
+      expect(links.single.quality, 720);
+    });
+
+    test('Vicloud queries the sources API', () async {
+      final ex = VicloudExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://vicloud.sbs/e/abc') {
+            return ExtractorResponse.ok(
+              '{"apiQuery":"file=abc"}',
+              url: request.url,
+            );
+          }
+          expect(
+            request.url,
+            startsWith('https://vicloud.sbs/api/?file=abc=&_='),
+          );
+          expect(request.headers['X-Requested-With'], 'XMLHttpRequest');
+          return ExtractorResponse.ok(
+            '{"sources":[{"file":"https://cdn.test/vc.mp4","label":"1080p"}]}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://vicloud.sbs/e/abc');
+      expect(links.single.url, 'https://cdn.test/vc.mp4');
+      expect(links.single.quality, 1080);
+    });
+
+    test('Vidara posts the file code', () async {
+      final ex = VidaraExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://vidara.to/api/stream');
+          expect(request.body, '{"filecode":"CODE","device":"web"}');
+          return ExtractorResponse.ok(
+            '{"title":"t","streaming_url":"https://cdn.test/vd.m3u8",'
+            '"subtitles":[{"file_path":"https://cdn.test/en.vtt",'
+            '"language":"English"}]}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final result = await ex.extract('https://vidara.to/CODE?24');
+      expect(result.links.single.url, 'https://cdn.test/vd.m3u8');
+      expect(result.links.single.isM3u8, isTrue);
+      expect(result.subtitles.single.url, 'https://cdn.test/en.vtt');
+      expect(result.subtitles.single.label, 'English');
+    });
+
+    test('Videa builds the token URL and parses the XML', () async {
+      const secret =
+          'xHb0ZvME5q8CBcoQi6AngerDu3FGO9fkUlwPmLVY_RTzj2hJIS4NasXWKy1td7p';
+      final nonce = '${secret.substring(0, 32)}${'a' * 64}';
+      final ex = VideaExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://videa.hu/videok/film') {
+            return ExtractorResponse.ok(
+              '<iframe src="/player?v=ABC123"></iframe>',
+              url: request.url,
+            );
+          }
+          if (request.url == 'https://videa.hu/player?v=ABC123') {
+            return ExtractorResponse.ok('_xt = "$nonce";', url: request.url);
+          }
+          expect(
+            request.url,
+            startsWith(
+              'https://videa.hu/player/xml?platform=desktop&v=ABC123&_s=',
+            ),
+          );
+          expect(request.url, contains('&_t='));
+          return ExtractorResponse.ok(
+            '<?xml version="1.0"?><video_source name="720p" exp="123">'
+            '//cdn.test/v.mp4</video_source>'
+            '<hash_value_720p>HASH</hash_value_720p>',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://videa.hu/videok/film');
+      expect(links.single.url, 'https://cdn.test/v.mp4?md5=HASH&expires=123');
+      expect(links.single.name, '720p - Videa');
+      expect(links.single.referer, 'https://videa.hu');
+    });
+
+    test('VideoSeyred reads the playlist JSON', () async {
+      final ex = VideoSeyredExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://videoseyred.in/playlist/abc.json');
+          return ExtractorResponse.ok(
+            '[{"image":"i","title":"t","sources":['
+            '{"file":"https://cdn.test/vs.mp4","type":"mp4",'
+            '"default":"true"}],"tracks":[{"file":"/sub.vtt",'
+            '"kind":"captions","label":"English"},{"file":"/x.vtt",'
+            '"kind":"thumbnails","label":"Thumb"}]}]',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final result = await ex.extract('https://videoseyred.in/embed/abc?x=1');
+      expect(result.links.single.url, 'https://cdn.test/vs.mp4');
+      expect(result.subtitles.single.url, 'https://videoseyred.in/sub.vtt');
+      expect(result.subtitles.single.label, 'English');
+    });
+
+    test('Vidmoly rewrites the embed path', () async {
+      final ex = VidmolyExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://vidmoly.net/embed-abc.html');
+          return ExtractorResponse.ok(
+            '<script>jwplayer("v").setup({ sources: '
+            '[{ file: "https://cdn.test/vm.m3u8", label: "720p" }] });</script>',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://vidmoly.net/w/abc');
+      expect(links.single.url, 'https://cdn.test/vm.m3u8');
+    });
+
+    test('VidMoxy decodes the hex file', () async {
+      const target = 'https://cdn.test/vmoxy/master.m3u8';
+      final encoded = target.codeUnits
+          .map((c) => '\\x${c.toRadixString(16).padLeft(2, '0')}')
+          .join();
+      final ex = VidMoxyExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          'var cfg = { "file": "$encoded", }',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://vidmoxy.com/e/abc');
+      expect(links.single.url, target);
+    });
+
+    test('the registry routes batch 8 hosts', () {
+      expect(
+        extractorFor('https://watch.gxplayer.xyz/e/x'),
+        isA<StreamEmbedExtractor>(),
+      );
+      expect(
+        extractorFor('https://userscloud.com/x'),
+        isA<UserscloudExtractor>(),
+      );
+      expect(
+        extractorFor('https://uservideo.xyz/e/x'),
+        isA<UservideoExtractor>(),
+      );
+      expect(extractorFor('https://vicloud.sbs/e/x'), isA<VicloudExtractor>());
+      expect(extractorFor('https://vidara.so/x'), isA<VidaraExtractor>());
+      expect(extractorFor('https://videa.hu/x'), isA<VideaExtractor>());
+      expect(
+        extractorFor('https://videoseyred.in/embed/x'),
+        isA<VideoSeyredExtractor>(),
+      );
+      expect(extractorFor('https://vidmoly.to/w/x'), isA<VidmolyExtractor>());
+      expect(extractorFor('https://vidmoxy.com/e/x'), isA<VidMoxyExtractor>());
+    });
+  });
 }
 
 /// The inverse of Voe's decoder, to build a fixture payload.
