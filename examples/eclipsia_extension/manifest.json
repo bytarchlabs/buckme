@@ -1,0 +1,15 @@
+{
+  "id": "com.eclipsia.providers",
+  "name": "Eclipsia",
+  "version": "1.0.0",
+  "description": "Video sources for the media center: 53 Eclipsia sources on a shared TMDB catalog, loaded progressively.",
+  "publisher": "Eclipsia",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["network", "media", "files", "navigation"],
+  "contributes": {
+    "items": [
+      {"slot": "native.media"}
+    ]
+  }
+}

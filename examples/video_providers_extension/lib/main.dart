@@ -1644,33 +1644,27 @@ Future<String> mediaOp(String requestJson) async {
       final links = await provider.loadLinks(title, entry);
       if (links != null && links.videoUrl.isNotEmpty) {
         final subUrl = links.subtitleUrl ?? '';
-        final extraSources = links.sources;
-        final extraSubs = links.subtitles;
         return hostJsonEncode(<String, dynamic>{
           'videoUrl': links.videoUrl,
           'subtitleUrl': subUrl,
           'headers': links.headers,
-          'sources': extraSources.isNotEmpty
-              ? extraSources
+          'sources': [
+            <String, dynamic>{
+              'url': links.videoUrl,
+              'label': provider.name,
+              'quality': 0,
+              'headers': links.headers,
+            }
+          ],
+          'subtitles': subUrl.isEmpty
+              ? <Map<String, dynamic>>[]
               : [
                   <String, dynamic>{
-                    'url': links.videoUrl,
-                    'label': provider.name,
-                    'quality': 0,
-                    'headers': links.headers,
+                    'url': subUrl,
+                    'label': 'Default',
+                    'headers': <String, String>{},
                   }
                 ],
-          'subtitles': extraSubs.isNotEmpty
-              ? extraSubs
-              : subUrl.isEmpty
-                  ? <Map<String, dynamic>>[]
-                  : [
-                      <String, dynamic>{
-                        'url': subUrl,
-                        'label': 'Default',
-                        'headers': <String, String>{},
-                      }
-                    ],
         });
       }
     } catch (_) {}

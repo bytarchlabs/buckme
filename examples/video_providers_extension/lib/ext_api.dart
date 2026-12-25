@@ -68,15 +68,6 @@ dynamic hostJsonDecode(String source) => throw UnimplementedError();
 Future<Map<String, dynamic>> hostExtractMedia(String url) =>
     throw UnimplementedError();
 
-// Sends source updates to the media player that is showing this extension's
-// media call, before that call returns: json is
-// {"type":"sources","sources":[{"url","label","quality","headers"}],
-//  "subtitles":[{"url","label","headers"}]}.
-// Lets a provider start playback on the first source and keep adding the rest
-// while it still loads them. A host without the channel ignores it, so the
-// final return value must always carry the complete result too.
-void hostMediaPush(String json) => throw UnimplementedError();
-
 // ---- html / js / crypto / url helpers ----
 //
 // DOM nodes are host-side ids: parse html, select nodes, then read attrs/text
