@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'package:buckme_savings/extractors/crypto.dart';
 import 'package:buckme_savings/extractors/dom.dart';
 import 'package:buckme_savings/extractors/extractor_api.dart';
 import 'package:buckme_savings/extractors/extractors.dart';
@@ -164,6 +165,51 @@ seg0.ts
       final div = selectFirst(doc, 'div');
       expect(textOf(div), 'outer inner');
       expect(ownTextOf(div), 'outer');
+    });
+  });
+
+  group('crypto and encoding helpers', () {
+    test('md5, hex, base64 and url helpers', () {
+      expect(md5Hex('hello'), '5d41402abc4b2a76b9719d911017c592');
+      expect(bytesToHex([0, 15, 255]), '000fff');
+      expect(hexToBytes('000fFf'), [0, 15, 255]);
+      expect(() => hexToBytes('abc'), throwsArgumentError);
+      expect(bytesToBase64([1, 2, 3]), 'AQID');
+      expect(base64ToBytes('AQID'), [1, 2, 3]);
+      expect(urlDecode('a+b%20c'), 'a b c');
+      expect(urlEncode('a b/c'), 'a%20b%2Fc');
+    });
+
+    test('AES-CBC matches a standard vector without padding', () async {
+      final key = hexToBytes('2b7e151628aed2a6abf7158809cf4f3c');
+      final iv = hexToBytes('000102030405060708090a0b0c0d0e0f');
+      final pt = hexToBytes('6bc1bee22e409f96e93d7e117393172a');
+      final ct = await aesCbcEncrypt(pt, key, iv, padding: false);
+      expect(bytesToHex(ct), '7649abac8119b246cee98e9b12e9197d');
+      expect(await aesCbcDecrypt(ct, key, iv, padding: false), pt);
+      final padded = await aesCbcEncrypt(utf8.encode('hello'), key, iv);
+      expect(utf8.decode(await aesCbcDecrypt(padded, key, iv)), 'hello');
+      await expectLater(aesCbcEncrypt([1], [1, 2], iv),
+          throwsA(isA<ArgumentError>()));
+      await expectLater(
+          aesCbcEncrypt([1], key, [1]), throwsA(isA<ArgumentError>()));
+    });
+
+    test('EVP_BytesToKey and CryptoJS Salted__ match known output', () async {
+      final derived =
+          deriveKeyAndIv(utf8.encode('secret'), [1, 2, 3, 4, 5, 6, 7, 8]);
+      expect(bytesToHex(derived.sublist(0, 32)),
+          'c9e5a1bd216dbe1317e230cef48f38ee7f0e17ad64022144bccec4a1aa2879ab');
+      expect(bytesToHex(derived.sublist(32, 48)),
+          'e24b32bbbc4ef02ecbcb6576523ad893');
+      const encoded = 'U2FsdGVkX18BAgMEBQYHCN4vTQH4jGLp+Wak1VrMt48=';
+      expect(await cryptoJsDecrypt('secret', encoded), 'hello');
+      expect(
+          await cryptoJsEncrypt('secret', 'hello',
+              salt: [1, 2, 3, 4, 5, 6, 7, 8]),
+          encoded);
+      await expectLater(cryptoJsDecrypt('secret', 'aGVsbG8='),
+          throwsA(isA<ArgumentError>()));
     });
   });
 
