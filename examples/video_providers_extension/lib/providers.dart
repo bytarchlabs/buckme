@@ -9,6 +9,7 @@
 // Every provider uses the host's network/HTML/JSON helpers; nothing in this
 // file touches the network or a file directly.
 
+import 'eclipsia_anime_catalogs.dart';
 import 'eclipsia_framework.dart';
 import 'eclipsia_sources.dart';
 import 'ext_api.dart';
@@ -1058,20 +1059,20 @@ class EclipsiaProvider extends Provider {
     List<ESource>? sources,
     String? description,
     String? siteUrl,
-    bool animeOnly = false,
+    EAnimeCatalog? catalog,
   })  : _id = id,
         _name = name,
         _sources = sources ?? kESources,
         _description = description,
         _siteUrl = siteUrl,
-        _animeOnly = animeOnly;
+        _catalog = catalog;
 
   final String _id;
   final String _name;
   final List<ESource> _sources;
   final String? _description;
   final String? _siteUrl;
-  final bool _animeOnly;
+  final EAnimeCatalog? _catalog;
 
   /// The Eclipsia sources, tried in this order.
   List<ESource> get sources => _sources;
@@ -1108,20 +1109,54 @@ class EclipsiaProvider extends Provider {
 
   @override
   Future<List<MediaTitle>> homeItems() async {
+    final catalog = _catalog;
+    if (catalog != null) return _fromCatalog(await catalog.list());
     final titles = await eTmdbTrending();
-    return [
-      for (final t in titles)
-        if (!_animeOnly || t.isAnime) _titleOf(t)
-    ];
+    return [for (final t in titles) _titleOf(t)];
   }
 
   @override
   Future<List<MediaTitle>> search(String query) async {
+    final catalog = _catalog;
+    if (catalog != null) return _fromCatalog(await catalog.list(query: query));
     final titles = await eTmdbSearch(query);
-    return [
-      for (final t in titles)
-        if (!_animeOnly || t.isAnime) _titleOf(t)
-    ];
+    return [for (final t in titles) _titleOf(t)];
+  }
+
+  /// Maps catalog hits to TMDB titles (the ids the sources resolve), bounded
+  /// so one page of anime does not turn into a hundred lookups.
+  Future<List<MediaTitle>> _fromCatalog(List<Map<String, dynamic>> hits) async {
+    final out = <MediaTitle>[];
+    for (final hit in hits.take(12)) {
+      final title = await _mapToTmdb(es(hit['title']), eInt(hit['year']));
+      if (title != null) out.add(_titleOf(title));
+    }
+    return out;
+  }
+
+  static Future<ETmdbTitle?> _mapToTmdb(String rawTitle, int year) async {
+    final wanted = rawTitle.trim().toLowerCase();
+    if (wanted.isEmpty) return null;
+    final results = await eTmdbSearch(rawTitle);
+    ETmdbTitle? best;
+    var bestScore = -1;
+    for (final item in results) {
+      var score = 0;
+      final name = item.name.toLowerCase();
+      if (name == wanted) {
+        score += 4;
+      } else if (name.contains(wanted) || wanted.contains(name)) {
+        score += 2;
+      }
+      final itemYear = int.tryParse(item.year) ?? 0;
+      if (year > 0 && itemYear > 0 && (itemYear - year).abs() <= 1) score += 3;
+      if (item.type == 'tv') score += 1;
+      if (score > bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+    return bestScore > 0 ? best : null;
   }
 
   @override
@@ -1259,13 +1294,13 @@ final List<Provider> kProviders = [
       name: 'EclipsiaKitsu',
       description: 'Kitsu catalog with every Eclipsia source',
       siteUrl: 'https://kitsu.app',
-      animeOnly: true),
+      catalog: const EKitsuCatalog()),
   EclipsiaProvider(
       id: 'eclipsia_anilist',
       name: 'EclipsiaAnilist',
       description: 'AniList catalog with every Eclipsia source',
       siteUrl: 'https://anilist.co',
-      animeOnly: true),
+      catalog: const EAniListCatalog()),
   EclipsiaProvider(
     id: 'eclipsia_bdix',
     name: 'EclipsiaBDIX',
