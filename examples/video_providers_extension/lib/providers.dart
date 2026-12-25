@@ -1052,20 +1052,33 @@ class YouTubeProvider extends Provider {
 // by every source; the source itself only resolves streams.
 
 class EclipsiaProvider extends Provider {
-  EclipsiaProvider();
+  EclipsiaProvider({
+    String id = 'eclipsia',
+    String name = 'Eclipsia',
+    List<ESource>? sources,
+    String? description,
+  })  : _id = id,
+        _name = name,
+        _sources = sources ?? kESources,
+        _description = description;
+
+  final String _id;
+  final String _name;
+  final List<ESource> _sources;
+  final String? _description;
 
   /// The Eclipsia sources, tried in this order.
-  List<ESource> get sources => kESources;
+  List<ESource> get sources => _sources;
 
   @override
-  String get id => 'eclipsia';
+  String get id => _id;
 
   @override
-  String get name => 'Eclipsia';
+  String get name => _name;
 
   @override
   String get description =>
-      'Movie and TV streams from ${kESources.length} Eclipsia sources';
+      _description ?? 'Movie and TV streams from ${_sources.length} sources';
 
   @override
   String get siteUrl => 'https://eclipsia.dpdns.org';
@@ -1200,7 +1213,16 @@ class EclipsiaProvider extends Provider {
   }
 }
 
-/// Every provider this extension ships.
+/// The NetMirror source: the Netflix / Prime Video / Disney+ catalogs and
+/// streams behind the `soryn` Eclipsia source.
+final List<ESource> _netmirrorSources = <ESource>[
+  for (final source in kESources)
+    if (source.id == 'soryn') source,
+];
+
+/// Every provider this extension ships: the five public video sites, the
+/// Eclipsia family (the same sources under the names the CloudStream app
+/// lists) and LiveSports.
 final List<Provider> kProviders = [
   YouTubeProvider(),
   DailymotionProvider(),
@@ -1208,6 +1230,33 @@ final List<Provider> kProviders = [
   InvidiousProvider(),
   TwitchProvider(),
   EclipsiaProvider(),
+  EclipsiaProvider(id: 'eclipsia_mdb', name: 'EclipsiaMDb'),
+  EclipsiaProvider(id: 'eclipsia_kitsu', name: 'EclipsiaKitsu'),
+  EclipsiaProvider(id: 'eclipsia_anilist', name: 'EclipsiaAnilist'),
+  EclipsiaProvider(
+    id: 'eclipsia_bdix',
+    name: 'EclipsiaBDIX',
+    sources: <ESource>[
+      for (final source in kESources)
+        if (source.id.startsWith('bdix-')) source,
+    ],
+  ),
+  EclipsiaProvider(
+    id: 'eclipsia_circle',
+    name: 'EclipsiaCircle',
+    sources: <ESource>[
+      for (final source in kESources)
+        if (source.id == 'bdix-cf') source,
+    ],
+  ),
+  EclipsiaProvider(
+      id: 'netflix', name: 'Netflix', sources: _netmirrorSources),
+  EclipsiaProvider(
+      id: 'prime_video', name: 'Prime Video', sources: _netmirrorSources),
+  EclipsiaProvider(
+      id: 'disney_hotstar',
+      name: 'Disney+ Hotstar',
+      sources: _netmirrorSources),
   LivesportsProvider(),
 ];
 
