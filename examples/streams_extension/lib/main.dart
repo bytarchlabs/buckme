@@ -828,10 +828,37 @@ class _TitleScreenState extends State<TitleScreen> {
       builder: (_) => _ResolveDialog(
         title: widget.title.name,
         entry: entry.name,
-        resolve: () => provider.loadLinks(widget.title, entry),
+        resolve: () async {
+          final found = await provider.loadLinks(widget.title, entry);
+          if (found != null && found.videoUrl.isNotEmpty) return found;
+          // The provider only knows the host page: extract the stream from it.
+          return _extract(entry);
+        },
       ),
     );
     return links;
+  }
+
+  /// Asks the host to extract links from [entry]'s page and returns the best
+  /// one, or null when there is none.
+  Future<StreamLinks?> _extract(Entry entry) async {
+    final page = entry.url.isNotEmpty ? entry.url : entry.data;
+    if (page.isEmpty) return null;
+    final links = await hostExtractLinks(page);
+    var best = '';
+    var bestQuality = -1;
+    for (final link in links) {
+      final linkUrl = (link['url'] ?? '').toString();
+      if (linkUrl.isEmpty) continue;
+      final raw = link['quality'];
+      final quality = raw == null ? 0 : raw as int;
+      if (best.isEmpty || quality > bestQuality) {
+        best = linkUrl;
+        bestQuality = quality;
+      }
+    }
+    if (best.isEmpty) return null;
+    return StreamLinks(videoUrl: best);
   }
 
   void _changeStatus() {

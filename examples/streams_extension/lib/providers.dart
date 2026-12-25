@@ -40,11 +40,17 @@ class MediaTitle {
 
 /// One playable row on a title page (an episode, a channel, a film).
 class Entry {
-  const Entry({required this.name, this.subtitle, this.data = ''});
+  const Entry({required this.name, this.subtitle, this.data = '', this.url = ''});
 
   final String name;
   final String? subtitle;
+
+  /// What the provider already knows will play (a direct media url).
   final String data;
+
+  /// The host page to extract a stream from when [data] is empty (e.g. a
+  /// Mediafire or Sendvid page: the host runs its native extractor).
+  final String url;
 }
 
 /// The title page: the metadata CloudStream shows plus the playable entries.

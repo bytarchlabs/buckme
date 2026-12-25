@@ -37,6 +37,13 @@ void hostLog(String message) => throw UnimplementedError();
 String hostJsonEncode(Object value) => throw UnimplementedError();
 dynamic hostJsonDecode(String source) => throw UnimplementedError();
 
+// ---- video host extraction ----
+
+// Runs the host's extractor for a page URL. Each link map has `source`,
+// `name`, `url`, `quality`, `referer` and `isM3u8`, best quality first.
+Future<List<Map<String, dynamic>>> hostExtractLinks(String url) =>
+    throw UnimplementedError();
+
 // ---- ai ----
 
 Future<String> hostAiChat(String prompt) => throw UnimplementedError();

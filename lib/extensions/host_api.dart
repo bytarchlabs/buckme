@@ -22,6 +22,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/extractors/extractors.dart' as extractors;
 import 'package:buckme_savings/services/navigator_key.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/extras.dart';
@@ -113,6 +114,52 @@ class ExtensionHostApi {
 
   http.Client _makeClient() =>
       clientFactory() ?? http.Client();
+
+  /// Runs the native extractor for [url] and returns its playable links,
+  /// best quality first. Each link is a map with `source`, `name`, `url`,
+  /// `quality`, `referer` and `isM3u8`. Only https, only with the `network`
+  /// permission, and every GET has the same limits as [fetch].
+  Future<List<Map<String, dynamic>>> extractLinks(String url) async {
+    grants.require(ExtensionPermission.network);
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.fragment.isNotEmpty) {
+      throw ArgumentError('only https:// URLs are allowed');
+    }
+    final client = _makeClient();
+    try {
+      Future<String> get(String target) async {
+        final page = Uri.tryParse(target);
+        if (page == null ||
+            page.scheme != 'https' ||
+            page.host.isEmpty ||
+            page.fragment.isNotEmpty) {
+          throw ArgumentError('only https:// URLs are allowed');
+        }
+        final response =
+            await client.get(page).timeout(const Duration(seconds: 15));
+        final body = response.body;
+        return body.length > 200000 ? body.substring(0, 200000) : body;
+      }
+
+      final links = await extractors.extractLinks(url, fetch: get);
+      return [
+        for (final link in links)
+          {
+            'source': link.source,
+            'name': link.name,
+            'url': link.url,
+            'quality': link.quality,
+            'referer': link.referer,
+            'isM3u8': link.isM3u8,
+          }
+      ];
+    } finally {
+      client.close();
+    }
+  }
 
   /// Shows a local notification.
   Future<void> notify({required String title, required String body}) async {

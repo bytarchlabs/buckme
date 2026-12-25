@@ -444,6 +444,26 @@ Widget build(BuildContext context) {
         expect(find.byType(Scaffold), findsWidgets);
       });
     }
+
+    test('the Streams bundle resolves every file it imports', () {
+      const folder = 'examples/streams_extension/lib';
+      final sources = <String, String>{
+        'lib/main.dart': File('$folder/main.dart').readAsStringSync(),
+        'lib/ext_api.dart': File('$folder/ext_api.dart').readAsStringSync(),
+        'lib/providers.dart': File('$folder/providers.dart').readAsStringSync(),
+        'lib/ui.dart': File('$folder/ui.dart').readAsStringSync(),
+      };
+      final resolved = resolveBundleSources('lib/main.dart', sources);
+      expect(
+          resolved.keys,
+          containsAll([
+            'lib/main.dart',
+            'lib/ext_api.dart',
+            'lib/providers.dart',
+            'lib/ui.dart',
+          ]));
+    });
+
   });
 
   group('host api permissions', () {
@@ -1139,6 +1159,40 @@ Widget build(BuildContext context) {
       }
     });
 
+    test('extractLinks needs the network grant and an https url', () async {
+      final api = buildApi({});
+      await expectLater(api.extractLinks('https://www.mediafire.com/file/x'),
+          throwsA(isA<ExtensionPermissionException>()));
+      final granted = buildApi({ExtensionPermission.network});
+      for (final bad in [
+        'http://example.com/a',
+        'file:///x',
+        'not a url',
+        'https://example.com/a#frag',
+      ]) {
+        await expectLater(
+            granted.extractLinks(bad), throwsA(isA<ArgumentError>()));
+      }
+    });
+
+    test('extractLinks runs the native extractor with the stubbed client',
+        () async {
+      final api = buildApi({ExtensionPermission.network});
+      api.clientFactory = () => _ExtractorStubClient({
+            'https://www.mediafire.com/file/abc/film':
+                '<div class="dl-btn-label">Film 1080p</div>'
+                    '<a id="downloadButton" '
+                    'href="https://download.mediafire.com/film.mp4">'
+                    'Download</a>',
+          });
+      final links =
+          await api.extractLinks('https://www.mediafire.com/file/abc/film');
+      expect(links.single['source'], 'Mediafire');
+      expect(links.single['url'], 'https://download.mediafire.com/film.mp4');
+      expect(links.single['quality'], 1080);
+      expect(links.single['isM3u8'], false);
+    });
+
     test('location snapshot and distance with the location grant', () {
       final api = buildApi({});
       expect(() => api.locationSnapshot(),
@@ -1384,6 +1438,22 @@ class StubClient implements http.Client {
   @override
   Future<http.Response> get(Uri url, {Map<String, String>? headers}) async =>
       http.Response('{"t":21}', 200);
+
+  @override
+  void close() {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// A stub HTTP client that serves a fixed page per URL for extractor tests.
+class _ExtractorStubClient implements http.Client {
+  _ExtractorStubClient(this.pages);
+  final Map<String, String> pages;
+
+  @override
+  Future<http.Response> get(Uri url, {Map<String, String>? headers}) async =>
+      http.Response(pages[url.toString()] ?? '', 200);
 
   @override
   void close() {}

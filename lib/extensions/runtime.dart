@@ -67,6 +67,8 @@ Future<String> hostStorageGet(String key) =>
     buckmeHostCall($id, 'storageGet', key);
 Future<String> hostFetch(String url) =>
     buckmeHostCall($id, 'fetch', url);
+Future<List<Map<String, dynamic>>> hostExtractLinks(String url) =>
+    buckmeHostCall($id, 'extractLinks', url);
 Future<void> hostNotify({required String title, required String body}) =>
     buckmeHostCall($id, 'notify', title, body);
 String get hostUserName => buckmeHostCall($id, 'userName');
@@ -652,6 +654,9 @@ class ExtensionRuntime {
       case 'fetch':
         return api.fetch(
             D4.getRequiredArg<String>(positional, 2, 'url', 'hostFetch'));
+      case 'extractLinks':
+        return api.extractLinks(D4.getRequiredArg<String>(
+            positional, 2, 'url', 'hostExtractLinks'));
       case 'notify':
         final title = D4.getRequiredArg<String>(
             positional, 2, 'title', 'hostNotify');
