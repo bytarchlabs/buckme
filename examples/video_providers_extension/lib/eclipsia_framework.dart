@@ -615,6 +615,40 @@ List<EStream> eGather(List<List<EStream>?> replies) {
   return out;
 }
 
+/// Sends sources to the media player while this media call is still running,
+/// so playback can start on the first source and the rest keep arriving.
+/// Best-effort: a host without the push channel ignores it, and the call's
+/// return value still carries the complete result.
+void ePushSources(List<EStream> streams,
+    {List<ESubtitle> subtitles = const <ESubtitle>[], String tag = ''}) {
+  if (streams.isEmpty && subtitles.isEmpty) return;
+  try {
+    hostMediaPush(hostJsonEncode(<String, dynamic>{
+      'type': 'sources',
+      'tag': tag,
+      'sources': <Map<String, dynamic>>[
+        for (final stream in streams)
+          <String, dynamic>{
+            'url': stream.url,
+            'label': stream.label,
+            'quality': eQualityOf(stream.quality),
+            'headers': stream.headers,
+          }
+      ],
+      'subtitles': <Map<String, dynamic>>[
+        for (final subtitle in subtitles)
+          <String, dynamic>{
+            'url': subtitle.url,
+            'label': subtitle.label,
+            'headers': <String, String>{},
+          }
+      ],
+    }));
+  } catch (_) {
+    // The host has no push channel: the final result still has everything.
+  }
+}
+
 // ---- tmdb ----
 //
 // The catalog side of the extension: the sources resolve streams by TMDB id,

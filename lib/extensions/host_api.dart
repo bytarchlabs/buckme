@@ -28,6 +28,7 @@ import 'package:buckme_savings/extractors/dom.dart' as extractor_dom;
 import 'package:buckme_savings/extractors/extractors.dart' as extractors;
 import 'package:buckme_savings/extractors/html.dart' as extractor_html;
 import 'package:buckme_savings/extractors/js.dart' as extractor_js;
+import 'package:buckme_savings/services/media_push_bus.dart';
 import 'package:buckme_savings/extractors/network.dart';
 import 'package:buckme_savings/extractors/subtitles.dart' as extractor_subtitles;
 import 'package:buckme_savings/services/deep_links.dart';
@@ -1260,6 +1261,15 @@ class ExtensionHostApi {
     try {
       await c?.dispose();
     } catch (_) {}
+  }
+
+  /// Publishes a live media update (sources found so far) to the player that
+  /// is showing this extension's media call. Best-effort: when no player is
+  /// listening the event is dropped, and the call's final result still
+  /// carries everything.
+  void pushMedia(String json) {
+    grants.require(ExtensionPermission.media);
+    MediaPushBus.instance.push(extensionId, json);
   }
 
   // ---- private files ----

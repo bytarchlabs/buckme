@@ -18,9 +18,9 @@ and URL helpers.
 
 ## Eclipsia sources
 
-The Eclipsia plugins are stream resolvers keyed by TMDB id, so each one is a
-provider whose catalog (home, search, title details, seasons and episodes)
-comes from TMDB and whose `loadLinks` runs that plugin's resolution:
+The Eclipsia plugins are stream resolvers keyed by TMDB id, so they appear as
+one provider, **Eclipsia**, whose catalog (home, search, title details, seasons
+and episodes) comes from TMDB and whose `loadLinks` resolves the 53 sources:
 
 ```
 lib/eclipsia_framework.dart   shared models (EQuery, EStream, ESource),
@@ -29,9 +29,10 @@ lib/eclipsia_sources.dart    the kESources registry (one class per source)
 lib/eclipsia_<id>.dart        one ported source each
 ```
 
-`providers.dart` wraps each source in an `EclipsiaProvider`, so the media
-center lists it next to the five built-in providers and the player receives
-every stream a source found (best first) plus its subtitle tracks.
+Sources are resolved one after another. Each hit is pushed to the open player
+with `hostMediaPush`, so playback starts on the first source while the rest
+keep loading in the background; the call's final result carries everything.
+The player shows a "Skip loading (N)" chip while that runs.
 
 Ports keep the original endpoints, headers, parsing, filtering, sorting and
 fallbacks. Known limits:

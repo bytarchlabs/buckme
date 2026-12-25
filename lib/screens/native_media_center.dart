@@ -13,6 +13,7 @@ import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
 import 'package:buckme_savings/screens/cloudstream_player.dart';
+import 'package:buckme_savings/services/media_push_bus.dart';
 
 // ---- CloudStream palette and measurements ----
 
@@ -3428,47 +3429,6 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     var initialIndex = entries.indexWhere((e) =>
         e.name == entry.name && e.data == entry.data && e.url == entry.url);
     if (initialIndex < 0) initialIndex = 0;
-    unawaited(showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => Dialog(
-        backgroundColor: _boxItem,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        child: const Padding(
-          padding: EdgeInsets.all(24),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2, color: _primary),
-              ),
-              SizedBox(width: 14),
-              Text('Loading\u2026', style: _bodyStyle),
-            ],
-          ),
-        ),
-      ),
-    ));
-    Map<String, dynamic> result = {};
-    String? error;
-    try {
-      result = await _requestLinks(entry);
-    } catch (e) {
-      error = e.toString().replaceFirst('Exception: ', '');
-    }
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    final link = PlayerLink.fromMap(result);
-    if (link.videoUrl.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text(
-                error ?? (result['error'] ?? 'No playable stream found').toString())),
-      );
-      return;
-    }
     final episodes = [
       for (final e in entries)
         PlayerEpisode(
@@ -3478,13 +3438,25 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
           url: e.url,
         ),
     ];
+    // The player opens right away: it starts on the first source the media
+    // call pushes and keeps adding the rest while the call runs.
+    final pending = _requestLinks(entry).then((result) {
+      final link = PlayerLink.fromMap(result);
+      if (link.videoUrl.isEmpty && link.sources.isEmpty) {
+        throw Exception(
+            (result['error'] ?? 'No playable stream found').toString());
+      }
+      return link;
+    });
     await Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => CloudStreamPlayerScreen(
         title: widget.title.name,
-        link: link,
+        link: PlayerLink.fromMap(const <String, dynamic>{}),
         episodes: episodes,
         initialEpisode: initialIndex,
         startAt: widget.initialResume,
+        pendingLink: pending,
+        liveSources: MediaPushBus.instance.forExtension(widget.extensionId),
         resolveEpisode: (index) async {
           if (index < 0 || index >= entries.length) return null;
           final res = await _requestLinks(entries[index]);

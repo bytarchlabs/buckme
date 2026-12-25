@@ -570,6 +570,8 @@ Future<void> hostVideoSetSubtitles(String playerId, String url) =>
     buckmeHostCall($id, 'videoSetSubtitles', playerId, url);
 Future<void> hostVideoClose(String playerId) =>
     buckmeHostCall($id, 'videoClose', playerId);
+void hostMediaPush(String json) =>
+    buckmeHostCall($id, 'mediaPush', json);
 Widget hostPoster(String url, {double? width, double? height, double radius = 0}) =>
     buckmeHostCall($id, 'poster', url, width, height, radius);
 Future<bool> hostOpenUrl(String url) =>
@@ -1966,6 +1968,10 @@ class ExtensionRuntime {
               positional, 2, 'playerId', 'hostVideoClose'));
           return null;
         }();
+      case 'mediaPush':
+        api.pushMedia(D4.getRequiredArg<String>(
+            positional, 2, 'json', 'hostMediaPush'));
+        return null;
       case 'poster':
         final url = D4.getRequiredArg<String>(
             positional, 2, 'url', 'hostPoster');

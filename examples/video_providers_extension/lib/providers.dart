@@ -1159,21 +1159,23 @@ class YouTubeProvider extends Provider {
 // by every source; the source itself only resolves streams.
 
 class EclipsiaProvider extends Provider {
-  EclipsiaProvider(this.source);
+  EclipsiaProvider();
 
-  final ESource source;
-
-  @override
-  String get id => 'eclipsia_${source.id}';
+  /// The Eclipsia sources, tried in this order.
+  List<ESource> get sources => kESources;
 
   @override
-  String get name => source.name;
+  String get id => 'eclipsia';
 
   @override
-  String get description => 'Streams from ${source.name}';
+  String get name => 'Eclipsia';
 
   @override
-  String get siteUrl => source.siteUrl;
+  String get description =>
+      'Movie and TV streams from ${kESources.length} Eclipsia sources';
+
+  @override
+  String get siteUrl => 'https://eclipsia.dpdns.org';
 
   MediaTitle _titleOf(ETmdbTitle t) => MediaTitle(
         name: t.year.isEmpty ? t.name : '${t.name} (${t.year})',
@@ -1251,15 +1253,34 @@ class EclipsiaProvider extends Provider {
     final season = int.tryParse(parts[2]) ?? 0;
     final episode = int.tryParse(parts[3]) ?? 0;
     if (tmdbId.isEmpty) return null;
-    final streams = await source.streams(EQuery(
+    final query = EQuery(
       tmdbId: tmdbId,
       mediaType: type,
       season: season,
       episode: episode,
       title: title.name,
-    ));
-    if (streams.isEmpty) return null;
-    final ordered = eSortStreams(streams);
+    );
+    final all = <EStream>[];
+    // Resolve every source in order. Each hit is pushed to the player right
+    // away so playback can start on the first one while the rest load; the
+    // call returns the complete sorted list at the end.
+    for (final source in sources) {
+      List<EStream> found;
+      try {
+        found = await source.streams(query);
+      } catch (_) {
+        found = const <EStream>[];
+      }
+      if (found.isEmpty) continue;
+      all.addAll(found);
+      final subtitles = <ESubtitle>[];
+      for (final stream in found) {
+        subtitles.addAll(stream.subtitles);
+      }
+      ePushSources(found, subtitles: subtitles, tag: entry.data);
+    }
+    final ordered = eSortStreams(eDedupe(all));
+    if (ordered.isEmpty) return null;
     final best = ordered.first;
     return StreamLinks(
       videoUrl: best.url,
@@ -1293,7 +1314,7 @@ final List<Provider> kProviders = [
   InternetArchiveProvider(),
   InvidiousProvider(),
   TwitchProvider(),
-  for (final source in kESources) EclipsiaProvider(source),
+  EclipsiaProvider(),
 ];
 
 /// Provider names for the provider selector.

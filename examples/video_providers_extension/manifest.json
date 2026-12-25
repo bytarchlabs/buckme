@@ -1,8 +1,8 @@
 {
   "id": "com.example.video_providers",
   "name": "Video Providers",
-  "version": "1.3.0",
-  "description": "Video sources for the media center: Dailymotion, Internet Archive, Invidious, Twitch, YouTube and the 53 Eclipsia sources on a shared TMDB catalog.",
+  "version": "1.4.0",
+  "description": "Video sources for the media center: Dailymotion, Internet Archive, Invidious, Twitch, YouTube and Eclipsia (53 sources loaded progressively on a shared TMDB catalog).",
   "publisher": "BytArch Officials",
   "entrypoint": "lib/main.dart",
   "extensionApiVersion": 1,

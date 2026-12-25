@@ -678,6 +678,8 @@ class CloudStreamPlayerScreen extends StatefulWidget {
     this.startAt = 0,
     this.onProgress,
     this.onEpisodeChanged,
+    this.pendingLink,
+    this.liveSources,
   });
 
   final String title;
@@ -688,6 +690,15 @@ class CloudStreamPlayerScreen extends StatefulWidget {
   final int startAt;
   final void Function(int seconds, int durationSeconds)? onProgress;
   final void Function(int index)? onEpisodeChanged;
+
+  /// The media call still running for [link]'s entry. Its sources are merged
+  /// when it completes; until then [liveSources] may stream them in.
+  final Future<PlayerLink?>? pendingLink;
+
+  /// Source updates pushed by the extension while the media call runs
+  /// (`hostMediaPush`), already filtered to this extension. Each event is
+  /// `{type: sources, tag, sources, subtitles}`.
+  final Stream<Map<String, dynamic>>? liveSources;
 
   @override
   State<CloudStreamPlayerScreen> createState() =>
@@ -747,6 +758,13 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   bool _completedHandled = false;
   int _lastSavedSecond = -1;
 
+  // Progressive source loading: the media call runs while the player already
+  // plays the first source, and each push appends more.
+  StreamSubscription<Map<String, dynamic>>? _liveSub;
+  final Set<String> _seenSourceUrls = {};
+  bool _bootStarted = false;
+  bool _liveLoading = false;
+
   Offset _doubleTapPos = Offset.zero;
   bool _manualOrientation = false;
 
@@ -756,22 +774,31 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     WidgetsBinding.instance.addObserver(this);
     _sources = widget.link.sources.isNotEmpty
         ? List<PlayerSource>.from(widget.link.sources)
-        : [
-            PlayerSource(
-              url: widget.link.videoUrl,
-              headers: widget.link.headers,
-              label: 'Default',
-            ),
-          ];
+        : widget.link.videoUrl.isEmpty
+            ? <PlayerSource>[]
+            : [
+                PlayerSource(
+                  url: widget.link.videoUrl,
+                  headers: widget.link.headers,
+                  label: 'Default',
+                ),
+              ];
+    _seenSourceUrls.addAll(_sources.map((source) => source.url));
     _subtitles = List<PlayerSubtitle>.from(widget.link.subtitles);
     _subtitleIndex = _subtitles.isEmpty ? 0 : 1;
     _episodeIndex = widget.initialEpisode
         .clamp(0, widget.episodes.isEmpty ? 0 : widget.episodes.length - 1)
         .toInt();
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(_loadVideo(startAt: widget.startAt));
-    });
+    _liveLoading = widget.pendingLink != null || widget.liveSources != null;
+    _attachLiveSources();
+    _watchPendingLink();
+    if (_sources.isNotEmpty) {
+      _bootStarted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_loadVideo(startAt: widget.startAt));
+      });
+    }
   }
 
   @override
@@ -788,6 +815,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _liveSub?.cancel();
+    _liveSub = null;
     _hideTimer?.cancel();
     _tickTimer?.cancel();
     _indicatorTimer?.cancel();
@@ -1076,6 +1105,127 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     if (!wasPlaying && newController != null) {
       await newController.pause();
     }
+  }
+
+  // ---- progressive source loading ----
+
+  /// The entry whose sources are on screen, used to match pushed updates.
+  String get _currentEntryTag =>
+      widget.episodes.isNotEmpty && _episodeIndex < widget.episodes.length
+          ? widget.episodes[_episodeIndex].data
+          : '';
+
+  void _attachLiveSources() {
+    final live = widget.liveSources;
+    if (live == null) return;
+    _liveSub = live.listen(_onLiveSources);
+  }
+
+  /// Appends sources pushed while the media call runs, and starts playback on
+  /// the first one that arrives.
+  void _onLiveSources(Map<String, dynamic> event) {
+    if (!mounted) return;
+    if ((event['type'] ?? '').toString() != 'sources') return;
+    final tag = (event['tag'] ?? '').toString();
+    if (tag.isNotEmpty && tag != _currentEntryTag) return;
+
+    final fresh = <PlayerSource>[];
+    final rawSources = event['sources'];
+    if (rawSources is List) {
+      for (final item in rawSources) {
+        if (item is! Map) continue;
+        final source = PlayerSource.fromMap(Map<String, dynamic>.from(item));
+        if (source.url.isEmpty || !_seenSourceUrls.add(source.url)) continue;
+        fresh.add(source);
+      }
+    }
+    final freshSubs = <PlayerSubtitle>[];
+    final rawSubs = event['subtitles'];
+    if (rawSubs is List) {
+      for (final item in rawSubs) {
+        if (item is! Map) continue;
+        final sub = PlayerSubtitle.fromMap(Map<String, dynamic>.from(item));
+        if (sub.url.isEmpty || _subtitles.any((s) => s.url == sub.url)) {
+          continue;
+        }
+        freshSubs.add(sub);
+      }
+    }
+    if (fresh.isEmpty && freshSubs.isEmpty) return;
+    setState(() {
+      _sources.addAll(fresh);
+      _subtitles.addAll(freshSubs);
+    });
+    _startIfNeeded();
+  }
+
+  /// Starts the player on the first available source, once.
+  void _startIfNeeded() {
+    if (_bootStarted || _sources.isEmpty) return;
+    _bootStarted = true;
+    unawaited(_loadVideo(startAt: widget.startAt));
+  }
+
+  void _watchPendingLink() {
+    final pending = widget.pendingLink;
+    if (pending == null) {
+      if (widget.liveSources == null) _liveLoading = false;
+      return;
+    }
+    unawaited(pending.then((link) {
+      if (!mounted) return;
+      if (link != null) _mergeLink(link);
+      setState(() => _liveLoading = false);
+      _startIfNeeded();
+      if (!_bootStarted && _sources.isEmpty && _error == null) {
+        setState(() {
+          _loading = false;
+          _error = 'No playable stream found';
+        });
+      }
+    }).catchError((Object error) {
+      if (!mounted) return;
+      setState(() {
+        _liveLoading = false;
+        if (!_bootStarted) {
+          _loading = false;
+          _error = error.toString().replaceFirst('Exception: ', '');
+        }
+      });
+    }));
+  }
+
+  /// Merges a completed media result into the live source list.
+  void _mergeLink(PlayerLink link) {
+    final fresh = <PlayerSource>[];
+    for (final source in link.sources) {
+      if (source.url.isEmpty || !_seenSourceUrls.add(source.url)) continue;
+      fresh.add(source);
+    }
+    if (link.sources.isEmpty &&
+        link.videoUrl.isNotEmpty &&
+        _seenSourceUrls.add(link.videoUrl)) {
+      fresh.add(PlayerSource(
+          url: link.videoUrl, headers: link.headers, label: 'Default'));
+    }
+    final freshSubs = <PlayerSubtitle>[
+      for (final sub in link.subtitles)
+        if (sub.url.isNotEmpty && !_subtitles.any((s) => s.url == sub.url)) sub
+    ];
+    if (fresh.isEmpty && freshSubs.isEmpty) return;
+    setState(() {
+      _sources.addAll(fresh);
+      _subtitles.addAll(freshSubs);
+    });
+  }
+
+  /// Stops waiting for more sources. Loaded sources stay, playback is not
+  /// interrupted, and later pushes are ignored.
+  void _skipLiveLoading() {
+    _liveSub?.cancel();
+    _liveSub = null;
+    if (_liveLoading) setState(() => _liveLoading = false);
+    _startIfNeeded();
   }
 
   void _selectSubtitle(int index) {
@@ -2191,6 +2341,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
             if (_episodesOpen) _buildEpisodesOverlay(),
             if (_loading || _error != null)
               _buildLoadingOrError(),
+            if (_liveLoading && _error == null) _buildLiveLoadingChip(),
           ],
         ),
       ),
@@ -2723,6 +2874,58 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The "Skip loading (N)" chip CloudStream shows while more sources are
+  /// still coming in: playback is already running, tapping stops the wait.
+  Widget _buildLiveLoadingChip() {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Material(
+              color: Colors.black54,
+              borderRadius: BorderRadius.circular(20),
+              child: InkWell(
+                onTap: _skipLiveLoading,
+                borderRadius: BorderRadius.circular(20),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        _sources.isEmpty
+                            ? 'Skip loading'
+                            : 'Skip loading (${_sources.length})',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ),
