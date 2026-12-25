@@ -1,5 +1,8 @@
 // Small JavaScript helpers for extractors, written from the public packed
-// script algorithm (Dean Edwards' p.a.c.k.e.r.): no JS engine needed.
+// script algorithm (Dean Edwards' p.a.c.k.e.r.) and the H.U.N.T.E.R decoder:
+// no JS engine needed.
+
+import 'dart:math';
 
 /// The eval(...) block of a p.a.c.k.e.r.-packed script, or null.
 String? getPacked(String source) {
@@ -291,6 +294,77 @@ class _JsStringParser {
         throw const FormatException('unsupported method');
     }
   }
+}
+
+/// Whether [source] is H.U.N.T.E.R-coded JavaScript.
+bool isHunterCoded(String source) =>
+    RegExp(r'eval\(function\(h,u,n,t,e,r\)').hasMatch(source);
+
+/// Decodes H.U.N.T.E.R-coded JavaScript (author: daarkdemon), or null.
+String? dehunt(String source) {
+  try {
+    final match = RegExp(
+      r'''\}\("([^"]+)",[^,]+,\s*"([^"]+)",\s*(\d+),\s*(\d+)''',
+      dotAll: true,
+    ).firstMatch(source);
+    if (match == null) return null;
+    return _hunter(
+      match.group(1)!,
+      match.group(2)!,
+      int.parse(match.group(3)!),
+      int.parse(match.group(4)!),
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
+const String _hunterAlphabet =
+    '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ+/';
+
+int _hunterBase(String value, int radix, [int outputRadix = 10]) {
+  final alphabet = _hunterAlphabet.split('');
+  final input = alphabet.take(radix).toList();
+  final output = alphabet.take(outputRadix).toList();
+  var total = 0.0;
+  final chars = value.split('').reversed.toList();
+  for (var c = 0; c < chars.length; c++) {
+    final index = input.indexOf(chars[c]);
+    if (index >= 0) total += index * pow(radix, c);
+  }
+  var result = '';
+  while (total > 0) {
+    result = output[(total % outputRadix).toInt()] + result;
+    total = (total - total % outputRadix) / outputRadix;
+  }
+  return int.tryParse(result) ?? 0;
+}
+
+String _hunter(String h, String n, int t, int e) {
+  final out = StringBuffer();
+  var i = 0;
+  while (i < h.length) {
+    var j = 0;
+    var s = '';
+    while (i < h.length && h[i] != n[e]) {
+      s += h[i];
+      i++;
+    }
+    while (j < n.length) {
+      s = s.replaceAll(n[j], _digitToChar(j));
+      j++;
+    }
+    out.writeCharCode(_hunterBase(s, e) - t);
+    i++;
+  }
+  return out.toString();
+}
+
+/// A digit as one character, like Kotlin's Int.digitToChar.
+String _digitToChar(int value) {
+  if (value < 10) return '$value';
+  if (value < 36) return String.fromCharCode(87 + value);
+  return String.fromCharCode(29 + value);
 }
 
 const String _digits =

@@ -2381,6 +2381,368 @@ class StreamcashExtractor extends ExtractorApi {
   }
 }
 
+/// StreamoUpload: every packed script holds a jwplayer setup.
+class StreamoUploadExtractor extends ExtractorApi {
+  StreamoUploadExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'StreamoUpload';
+  @override
+  String get mainUrl => 'https://streamoupload.xyz';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url, referer: referer);
+    final links = <ExtractorLink>[];
+    for (final script in scriptTexts(parseHtml(page))) {
+      if (getPacked(script) == null) continue;
+      links.addAll(_jwPlayerAll(this, getAndUnpack(script), base: mainUrl));
+    }
+    return links;
+  }
+}
+
+/// StreamSB: the file id is hex-encoded with random padding and resolved by
+/// a JSON API.
+class StreamSBExtractor extends ExtractorApi {
+  StreamSBExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'StreamSB';
+  @override
+  String get mainUrl => 'https://watchsb.com';
+  @override
+  List<String> get aliases => const [
+    'https://sblona.com',
+    'https://lvturbo.com',
+    'https://sbrapid.com',
+    'https://sbface.com',
+    'https://sbsonic.com',
+    'https://vidgomunimesb.xyz',
+    'https://sbasian.pro',
+    'https://sbnet.one',
+    'https://keephealth.info',
+    'https://sbspeed.com',
+    'https://streamsss.net',
+    'https://sbflix.xyz',
+    'https://vidgomunime.xyz',
+    'https://sbthe.com',
+    'https://ssbstream.net',
+    'https://sbfull.com',
+    'https://sbplay1.com',
+    'https://sbplay2.com',
+    'https://sbplay3.com',
+    'https://cloudemb.com',
+    'https://sbplay.org',
+    'https://embedsb.com',
+    'https://pelistop.co',
+    'https://streamsb.net',
+    'https://sbplay2.xyz',
+    'https://sbbrisk.com',
+    'https://sblongvu.com',
+  ];
+
+  static const String _alphabet =
+      'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final matches = RegExp(
+      r'(embed-[a-zA-Z\d]{0,8}[a-zA-Z\d_-]+|/e/[a-zA-Z\d]{0,8}[a-zA-Z\d_-]+)',
+    ).allMatches(url);
+    if (matches.isEmpty) return const [];
+    final id = matches.first.group(0)!.replaceFirst(RegExp('(embed-|/e/)'), '');
+    final master =
+        '$mainUrl/375664356a494546326c4b797c7c6e756577776778623171737/${_encodeId(id)}'
+            .toLowerCase();
+    const headers = {'watchsb': 'sbstream'};
+    final mapped = _tryDecode(
+      await fetchText(master, headers: headers, referer: url),
+    );
+    final file = _textAt(mapped, ['stream_data', 'file']);
+    if (file.isEmpty) return const [];
+    final links = await resolveM3u8(
+      file,
+      name: name,
+      referer: url,
+      headers: headers,
+    );
+    final subs = _at(mapped, ['stream_data', 'subs']);
+    if (subs is List) {
+      for (final sub in subs) {
+        final subFile = _textAt(sub, ['file']);
+        final label = _textAt(sub, ['label']);
+        if (subFile.isEmpty) continue;
+        addSubtitle(
+          ExtractorSubtitle(url: subFile, label: label, language: label),
+        );
+      }
+    }
+    return links;
+  }
+
+  String _encodeId(String id) {
+    final code = '${_hashTable()}||$id||${_hashTable()}||streamsb';
+    return code
+        .split('')
+        .map((char) => char.codeUnitAt(0).toRadixString(16))
+        .join();
+  }
+
+  String _hashTable() => String.fromCharCodes(
+    List.generate(
+      12,
+      (_) => _alphabet.codeUnitAt(Random().nextInt(_alphabet.length)),
+    ),
+  );
+}
+
+/// StreamSilk: a H.U.N.T.E.R-coded script holds the HLS URL.
+class StreamSilkExtractor extends ExtractorApi {
+  StreamSilkExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'StreamSilk';
+  @override
+  String get mainUrl => 'https://streamsilk.com';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url, headers: const {'Accept': '*/*'});
+    final hunted = _scriptContaining(parseHtml(page), 'h,u,n,t,e,r');
+    if (hunted.isEmpty) return const [];
+    final script = dehunt(hunted);
+    if (script == null) return const [];
+    final link = group1(script, r'var urlPlay =\s*"(.*?m3u8.*?)"')?.trim();
+    if (link == null || link.isEmpty) return const [];
+    return resolveM3u8(
+      link,
+      name: name,
+      referer: '$mainUrl/',
+      headers: {'Origin': mainUrl, 'Referer': '$mainUrl/'},
+    );
+  }
+}
+
+/// Supervideo: a packed script holds the player setup.
+class SupervideoExtractor extends ExtractorApi {
+  SupervideoExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Supervideo';
+  @override
+  String get mainUrl => 'https://supervideo.cc';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url);
+    final packed = group1(page, 'eval((.|\\n)*?)</script>');
+    if (packed == null) return const [];
+    final unpacked = unpackPacker('eval$packed') ?? unpackPacker(packed);
+    if (unpacked == null) return const [];
+    return _jwPlayerAll(this, unpacked, base: mainUrl);
+  }
+}
+
+/// Tantifilm: the source API returns the files with their labels.
+class TantifilmExtractor extends ExtractorApi {
+  TantifilmExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Tantifilm';
+  @override
+  String get mainUrl => 'https://cercafilm.net';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final link = '$mainUrl/api/source/${url.split('/').last}';
+    final response = (await send(
+      link,
+      method: 'POST',
+    )).body.replaceAll(r'\"', '"');
+    final list = _at(_tryDecode(response), ['data']);
+    if (list is! List) return const [];
+    final links = <ExtractorLink>[];
+    for (final item in list) {
+      final file = _textAt(item, ['file']);
+      final type = _textAt(item, ['type']);
+      final label = _textAt(item, ['label']);
+      if (file.isEmpty) continue;
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: name,
+          url: '$file.$type',
+          quality: int.tryParse(label.replaceAll(RegExp(r'\D'), '')),
+          referer: mainUrl,
+        ),
+      );
+    }
+    return links;
+  }
+}
+
+/// TauVideo: the API lists every URL with its label.
+class TauVideoExtractor extends ExtractorApi {
+  TauVideoExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'TauVideo';
+  @override
+  String get mainUrl => 'https://tau-video.xyz';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final key = url.split('/').last;
+    final urls = _at(_tryDecode(await fetchText('$mainUrl/api/video/$key')), [
+      'urls',
+    ]);
+    if (urls is! List) return const [];
+    final links = <ExtractorLink>[];
+    for (final video in urls) {
+      final videoUrl = _textAt(video, ['url']);
+      if (videoUrl.isEmpty) continue;
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: name,
+          url: videoUrl,
+          quality: qualityFromName(_textAt(video, ['label'])),
+          referer: referer ?? '',
+        ),
+      );
+    }
+    return links;
+  }
+}
+
+/// TRsTX: like Sobreatsesuyp, with duplicate playlists removed.
+class TRsTXExtractor extends ExtractorApi {
+  TRsTXExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'TRsTX';
+  @override
+  String get mainUrl => 'https://trstx.org';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final extRef = referer ?? '';
+    final page = await fetchText(url, referer: extRef);
+    final file = group1(page, r'file\":\"([^"]+)');
+    if (file == null) return const [];
+    final postLink = '$mainUrl/${file.replaceAll('\\', '')}';
+    final rawList = _tryDecode(
+      (await send(postLink, method: 'POST', referer: extRef)).body,
+    );
+    if (rawList is! List) return const [];
+    final seen = <String>{};
+    final links = <ExtractorLink>[];
+    for (final item in rawList.skip(1)) {
+      if (item is! Map) continue;
+      final title = item['title'];
+      final entry = item['file'];
+      if (title is! String || entry is! String) continue;
+      final videoData = (await send(
+        '$mainUrl/playlist/${entry.substring(1)}.txt',
+        method: 'POST',
+        referer: extRef,
+      )).body;
+      if (!seen.add(videoData)) continue;
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: '$name - $title',
+          url: videoData,
+          referer: extRef,
+        ),
+      );
+    }
+    return links;
+  }
+}
+
+/// Up4Stream: a wait form must be posted after five seconds, then the packed
+/// player script is read.
+class Up4StreamExtractor extends ExtractorApi {
+  Up4StreamExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Up4Stream';
+  @override
+  String get mainUrl => 'https://up4stream.com';
+  @override
+  List<String> get aliases => const ['https://up4fun.top'];
+
+  /// The page only accepts the form after this wait.
+  Duration get wait => const Duration(seconds: 5);
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final movieId = url.split('/').last.split('.html').first;
+    final redirect = await send(url, headers: {'Cookie': 'id=$movieId'});
+    final form = selectFirst(parseHtml(redirect.body), 'form[method=POST]');
+    if (form == null) return const [];
+    final redirectUrl = fixUrl(attrOfNode(form, 'action') ?? '', redirect.url);
+    final params = <String, String>{};
+    for (final input in selectAll(form, 'input[type=hidden]')) {
+      final fieldName = attrOfNode(input, 'name');
+      if (fieldName == null || fieldName.isEmpty) continue;
+      params[fieldName] = attrOfNode(input, 'value') ?? '';
+    }
+    await Future<void>.delayed(wait);
+    final response = await postForm(redirectUrl, params, referer: redirect.url);
+    final packed = _scriptContaining(
+      parseHtml(response.body),
+      'function(p,a,c,k,e,d)',
+    );
+    if (packed.isEmpty) return const [];
+    return _jwPlayerAll(this, getAndUnpack(packed), base: mainUrl);
+  }
+}
+
+/// Upstream: the page names a domain and the HLS paths to split.
+class UpstreamExtractor extends ExtractorApi {
+  UpstreamExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Upstream';
+  @override
+  String get mainUrl => 'https://upstream.to';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url, referer: referer);
+    if (page.isEmpty) return const [];
+    var domain = '';
+    final match = RegExp(r'(?<=\|file\|)(.*)(?=\|remove\|)').firstMatch(page);
+    final domainList = match?.group(1)?.split('|');
+    if (domainList != null && domainList.isNotEmpty) {
+      var domName = '';
+      for (final part in domainList) {
+        domName = '$part.$domName';
+      }
+      domain = domName.replaceFirst(RegExp(r'\.+$'), '');
+    }
+    if (domain.isEmpty) domain = 's96.upstreamcdn.co';
+    final links = <ExtractorLink>[];
+    final seen = <String>{};
+    for (final m in RegExp(r'(?<=master)(.*)(?=hls)').allMatches(page)) {
+      final path = (m.group(1) ?? '').replaceAll(RegExp(r'^\|+|\|+$'), '');
+      if (path.isEmpty || !seen.add(path)) continue;
+      links.addAll(
+        await resolveM3u8(
+          'https://$domain/hls/$path/master.m3u8',
+          name: name,
+          referer: '$mainUrl/',
+          headers: {'Origin': mainUrl},
+        ),
+      );
+    }
+    return links;
+  }
+}
+
 /// Whether [script] looks like a jwplayer setup the parser can read.
 bool _canParseJwScript(String script) =>
     script.contains('sources:') ||
@@ -2531,4 +2893,22 @@ final List<SiteExtractorBuilder> siteExtractors = [
       SobreatsesuypExtractor(fetch: fetch, decode: decode),
   ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
       StreamcashExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      StreamoUploadExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      StreamSBExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      StreamSilkExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      SupervideoExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      TantifilmExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      TauVideoExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      TRsTXExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      Up4StreamExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      UpstreamExtractor(fetch: fetch, decode: decode),
 ];

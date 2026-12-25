@@ -457,7 +457,7 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
       const payload = 'sources:[{src:"https://cdn.test/s.mp4"}';
       final page =
           "<script>eval(function(p,a,c,k,e,d){return p}"
-          "('0',10,1,'$payload'.split('|'),0,{})</script>";
+          "('0',10,1,'$payload'.split('|'),0,{}))</script>";
       final ex = StreamhubExtractor(
         fetch: (request) async => ExtractorResponse.ok(page, url: request.url),
       );
@@ -621,7 +621,7 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
           'label:"720p"}]})';
       final page =
           "<script>eval(function(p,a,c,k,e,d){return p})"
-          "('0',10,1,'$setup'.split('|'),0,{})</script>";
+          "('0',10,1,'$setup'.split('|'),0,{}))</script>";
       final ex = FastreamExtractor(
         fetch: (request) async => ExtractorResponse.ok(page, url: request.url),
       );
@@ -636,7 +636,7 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
           'label:"480p"}]})';
       final page =
           "<script>eval(function(p,a,c,k,e,d){return p})"
-          "('0',10,1,'$setup'.split('|'),0,{})</script>";
+          "('0',10,1,'$setup'.split('|'),0,{}))</script>";
       final requested = <String>[];
       final ex = FilegramExtractor(
         fetch: (request) async {
@@ -823,7 +823,7 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
       final pages = <String, String>{
         'https://maxstream.video/e/abc':
             "<script>cript\">eval(function(p,a,c,k,e,d){return p}"
-            "('0',10,1,'$payload'.split('|'),0,{})</script>",
+            "('0',10,1,'$payload'.split('|'),0,{}))</script>",
         'https://cdn.test/max/master.m3u8':
             '#EXTM3U\n'
             '#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720/index.m3u8\n',
@@ -1259,6 +1259,243 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
         extractorFor('https://streamcash.to/e/x'),
         isA<StreamcashExtractor>(),
       );
+    });
+  });
+  group('batch 6 extractors', () {
+    String packedSetup(String setup) =>
+        "eval(function(p,a,c,k,e,d){return p}"
+        "('0',10,1,'$setup'.split('|'),0,{}))";
+
+    test('StreamoUpload unpacks every script', () async {
+      const setup =
+          'jwplayer("v").setup({sources:[{file:"https://cdn.test/so.mp4",'
+          'label:"720p"}]})';
+      final ex = StreamoUploadExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script>var a = 1;</script><script>${packedSetup(setup)}</script>',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://streamoupload.xyz/e/abc');
+      expect(links.single.url, 'https://cdn.test/so.mp4');
+      expect(links.single.quality, 720);
+    });
+
+    test('StreamSB resolves the encoded id', () async {
+      final pages = <String, String>{
+        'https://cdn.test/sb/master.m3u8': '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1920x1080\n1080/index.m3u8\n',
+      };
+      final ex = StreamSBExtractor(
+        fetch: (request) async {
+          if (request.url.contains(
+            '375664356a494546326c4b797c7c6e756577776778623171737',
+          )) {
+            expect(request.headers['watchsb'], 'sbstream');
+            return ExtractorResponse.ok(
+              '{"stream_data":{"file":"https://cdn.test/sb/master.m3u8",'
+              '"subs":[{"file":"https://cdn.test/en.vtt","label":"English"}]}}',
+              url: request.url,
+            );
+          }
+          return ExtractorResponse.ok(
+            pages[request.url] ?? '',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final result = await ex.extract('https://watchsb.com/e/abc123');
+      expect(result.links.single.quality, 1080);
+      expect(result.subtitles.single.url, 'https://cdn.test/en.vtt');
+      expect(result.subtitles.single.label, 'English');
+    });
+
+    test('StreamSilk dehunts the script', () async {
+      const target = 'var urlPlay = "https://cdn.test/silk/master.m3u8";';
+      const n =
+          '0123456789abcdefghijklmnopqrstuvwxyz'
+          'ABCDEFGHIJKLMNOPQRSTUVWXYZ+/';
+      final h = target.codeUnits.map((c) => '${c.toRadixString(16)}g').join();
+      final hunted =
+          'eval(function(h,u,n,t,e,r){return h}'
+          '("$h",64,"$n",0,16))';
+      final ex = StreamSilkExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://streamsilk.com/e/abc') {
+            return ExtractorResponse.ok(
+              '<script>$hunted</script>',
+              url: request.url,
+            );
+          }
+          return ExtractorResponse.ok(
+            '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720/index.m3u8\n',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://streamsilk.com/e/abc');
+      expect(links.single.url, 'https://cdn.test/silk/720/index.m3u8');
+    });
+
+    test('Supervideo unpacks the setup', () async {
+      const setup =
+          'jwplayer("v").setup({sources:[{file:"https://cdn.test/sv.mp4",'
+          'label:"480p"}]})';
+      final ex = SupervideoExtractor(
+        fetch: (request) async => ExtractorResponse.ok(
+          '<script>${packedSetup(setup)}</script>',
+          url: request.url,
+        ),
+      );
+      final links = await ex.getUrl('https://supervideo.cc/e/abc');
+      expect(links.single.url, 'https://cdn.test/sv.mp4');
+      expect(links.single.quality, 480);
+    });
+
+    test('Tantifilm reads the source API', () async {
+      final ex = TantifilmExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://cercafilm.net/api/source/abc');
+          expect(request.method, 'POST');
+          return ExtractorResponse.ok(
+            '{\\"success\\":true,\\"data\\":[{\\"file\\":'
+            '\\"https://cdn.test/t.mp4\\",\\"label\\":\\"720p\\",'
+            '\\"type\\":\\"mp4\\"}]}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://cercafilm.net/embed/abc');
+      expect(links.single.url, 'https://cdn.test/t.mp4.mp4');
+      expect(links.single.quality, 720);
+      expect(links.single.referer, 'https://cercafilm.net');
+    });
+
+    test('TauVideo lists the API urls', () async {
+      final ex = TauVideoExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://tau-video.xyz/api/video/KEY');
+          return ExtractorResponse.ok(
+            '{"urls":[{"url":"https://cdn.test/a.mp4","label":"1080p"},'
+            '{"url":"https://cdn.test/b.mp4","label":"720p"}]}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl(
+        'https://tau-video.xyz/v/KEY',
+        referer: 'https://ref.test/',
+      );
+      expect(links.map((l) => l.quality).toList(), [1080, 720]);
+      expect(links.first.referer, 'https://ref.test/');
+    });
+
+    test('TRsTX posts the playlists once each', () async {
+      final ex = TRsTXExtractor(
+        fetch: (request) async {
+          if (request.method == 'GET') {
+            return ExtractorResponse.ok(
+              'var cfg = {"file":"path/abc"};',
+              url: request.url,
+            );
+          }
+          if (request.url == 'https://trstx.org/path/abc') {
+            return ExtractorResponse.ok(
+              '[0,{"title":"720p","file":"/v/1.mp4"},'
+              '{"title":"720p copy","file":"/v/2.mp4"}]',
+              url: request.url,
+            );
+          }
+          return ExtractorResponse.ok('#EXTM3U same', url: request.url);
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://trstx.org/e/abc');
+      expect(links.single.name, 'TRsTX - 720p');
+      expect(links.single.url, '#EXTM3U same');
+    });
+
+    test('Up4Stream posts the wait form and unpacks', () async {
+      const setup =
+          'jwplayer("v").setup({sources:[{file:"https://cdn.test/u4.mp4",'
+          'label:"360p"}]})';
+      final requested = <ExtractorRequest>[];
+      final ex = Up4StreamExtractor(
+        fetch: (request) async {
+          requested.add(request);
+          if (request.method == 'GET') {
+            return ExtractorResponse.ok(
+              '<form method="POST" action="/go"><input type="hidden" name="k" '
+              'value="v"></form>',
+              url: request.url,
+            );
+          }
+          expect(request.body, 'k=v');
+          return ExtractorResponse.ok(
+            '<script>eval(function(p,a,c,k,e,d){return p})'
+            "('0',10,1,'$setup'.split('|'),0,{}))</script>",
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://up4stream.com/e/abc.html');
+      expect(requested.first.headers['Cookie'], 'id=abc');
+      expect(requested.last.url, 'https://up4stream.com/go');
+      expect(links.single.url, 'https://cdn.test/u4.mp4');
+    });
+
+    test('Upstream builds the domain and splits the paths', () async {
+      final ex = UpstreamExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://upstream.to/e/abc') {
+            return ExtractorResponse.ok(
+              'var x = "|file|co|upstreamcdn|s96|remove|";\n'
+              'var y = "master|xyz|hls";',
+              url: request.url,
+            );
+          }
+          expect(request.url, 'https://s96.upstreamcdn.co/hls/xyz/master.m3u8');
+          return ExtractorResponse.ok(
+            '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=640x360\n360/index.m3u8\n',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://upstream.to/e/abc');
+      expect(
+        links.single.url,
+        'https://s96.upstreamcdn.co/hls/xyz/360/index.m3u8',
+      );
+      expect(links.single.quality, 360);
+    });
+
+    test('the registry routes batch 6 hosts', () {
+      expect(
+        extractorFor('https://streamoupload.xyz/e/x'),
+        isA<StreamoUploadExtractor>(),
+      );
+      expect(extractorFor('https://sbplay2.com/e/x'), isA<StreamSBExtractor>());
+      expect(
+        extractorFor('https://streamsilk.com/e/x'),
+        isA<StreamSilkExtractor>(),
+      );
+      expect(
+        extractorFor('https://supervideo.cc/e/x'),
+        isA<SupervideoExtractor>(),
+      );
+      expect(
+        extractorFor('https://cercafilm.net/x'),
+        isA<TantifilmExtractor>(),
+      );
+      expect(
+        extractorFor('https://tau-video.xyz/v/x'),
+        isA<TauVideoExtractor>(),
+      );
+      expect(extractorFor('https://trstx.org/e/x'), isA<TRsTXExtractor>());
+      expect(extractorFor('https://up4fun.top/e/x'), isA<Up4StreamExtractor>());
+      expect(extractorFor('https://upstream.to/e/x'), isA<UpstreamExtractor>());
     });
   });
 }
