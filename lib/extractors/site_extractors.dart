@@ -4010,6 +4010,254 @@ class WibufileExtractor extends ExtractorApi {
   }
 }
 
+/// XStreamCdn / Fembed (and mirrors): a POST to api/source/<id> returns the
+/// files and caption tracks.
+class XStreamCdnExtractor extends ExtractorApi {
+  XStreamCdnExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'XStreamCdn';
+  @override
+  String get mainUrl => 'https://embedsito.com';
+  @override
+  List<String> get aliases => const [
+    'https://streamm4u.club',
+    'https://fembed9hd.com',
+    'https://cdnplayer.online',
+    'https://kotakajair.xyz',
+    'https://fembed.net',
+    'https://rasa-cintaku-semakin-berantai.xyz',
+    'https://layarkacaxxi.icu',
+    'https://dbfilm.bar',
+    'https://www.luxubu.review',
+    'https://www.fembed.com',
+    'https://fplayer.info',
+    'https://fembed-hd.com',
+  ];
+
+  @override
+  String getExtractorUrl(String id) => '$mainUrl/api/source/$id';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final headers = <String, String>{
+      'Referer': url,
+      'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; rv:78.0) '
+          'Gecko/20100101 Firefox/78.0',
+    };
+    final domain = _originOf(url);
+    final id = url.replaceFirst(RegExp(r'/+$'), '').split('/').last;
+    final response = await send(
+      '$domain/api/source/$id',
+      method: 'POST',
+      headers: headers,
+    );
+    final data = _tryDecode(response.body);
+    if (data is! Map) return const [];
+    final links = <ExtractorLink>[];
+    if (data['success'] == true && data['data'] is List) {
+      for (final source in data['data'] as List) {
+        final file = _textAt(source, ['file']);
+        if (file.isEmpty) continue;
+        links.add(
+          ExtractorLink(
+            source: name,
+            name: name,
+            url: file,
+            quality: qualityFromName(_textAt(source, ['label'])),
+            referer: url,
+          ),
+        );
+      }
+    }
+    final posterFile = _textAt(data, ['player', 'poster_file']);
+    final parts = posterFile.split('/');
+    final userData = parts.length > 2 ? parts[2] : '';
+    final captions = data['captions'];
+    if (captions is List) {
+      for (final caption in captions) {
+        final language = _textAt(caption, ['language']);
+        final hash = _textAt(caption, ['hash']);
+        final captionId = _textAt(caption, ['id']);
+        final extension = _textAt(caption, ['extension']);
+        if (captionId.isEmpty) continue;
+        addSubtitle(
+          ExtractorSubtitle(
+            url:
+                '$domain/asset/userdata/$userData/caption/$hash/'
+                '$captionId.$extension',
+            label: language,
+            language: language,
+          ),
+        );
+      }
+    }
+    return links;
+  }
+}
+
+/// Zplayer: packed scripts hold the HLS URLs, each checked before use.
+class ZplayerExtractor extends ExtractorApi {
+  ZplayerExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Zplayer V2';
+  @override
+  String get mainUrl => 'https://v2.zplayer.live';
+  @override
+  List<String> get aliases => const [
+    'https://zplayer.live',
+    'https://streamhub.to',
+  ];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final doc = parseHtml(await fetchText(url));
+    final links = <ExtractorLink>[];
+    for (final script in scriptTexts(doc)) {
+      if (!script.contains('eval(function(p,a,c,k,e,d)')) continue;
+      final unpacked = getAndUnpack(script);
+      for (final match in RegExp(
+        r'((https?:)\/\/.*\.m3u8)',
+      ).allMatches(unpacked)) {
+        final m3u8 = match.group(0) ?? '';
+        if (m3u8.isEmpty) continue;
+        final check = await fetchText(m3u8, headers: {'Referer': url});
+        if (!check.contains('EXTM3U')) continue;
+        links.addAll(
+          await resolveM3u8(
+            m3u8,
+            name: name,
+            referer: url,
+            headers: {'Referer': url},
+          ),
+        );
+      }
+    }
+    return links;
+  }
+}
+
+/// GDMirrorbot: an embed helper maps site keys to URLs, which are resolved by
+/// the extractor of each host.
+class GDMirrorbotExtractor extends ExtractorApi {
+  GDMirrorbotExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'GDMirrorbot';
+  @override
+  String get mainUrl => 'https://gdmirrorbot.nl';
+  @override
+  List<String> get aliases => const ['https://stream.techinmind.space'];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    String sid;
+    String host;
+    if (!url.contains('key=')) {
+      sid = url.split('embed/').last;
+      host = _originOf((await send(url)).url);
+    } else {
+      final pageText = await fetchText(url);
+      final finalId = group1(pageText, r'FinalID\s*=\s*"([^"]+)"');
+      final myKey = group1(pageText, r'myKey\s*=\s*"([^"]+)"');
+      final idType = group1(pageText, r'idType\s*=\s*"([^"]+)"') ?? 'imdbid';
+      final baseUrl = group1(pageText, r'let\s+baseUrl\s*=\s*"([^"]+)"');
+      host = baseUrl == null ? '' : _originOf(baseUrl);
+      var text = pageText;
+      if (finalId != null && myKey != null) {
+        String apiUrl;
+        if (url.contains('/tv/')) {
+          final season = group1(url, r'/tv/\d+/(\d+)/') ?? '1';
+          final episode = group1(url, r'/tv/\d+/\d+/(\d+)') ?? '1';
+          apiUrl =
+              '$mainUrl/myseriesapi?tmdbid=$finalId&season=$season'
+              '&epname=$episode&key=$myKey';
+        } else {
+          apiUrl = '$mainUrl/mymovieapi?$idType=$finalId&key=$myKey';
+        }
+        text = await fetchText(apiUrl);
+      }
+      final embedData = _tryDecode(text);
+      final embedId = url.split('/').last;
+      final first = _at(embedData, ['data', 0, 'fileslug']);
+      sid = first is String && first.isNotEmpty ? first : embedId;
+    }
+    if (host.isEmpty) return const [];
+    final helper = await send(
+      '$host/embedhelper.php',
+      method: 'POST',
+      body: 'sid=$sid',
+      headers: const {'content-type': 'application/x-www-form-urlencoded'},
+    );
+    final root = _tryDecode(helper.body);
+    final siteUrls = _at(root, ['siteUrls']);
+    if (siteUrls is! Map) return const [];
+    final friendlyNames = _at(root, ['siteFriendlyNames']);
+    final mresult = _decodeMresult(helper.body);
+    if (mresult == null) return const [];
+    final links = <ExtractorLink>[];
+    for (final key in siteUrls.keys) {
+      if (!mresult.containsKey(key)) continue;
+      final base = '${siteUrls[key]}'.replaceFirst(RegExp(r'/+$'), '');
+      final path = '${mresult[key]}'.replaceFirst(RegExp(r'^/+'), '');
+      final fullUrl = '$base/$path';
+      final friendly = _at(friendlyNames, ['$key'])?.toString() ?? '$key';
+      try {
+        if (friendly == 'StreamHG' || friendly == 'EarnVids') {
+          links.addAll(
+            await VidHideProExtractor(fetch: fetcher)
+                .getUrl(fullUrl, referer: referer ?? mainUrl),
+          );
+        } else if (friendly == 'RpmShare' ||
+            friendly == 'UpnShare' ||
+            friendly == 'StreamP2p') {
+          links.addAll(
+            await VidStackExtractor(fetch: fetcher)
+                .getUrl(fullUrl, referer: referer ?? mainUrl),
+          );
+        } else {
+          final nested = nestedExtractorLookup?.call(fullUrl, fetcher);
+          if (nested != null) {
+            links.addAll(
+              await nested.getUrl(fullUrl, referer: referer ?? mainUrl),
+            );
+          }
+        }
+      } catch (_) {}
+    }
+    return links;
+  }
+
+  Map<String, dynamic>? _decodeMresult(String responseText) {
+    final marker = responseText.indexOf('"mresult":');
+    if (marker < 0) return null;
+    final raw = responseText.substring(marker + '"mresult":'.length).trimLeft();
+    dynamic decoded;
+    if (raw.startsWith('"')) {
+      final base64 = raw.split('"').length > 1 ? raw.split('"')[1] : '';
+      try {
+        decoded = jsonDecode(String.fromCharCodes(base64ToBytes(base64)));
+      } catch (_) {
+        return null;
+      }
+    } else if (raw.startsWith('{')) {
+      final json = extractJsonObject(responseText, '"mresult":');
+      if (json.isEmpty) return null;
+      decoded = _tryDecode(json);
+    }
+    if (decoded is Map) {
+      return {for (final e in decoded.entries) '${e.key}': '${e.value}'};
+    }
+    return null;
+  }
+}
+
+/// Set by the registry (`extractors.dart`) so multi-host extractors can
+/// resolve nested links without importing the registry.
+ExtractorApi? Function(String url, ExtractorFetch fetch)? nestedExtractorLookup;
+
 /// Whether [script] looks like a jwplayer setup the parser can read.
 bool _canParseJwScript(String script) =>
     script.contains('sources:') ||
@@ -4232,4 +4480,10 @@ final List<SiteExtractorBuilder> siteExtractors = [
       VtbeExtractor(fetch: fetch, decode: decode),
   ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
       WibufileExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      XStreamCdnExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      ZplayerExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      GDMirrorbotExtractor(fetch: fetch, decode: decode),
 ];

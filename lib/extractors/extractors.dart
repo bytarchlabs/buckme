@@ -381,6 +381,10 @@ ExtractorApi? extractorFor(
   ExtractorFetch? fetch,
   ExtractorDecode? decode,
 }) {
+  // Multi-host extractors (GDMirrorbot) resolve nested links through the
+  // registry; give them a lookup that shares the caller's fetcher.
+  nestedExtractorLookup = (nestedUrl, nestedFetch) =>
+      extractorFor(nestedUrl, fetch: nestedFetch);
   final host = hostOf(url);
   if (host.isEmpty) return null;
   for (final build in kExtractors) {

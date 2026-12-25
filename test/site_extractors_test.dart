@@ -2113,6 +2113,118 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
       );
     });
   });
+  group('batch 10 extractors', () {
+    test('XStreamCdn reads the sources and captions', () async {
+      final ex = XStreamCdnExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://embedsito.com/api/source/abc');
+          expect(request.method, 'POST');
+          expect(request.headers['Referer'], 'https://embedsito.com/v/abc');
+          return ExtractorResponse.ok(
+            '{"success":true,"player":{"poster_file":'
+            '"https://1/poster.jpg"},"data":['
+            '{"file":"https://cdn.test/x1.mp4","label":"720p"}],'
+            '"captions":[{"id":"9","hash":"h","language":"English",'
+            '"extension":"vtt"}]}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final result = await ex.extract('https://embedsito.com/v/abc');
+      expect(result.links.single.url, 'https://cdn.test/x1.mp4');
+      expect(result.links.single.quality, 720);
+      expect(
+        result.subtitles.single.url,
+        'https://embedsito.com/asset/userdata/1/caption/h/9.vtt',
+      );
+      expect(result.subtitles.single.language, 'English');
+    });
+
+    test('Zplayer checks and splits every m3u8 in the packed scripts', () async {
+      const payload = 'var file = "https://cdn.test/z/master.m3u8";';
+      final page =
+          "<script>eval(function(p,a,c,k,e,d){return p}"
+          "('0',10,1,'$payload'.split('|'),0,{}))</script>";
+      final ex = ZplayerExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://v2.zplayer.live/e/abc') {
+            return ExtractorResponse.ok(page, url: request.url);
+          }
+          expect(request.url, 'https://cdn.test/z/master.m3u8');
+          return ExtractorResponse.ok(
+            '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720/index.m3u8\n',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://v2.zplayer.live/e/abc');
+      expect(links.single.url, 'https://cdn.test/z/720/index.m3u8');
+      expect(links.single.quality, 720);
+    });
+
+    test('GDMirrorbot resolves every site of the embed helper', () async {
+      final pages = <String, String>{
+        'https://gdmirrorbot.nl/embed/abc': '<html><body>embed</body></html>',
+        'https://vidhide.test/embed/abc':
+            '<script>jwplayer("v").setup({ sources: '
+            '[{ file: "https://cdn.test/gd1.mp4", label: "720p" }] });</script>',
+        'https://other.test/xyz':
+            '<script>var hls = "https://cdn.test/nested/master.m3u8";</script>',
+        'https://cdn.test/nested/master.m3u8':
+            '#EXTM3U\n'
+            '#EXT-X-STREAM-INF:RESOLUTION=640x360\n360/index.m3u8\n',
+      };
+      final ex = GDMirrorbotExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://gdmirrorbot.nl/embedhelper.php') {
+            expect(request.method, 'POST');
+            expect(request.body, 'sid=abc');
+            return ExtractorResponse.ok(
+              '{"siteUrls":{"k1":"https://vidhide.test/embed/",'
+              '"k2":"https://other.test/"},"siteFriendlyNames":'
+              '{"k1":"StreamHG","k2":"Other"},"mresult":'
+              '{"k1":"abc","k2":"xyz"}}',
+              url: request.url,
+            );
+          }
+          return ExtractorResponse.ok(
+            pages[request.url] ?? '',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://gdmirrorbot.nl/embed/abc');
+      expect(links.map((l) => l.url).toList(), [
+        'https://cdn.test/gd1.mp4',
+        'https://cdn.test/nested/360/index.m3u8',
+      ]);
+    });
+
+    test('the registry routes batch 10 hosts', () {
+      expect(
+        extractorFor('https://embedsito.com/v/x'),
+        isA<XStreamCdnExtractor>(),
+      );
+      expect(
+        extractorFor('https://fembed.net/v/x'),
+        isA<XStreamCdnExtractor>(),
+      );
+      expect(
+        extractorFor('https://v2.zplayer.live/e/x'),
+        isA<ZplayerExtractor>(),
+      );
+      expect(
+        extractorFor('https://gdmirrorbot.nl/embed/x'),
+        isA<GDMirrorbotExtractor>(),
+      );
+      expect(
+        extractorFor('https://stream.techinmind.space/embed/x'),
+        isA<GDMirrorbotExtractor>(),
+      );
+    });
+  });
 }
 
 /// The inverse of Voe's decoder, to build a fixture payload.
