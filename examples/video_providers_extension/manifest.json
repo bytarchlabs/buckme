@@ -1,7 +1,7 @@
 {
   "id": "com.example.video_providers",
   "name": "Video Providers",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Video sources for the media center: Dailymotion, Internet Archive, Invidious, Twitch and YouTube.",
   "publisher": "BytArch Officials",
   "entrypoint": "lib/main.dart",

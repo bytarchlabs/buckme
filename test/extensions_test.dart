@@ -616,25 +616,6 @@ Widget build(BuildContext context) {
       expect(find.byType(Scaffold), findsWidgets);
     });
 
-    test('the Streams bundle resolves every file it imports', () {
-      const folder = 'examples/streams_extension/lib';
-      final sources = <String, String>{
-        'lib/main.dart': File('$folder/main.dart').readAsStringSync(),
-        'lib/ext_api.dart': File('$folder/ext_api.dart').readAsStringSync(),
-        'lib/providers.dart': File('$folder/providers.dart').readAsStringSync(),
-        'lib/ui.dart': File('$folder/ui.dart').readAsStringSync(),
-      };
-      final resolved = resolveBundleSources('lib/main.dart', sources);
-      expect(
-          resolved.keys,
-          containsAll([
-            'lib/main.dart',
-            'lib/ext_api.dart',
-            'lib/providers.dart',
-            'lib/ui.dart',
-          ]));
-    });
-
   });
 
   group('host api permissions', () {

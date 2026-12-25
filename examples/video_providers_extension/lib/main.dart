@@ -1643,10 +1643,28 @@ Future<String> mediaOp(String requestJson) async {
     try {
       final links = await provider.loadLinks(title, entry);
       if (links != null && links.videoUrl.isNotEmpty) {
+        final subUrl = links.subtitleUrl ?? '';
         return hostJsonEncode(<String, dynamic>{
           'videoUrl': links.videoUrl,
-          'subtitleUrl': links.subtitleUrl ?? '',
+          'subtitleUrl': subUrl,
           'headers': links.headers,
+          'sources': [
+            <String, dynamic>{
+              'url': links.videoUrl,
+              'label': provider.name,
+              'quality': 0,
+              'headers': links.headers,
+            }
+          ],
+          'subtitles': subUrl.isEmpty
+              ? <Map<String, dynamic>>[]
+              : [
+                  <String, dynamic>{
+                    'url': subUrl,
+                    'label': 'Default',
+                    'headers': <String, String>{},
+                  }
+                ],
         });
       }
     } catch (_) {}
@@ -1656,35 +1674,70 @@ Future<String> mediaOp(String requestJson) async {
         final media = await hostExtractMedia(page);
         final rawLinks = media['links'];
         final links = rawLinks is List ? rawLinks : const [];
-        var best = '';
+        final all = <Map<String, dynamic>>[];
+        var bestIndex = -1;
         var bestQuality = -1;
-        dynamic headers;
+        var i = 0;
         for (final link in links) {
           final linkUrl = (link['url'] ?? '').toString();
-          if (linkUrl.isEmpty) continue;
-          final raw = link['quality'];
-          final quality = raw == null ? 0 : raw as int;
-          if (best.isEmpty || quality > bestQuality) {
-            best = linkUrl;
-            bestQuality = quality;
-            headers = link['headers'];
+          if (linkUrl.isEmpty) {
+            i++;
+            continue;
           }
+          final raw = link['quality'];
+          final quality = raw is num ? raw.toInt() : 0;
+          final rawName = (link['name'] ?? '').toString();
+          final rawSource = (link['source'] ?? '').toString();
+          var label = rawName.isNotEmpty ? rawName : rawSource;
+          if (label.isEmpty) label = 'Source ${i + 1}';
+          if (quality > 0) label = '$label ${quality}p';
+          all.add(<String, dynamic>{
+            'url': linkUrl,
+            'label': label,
+            'quality': quality,
+            'headers': link['headers'],
+          });
+          if (bestIndex < 0 || quality > bestQuality) {
+            bestIndex = all.length - 1;
+            bestQuality = quality;
+          }
+          i++;
         }
-        if (best.isNotEmpty) {
+        if (bestIndex >= 0) {
+          final bestMap = all[bestIndex];
+          final best = (bestMap['url'] ?? '').toString();
+          final headers = bestMap['headers'];
+          final ordered = <Map<String, dynamic>>[];
+          ordered.add(bestMap);
+          var j = 0;
+          for (final item in all) {
+            if (j != bestIndex) ordered.add(item);
+            j++;
+          }
+          final subsOut = <Map<String, dynamic>>[];
           var subtitleUrl = '';
           final rawSubs = media['subtitles'];
           final subs = rawSubs is List ? rawSubs : const [];
           for (final sub in subs) {
             final subUrl = (sub['url'] ?? '').toString();
-            if (subUrl.isNotEmpty) {
-              subtitleUrl = subUrl;
-              break;
-            }
+            if (subUrl.isEmpty) continue;
+            if (subtitleUrl.isEmpty) subtitleUrl = subUrl;
+            final rawLabel = (sub['label'] ?? '').toString();
+            final rawLang = (sub['language'] ?? '').toString();
+            var label = rawLabel.isNotEmpty ? rawLabel : rawLang;
+            if (label.isEmpty) label = 'Default';
+            subsOut.add(<String, dynamic>{
+              'url': subUrl,
+              'label': label,
+              'headers': sub['headers'],
+            });
           }
           return hostJsonEncode(<String, dynamic>{
             'videoUrl': best,
             'subtitleUrl': subtitleUrl,
             'headers': headers,
+            'sources': ordered,
+            'subtitles': subsOut,
           });
         }
       } catch (_) {}

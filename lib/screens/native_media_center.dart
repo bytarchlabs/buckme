@@ -5,14 +5,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'package:video_player/video_player.dart';
 
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
+import 'package:buckme_savings/screens/cloudstream_player.dart';
 
 // ---- CloudStream palette and measurements ----
 
@@ -347,6 +346,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         call: _call,
         initialSaved: _isFavorite(title.url),
         initialStatus: _status[title.url] ?? '',
+        initialResume: _resume[title.url] ?? 0,
         onToggleFavorite: (t) {
           final exists = _favorites.any((e) => e['url'] == t.url);
           setState(() {
@@ -492,6 +492,8 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             key: ValueKey('home-${provider.id}'),
             provider: provider,
             call: _call,
+            showBack: widget.showBack,
+            onBack: () => Navigator.maybePop(context),
             favorites: _favorites,
             resume: _resume,
             status: _status,
@@ -506,6 +508,8 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             key: ValueKey('search-$_searchSeed-${provider.id}'),
             providers: _providers,
             call: _call,
+            showBack: widget.showBack,
+            onBack: () => Navigator.maybePop(context),
             initialQuery: _searchInitial,
             onOpenTitle: (t) => _openTitle(t),
           ),
@@ -513,6 +517,8 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             favorites: _favorites,
             resume: _resume,
             status: _status,
+            showBack: widget.showBack,
+            onBack: () => Navigator.maybePop(context),
             onOpenTitle: (t) => _openTitle(t),
             onRemove: (entry) {
               setState(() {
@@ -523,10 +529,15 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
               _saveLibrary();
             },
           ),
-          const _DownloadsView(),
+          _DownloadsView(
+            showBack: widget.showBack,
+            onBack: () => Navigator.maybePop(context),
+          ),
           _SettingsView(
             provider: provider,
             manifest: widget.manifest,
+            showBack: widget.showBack,
+            onBack: () => Navigator.maybePop(context),
             onPickProvider: _pickProvider,
           ),
         ],
@@ -534,29 +545,10 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     }
     return Scaffold(
       backgroundColor: _grayBg,
-      body: Stack(
-        children: [
-          SafeArea(
-            top: true,
-            bottom: false,
-            child: body,
-          ),
-          if (widget.showBack)
-            Positioned(
-              top: 4,
-              left: 4,
-              child: SafeArea(
-                child: Material(
-                  color: Colors.black54,
-                  shape: const CircleBorder(),
-                  child: IconButton(
-                    icon: const Icon(Icons.arrow_back, color: _white, size: 20),
-                    onPressed: () => Navigator.maybePop(context),
-                  ),
-                ),
-              ),
-            ),
-        ],
+      body: SafeArea(
+        top: true,
+        bottom: false,
+        child: body,
       ),
       bottomNavigationBar: _BottomNav(
         index: _tab,
@@ -613,6 +605,21 @@ class _BottomNav extends StatelessWidget {
 }
 
 // ---- shared pieces ----
+
+class _BackIconButton extends StatelessWidget {
+  const _BackIconButton({required this.onTap, this.color = _text});
+
+  final VoidCallback onTap;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      icon: Icon(Icons.arrow_back, color: color, size: 24),
+      onPressed: onTap,
+    );
+  }
+}
 
 Widget _posterImage(String url) {
   if (url.isEmpty) {
@@ -1192,6 +1199,8 @@ class _HomeView extends StatefulWidget {
     super.key,
     required this.provider,
     required this.call,
+    required this.showBack,
+    required this.onBack,
     required this.favorites,
     required this.resume,
     required this.status,
@@ -1205,6 +1214,8 @@ class _HomeView extends StatefulWidget {
 
   final _ProviderInfo provider;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>) call;
+  final bool showBack;
+  final VoidCallback onBack;
   final List<Map<String, dynamic>> favorites;
   final Map<String, int> resume;
   final Map<String, String> status;
@@ -1387,6 +1398,11 @@ class _HomeViewState extends State<_HomeView> {
                     height: 50,
                     child: Row(
                       children: [
+                        if (widget.showBack)
+                          _BackIconButton(
+                            onTap: widget.onBack,
+                            color: _white,
+                          ),
                         Expanded(
                           child: GestureDetector(
                             behavior: HitTestBehavior.opaque,
@@ -1612,12 +1628,16 @@ class _SearchView extends StatefulWidget {
     super.key,
     required this.providers,
     required this.call,
+    required this.showBack,
+    required this.onBack,
     required this.initialQuery,
     required this.onOpenTitle,
   });
 
   final List<_ProviderInfo> providers;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>) call;
+  final bool showBack;
+  final VoidCallback onBack;
   final String initialQuery;
   final void Function(_MediaTitle) onOpenTitle;
 
@@ -1792,6 +1812,8 @@ class _SearchViewState extends State<_SearchView> {
         children: [
           Row(
             children: [
+              if (widget.showBack)
+                _BackIconButton(onTap: widget.onBack),
               IconButton(
                 icon: const Icon(Icons.mic_none, color: _text, size: 25),
                 onPressed: () {
@@ -1935,6 +1957,8 @@ class _LibraryView extends StatefulWidget {
     required this.favorites,
     required this.resume,
     required this.status,
+    required this.showBack,
+    required this.onBack,
     required this.onOpenTitle,
     required this.onRemove,
   });
@@ -1942,6 +1966,8 @@ class _LibraryView extends StatefulWidget {
   final List<Map<String, dynamic>> favorites;
   final Map<String, int> resume;
   final Map<String, String> status;
+  final bool showBack;
+  final VoidCallback onBack;
   final void Function(_MediaTitle) onOpenTitle;
   final void Function(Map<String, dynamic>) onRemove;
 
@@ -1978,6 +2004,8 @@ class _LibraryViewState extends State<_LibraryView>
         children: [
           Row(
             children: [
+              if (widget.showBack)
+                _BackIconButton(onTap: widget.onBack),
               const Padding(
                 padding: EdgeInsets.only(left: 10),
                 child: Icon(Icons.extension_outlined, color: _text, size: 25),
@@ -2086,7 +2114,10 @@ class _LibraryViewState extends State<_LibraryView>
 // ---- downloads / settings ----
 
 class _DownloadsView extends StatelessWidget {
-  const _DownloadsView();
+  const _DownloadsView({required this.showBack, required this.onBack});
+
+  final bool showBack;
+  final VoidCallback onBack;
 
   @override
   Widget build(BuildContext context) {
@@ -2097,13 +2128,20 @@ class _DownloadsView extends StatelessWidget {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(10),
-            child: const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
               children: [
-                Text('Internal Storage',
-                    style: TextStyle(color: _text, fontSize: 14)),
-                SizedBox(height: 5),
-                _ShimmerBlock(height: 12, width: 180),
+                if (showBack) _BackIconButton(onTap: onBack),
+                const Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Internal Storage',
+                          style: TextStyle(color: _text, fontSize: 14)),
+                      SizedBox(height: 5),
+                      _ShimmerBlock(height: 12, width: 180),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -2137,11 +2175,15 @@ class _SettingsView extends StatelessWidget {
   const _SettingsView({
     required this.provider,
     required this.manifest,
+    required this.showBack,
+    required this.onBack,
     required this.onPickProvider,
   });
 
   final _ProviderInfo provider;
   final ExtensionManifest manifest;
+  final bool showBack;
+  final VoidCallback onBack;
   final VoidCallback onPickProvider;
 
   @override
@@ -2150,9 +2192,15 @@ class _SettingsView extends StatelessWidget {
       color: _grayBg,
       child: ListView(
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(20, 18, 20, 10),
-            child: Text('Settings', style: _titleStyle),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 20, 10),
+            child: Row(
+              children: [
+                if (showBack) _BackIconButton(onTap: onBack),
+                const SizedBox(width: 4),
+                const Expanded(child: Text('Settings', style: _titleStyle)),
+              ],
+            ),
           ),
           _SettingsRow(
             title: 'Provider',
@@ -2229,6 +2277,7 @@ class _NativeTitleScreen extends StatefulWidget {
     required this.call,
     required this.initialSaved,
     required this.initialStatus,
+    this.initialResume = 0,
     required this.onToggleFavorite,
     required this.onStatusChanged,
     required this.onResumeChanged,
@@ -2240,6 +2289,7 @@ class _NativeTitleScreen extends StatefulWidget {
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>) call;
   final bool initialSaved;
   final String initialStatus;
+  final int initialResume;
   final void Function(_MediaTitle) onToggleFavorite;
   final void Function(String url, String status) onStatusChanged;
   final void Function(String url, int seconds) onResumeChanged;
@@ -2301,9 +2351,26 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     }
   }
 
+  Future<Map<String, dynamic>> _requestLinks(_Entry entry) {
+    return widget.call({
+      'op': 'links',
+      'provider': widget.title.providerId,
+      'titleUrl': widget.title.url,
+      'titleName': widget.title.name,
+      'poster': widget.title.posterUrl,
+      'entryName': entry.name,
+      'entryData': entry.data,
+      'entryUrl': entry.url,
+    });
+  }
+
   Future<void> _play(_Entry entry) async {
     if (!mounted) return;
-    showDialog<void>(
+    final entries = _details?.entries ?? <_Entry>[entry];
+    var initialIndex = entries.indexWhere((e) =>
+        e.name == entry.name && e.data == entry.data && e.url == entry.url);
+    if (initialIndex < 0) initialIndex = 0;
+    unawaited(showDialog<void>(
       context: context,
       barrierDismissible: false,
       builder: (_) => Dialog(
@@ -2320,53 +2387,57 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                 child: CircularProgressIndicator(strokeWidth: 2, color: _primary),
               ),
               SizedBox(width: 14),
-              Text('Loading…', style: _bodyStyle),
+              Text('Loading\u2026', style: _bodyStyle),
             ],
           ),
         ),
       ),
-    );
+    ));
     Map<String, dynamic> result = {};
     String? error;
     try {
-      result = await widget.call({
-        'op': 'links',
-        'provider': widget.title.providerId,
-        'titleUrl': widget.title.url,
-        'titleName': widget.title.name,
-        'poster': widget.title.posterUrl,
-        'entryName': entry.name,
-        'entryData': entry.data,
-        'entryUrl': entry.url,
-      });
+      result = await _requestLinks(entry);
     } catch (e) {
       error = e.toString().replaceFirst('Exception: ', '');
     }
     if (!mounted) return;
     Navigator.of(context).pop();
-    final videoUrl = (result['videoUrl'] ?? '').toString();
-    if (videoUrl.isEmpty) {
+    final link = PlayerLink.fromMap(result);
+    if (link.videoUrl.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error ?? (result['error'] ?? 'No playable stream found').toString())),
+        SnackBar(
+            content: Text(
+                error ?? (result['error'] ?? 'No playable stream found').toString())),
       );
       return;
     }
-    final subtitleUrl = (result['subtitleUrl'] ?? '').toString();
-    final rawHeaders = result['headers'];
-    final headers = <String, String>{};
-    if (rawHeaders is Map) {
-      for (final e in rawHeaders.entries) {
-        headers[e.key.toString()] = e.value.toString();
-      }
-    }
+    final episodes = [
+      for (final e in entries)
+        PlayerEpisode(
+          name: e.name,
+          subtitle: e.subtitle,
+          data: e.data,
+          url: e.url,
+        ),
+    ];
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => _NativePlayerScreen(
+      builder: (_) => CloudStreamPlayerScreen(
         title: widget.title.name,
-        videoUrl: videoUrl,
-        subtitleUrl: subtitleUrl,
-        headers: headers,
-        startAt: 0,
-        onProgress: (s) => widget.onResumeChanged(videoUrl, s),
+        link: link,
+        episodes: episodes,
+        initialEpisode: initialIndex,
+        startAt: widget.initialResume,
+        resolveEpisode: (index) async {
+          if (index < 0 || index >= entries.length) return null;
+          final res = await _requestLinks(entries[index]);
+          final resolved = PlayerLink.fromMap(res);
+          if (resolved.videoUrl.isEmpty) {
+            throw Exception(
+                (res['error'] ?? 'No playable stream found').toString());
+          }
+          return resolved;
+        },
+        onProgress: (s) => widget.onResumeChanged(widget.title.url, s),
       ),
     ));
   }
@@ -2662,472 +2733,6 @@ class _EpisodeRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: _grayText, fontSize: 12)),
               ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// ---- player ----
-
-class _NativePlayerScreen extends StatefulWidget {
-  const _NativePlayerScreen({
-    required this.title,
-    required this.videoUrl,
-    required this.subtitleUrl,
-    required this.headers,
-    required this.startAt,
-    required this.onProgress,
-  });
-
-  final String title;
-  final String videoUrl;
-  final String subtitleUrl;
-  final Map<String, String> headers;
-  final int startAt;
-  final void Function(int seconds) onProgress;
-
-  @override
-  State<_NativePlayerScreen> createState() => _NativePlayerScreenState();
-}
-
-class _NativePlayerScreenState extends State<_NativePlayerScreen> {
-  VideoPlayerController? _controller;
-  String? _error;
-  bool _controls = true;
-  bool _locked = false;
-  bool _subsOn = false;
-  double? _seeking;
-  ClosedCaptionFile? _captionFile;
-  double _speed = 1.0;
-  Timer? _hideTimer;
-  Timer? _saveTimer;
-
-  @override
-  void initState() {
-    super.initState();
-    _start();
-  }
-
-  Future<void> _start() async {
-    try {
-      final controller = VideoPlayerController.networkUrl(
-        Uri.parse(widget.videoUrl),
-        httpHeaders: widget.headers,
-      );
-      _controller = controller;
-      await controller.initialize();
-      if (!mounted) {
-        await controller.dispose();
-        return;
-      }
-      if (widget.startAt > 0) {
-        await controller.seekTo(Duration(seconds: widget.startAt));
-      }
-      controller.addListener(_changed);
-      await controller.play();
-      _scheduleHide();
-      _saveTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-        if (!mounted) return;
-        final pos = controller.value.position.inSeconds;
-        if (pos > 0) widget.onProgress(pos);
-      });
-      if (widget.subtitleUrl.isNotEmpty) unawaited(_loadSubtitle());
-      if (mounted) setState(() {});
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
-    }
-  }
-
-  Future<void> _loadSubtitle() async {
-    try {
-      final res = await http.get(Uri.parse(widget.subtitleUrl));
-      if (res.statusCode != 200 || res.bodyBytes.length > 2 * 1024 * 1024) return;
-      final text = utf8.decode(res.bodyBytes, allowMalformed: true);
-      final isVtt = widget.subtitleUrl.toLowerCase().contains('.vtt') ||
-          text.trimLeft().startsWith('WEBVTT');
-      _captionFile = isVtt
-          ? WebVTTCaptionFile(text)
-          : SubRipCaptionFile(text);
-      final c = _controller;
-      if (c != null && mounted) {
-        await c.setClosedCaptionFile(Future<ClosedCaptionFile>.value(_captionFile!));
-        setState(() => _subsOn = true);
-      }
-    } catch (_) {}
-  }
-
-  void _changed() {
-    if (!mounted) return;
-    setState(() {});
-  }
-
-  void _scheduleHide() {
-    _hideTimer?.cancel();
-    _hideTimer = Timer(const Duration(seconds: 4), () {
-      if (!mounted) return;
-      final c = _controller;
-      if (c != null && c.value.isPlaying && !_locked && _seeking == null) {
-        setState(() => _controls = false);
-      }
-    });
-  }
-
-  void _poke() {
-    if (!_controls) {
-      setState(() => _controls = true);
-    }
-    _scheduleHide();
-  }
-
-  Future<void> _togglePlay() async {
-    final c = _controller;
-    if (c == null) return;
-    if (c.value.isPlaying) {
-      await c.pause();
-    } else {
-      await c.play();
-    }
-    _poke();
-  }
-
-  Future<void> _seekRelative(int seconds) async {
-    final c = _controller;
-    if (c == null) return;
-    final total = c.value.duration.inMilliseconds;
-    if (total <= 0) return;
-    final raw = (c.value.position + Duration(seconds: seconds)).inMilliseconds;
-    final targetMs = raw < 0 ? 0 : (raw > total ? total : raw);
-    await c.seekTo(Duration(milliseconds: targetMs));
-    _poke();
-  }
-
-  Future<void> _toggleSubs() async {
-    final c = _controller;
-    if (c == null || _captionFile == null) return;
-    final on = !_subsOn;
-    if (on) {
-      await c.setClosedCaptionFile(Future<ClosedCaptionFile>.value(_captionFile!));
-    } else {
-      await c.setClosedCaptionFile(
-          Future<ClosedCaptionFile>.value(WebVTTCaptionFile('')));
-    }
-    setState(() => _subsOn = on);
-    _poke();
-  }
-
-  void _showSpeedSheet() {
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: _boxItem,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Speed', style: _headerStyle),
-            ),
-            for (final s in const [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0])
-              ListTile(
-                title: Text('${s}x', style: _bodyStyle),
-                trailing: _speed == s
-                    ? const Icon(Icons.check, color: _primary)
-                    : null,
-                onTap: () async {
-                  Navigator.pop(ctx);
-                  await _controller?.setPlaybackSpeed(s);
-                  if (mounted) setState(() => _speed = s);
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    _hideTimer?.cancel();
-    _saveTimer?.cancel();
-    final c = _controller;
-    if (c != null) {
-      final pos = c.value.position.inSeconds;
-      if (pos > 0) widget.onProgress(pos);
-      c.removeListener(_changed);
-      c.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = _controller;
-    final value = c?.value;
-    final duration = value?.duration ?? Duration.zero;
-    final position = value?.position ?? Duration.zero;
-    final sliderMax = duration.inMilliseconds > 0
-        ? duration.inMilliseconds.toDouble()
-        : 1.0;
-    final sliderValue = _seeking ??
-        position.inMilliseconds.toDouble().clamp(0.0, sliderMax).toDouble();
-    return Scaffold(
-      backgroundColor: _black,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          Center(
-            child: _error != null
-                ? _ErrorView(message: _error!)
-                : c == null || !value!.isInitialized
-                    ? const SizedBox(
-                        width: 50,
-                        height: 50,
-                        child: CircularProgressIndicator(color: _white),
-                      )
-                    : GestureDetector(
-                        onTap: () {
-                          if (_locked) return;
-                          if (_controls) {
-                            setState(() => _controls = false);
-                          } else {
-                            _poke();
-                          }
-                        },
-                        onDoubleTap: () => _seekRelative(10),
-                        child: AspectRatio(
-                          aspectRatio:
-                              value.aspectRatio > 0 ? value.aspectRatio : 16 / 9,
-                          child: VideoPlayer(c),
-                        ),
-                      ),
-          ),
-          if (_controls && !_locked) _controlsOverlay(value, sliderValue, sliderMax),
-          if (_locked)
-            Positioned(
-              top: 0,
-              left: 0,
-              child: SafeArea(
-                child: IconButton(
-                  icon: const Icon(Icons.lock, color: _white, size: 26),
-                  onPressed: () => setState(() {
-                    _locked = false;
-                    _controls = true;
-                    _scheduleHide();
-                  }),
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _controlsOverlay(VideoPlayerValue? value, double sliderValue, double sliderMax) {
-    final c = _controller;
-    final position = Duration(milliseconds: (_seeking ?? sliderValue).round());
-    final duration = value?.duration ?? Duration.zero;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        const Positioned(
-          top: 0,
-          left: 0,
-          right: 0,
-          height: 130,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [_darkBar, Color(0x00121212)],
-              ),
-            ),
-          ),
-        ),
-        const Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          height: 190,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [Color(0x00121212), _darkBar],
-              ),
-            ),
-          ),
-        ),
-        SafeArea(
-          child: Column(
-            children: [
-              SizedBox(
-                height: 56,
-                child: Stack(
-                  children: [
-                    Positioned(
-                      left: 4,
-                      top: 0,
-                      child: IconButton(
-                        icon: const Icon(Icons.arrow_back, color: _white, size: 28),
-                        onPressed: () => Navigator.maybePop(context),
-                      ),
-                    ),
-                    Positioned.fill(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 60, vertical: 8),
-                        child: Center(
-                          child: Text(widget.title,
-                              textAlign: TextAlign.center,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                  color: _white,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.bold)),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const Spacer(),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  IconButton(
-                    iconSize: 52,
-                    onPressed: () => _seekRelative(-10),
-                    icon: const Icon(Icons.replay_10, color: _white),
-                  ),
-                  const SizedBox(width: 28),
-                  IconButton(
-                    iconSize: 72,
-                    onPressed: _togglePlay,
-                    icon: Icon(
-                      value?.isPlaying == true
-                          ? Icons.pause_circle_filled
-                          : Icons.play_circle_filled,
-                      color: _white,
-                    ),
-                  ),
-                  const SizedBox(width: 28),
-                  IconButton(
-                    iconSize: 52,
-                    onPressed: () => _seekRelative(10),
-                    icon: const Icon(Icons.forward_10, color: _white),
-                  ),
-                ],
-              ),
-              const Spacer(),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 56,
-                      child: Text(_clock(position.inSeconds.toDouble()),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: _white, fontSize: 14)),
-                    ),
-                    Expanded(
-                      child: Slider(
-                        value: sliderValue.clamp(0.0, sliderMax).toDouble(),
-                        max: sliderMax,
-                        activeColor: _primary,
-                        inactiveColor: const Color(0x66B5B5B5),
-                        onChanged: (v) => setState(() => _seeking = v),
-                        onChangeEnd: (v) async {
-                          final target = Duration(milliseconds: v.round());
-                          setState(() => _seeking = null);
-                          await c?.seekTo(target);
-                          _poke();
-                        },
-                      ),
-                    ),
-                    SizedBox(
-                      width: 56,
-                      child: Text(_clock(duration.inSeconds.toDouble()),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(color: _white, fontSize: 14)),
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(
-                height: 60,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  children: [
-                    _PlayerButton(
-                      icon: Icons.lock_outline,
-                      label: 'Lock',
-                      onTap: () => setState(() {
-                        _locked = true;
-                        _controls = false;
-                      }),
-                    ),
-                    _PlayerButton(
-                      icon: Icons.speed,
-                      label: '${_speed}x',
-                      onTap: _showSpeedSheet,
-                    ),
-                    if (widget.subtitleUrl.isNotEmpty)
-                      _PlayerButton(
-                        icon: Icons.subtitles_outlined,
-                        label: 'Subtitles',
-                        active: _subsOn,
-                        onTap: _toggleSubs,
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 6),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _PlayerButton extends StatelessWidget {
-  const _PlayerButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.active = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      child: SizedBox(
-        width: 72,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: active ? _primary : _white, size: 30),
-            const SizedBox(height: 2),
-            Text(label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                    color: _white, fontSize: 10, fontWeight: FontWeight.bold)),
           ],
         ),
       ),
