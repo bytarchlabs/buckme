@@ -1128,24 +1128,59 @@ class EclipsiaProvider extends Provider {
       ];
     }
     final rows = <MediaRow>[];
-    final shelves = <List<String>>[
-      <String>['Trending', '/trending/all/week'],
-      <String>['Popular Movies', '/movie/popular'],
-      <String>['Popular TV Shows', '/tv/popular'],
-      <String>['Anime', '/discover/tv'],
-      <String>['Top Rated', '/movie/top_rated'],
-    ];
-    for (final shelf in shelves) {
-      final extra = shelf[0] == 'Anime'
-          ? <String, String>{'with_genres': '16'}
-          : const <String, String>{};
-      final row = await _shelf(shelf[0], shelf[1], extra);
-      if (row != null) rows.add(row);
-    }
+    await _addShelf(rows, 'Top Anime', '/discover/tv', <String, String>{
+      'with_genres': '16',
+      'sort_by': 'vote_average.desc',
+      'vote_count.gte': '200',
+    });
+    await _addShelf(rows, 'Airing Now', '/tv/on_the_air');
+    await _addShelf(rows, 'Most Popular', '/tv/popular');
+    await _addShelf(rows, 'Upcoming', '/movie/upcoming');
+    await _addShelf(rows, 'Top Anime Movies', '/discover/movie', <String, String>{
+      'with_genres': '16',
+      'sort_by': 'vote_average.desc',
+      'vote_count.gte': '200',
+    });
+    await _addShelf(rows, 'This Season', '/discover/tv', <String, String>{
+      'first_air_date.gte': _seasonStart(),
+      'first_air_date.lte': _seasonEnd(),
+      'sort_by': 'popularity.desc',
+    });
+    await _addShelf(rows, 'Korean Drama', '/discover/tv', <String, String>{
+      'with_origin_country': 'KR',
+      'sort_by': 'popularity.desc',
+    });
+    await _addShelf(rows, 'Trending', '/trending/all/week');
+    await _addShelf(rows, 'Top Rated', '/movie/top_rated');
     return rows;
   }
 
-  Future<MediaRow?> _shelf(String title, String path,
+  /// The first day of the current TMDB season quarter.
+  static String _seasonStart() {
+    final now = DateTime.now();
+    final month =
+        now.month <= 3 ? 1 : now.month <= 6 ? 4 : now.month <= 9 ? 7 : 10;
+    return '${now.year}-${month.toString().padLeft(2, '0')}-01';
+  }
+
+  /// The last day of the current TMDB season quarter.
+  static String _seasonEnd() {
+    final now = DateTime.now();
+    final month = now.month <= 3
+        ? 4
+        : now.month <= 6
+            ? 7
+            : now.month <= 9
+                ? 10
+                : 1;
+    final year = month == 1 ? now.year + 1 : now.year;
+    final end = DateTime(year, month, 1).subtract(const Duration(days: 1));
+    final paddedMonth = end.month.toString().padLeft(2, '0');
+    final paddedDay = end.day.toString().padLeft(2, '0');
+    return '${end.year}-$paddedMonth-$paddedDay';
+  }
+
+  Future<void> _addShelf(List<MediaRow> rows, String title, String path,
       [Map<String, String> extra = const <String, String>{}]) async {
     final data = await eTmdb(path, extra);
     final items = <MediaTitle>[];
@@ -1153,7 +1188,7 @@ class EclipsiaProvider extends Provider {
       final found = ETmdbTitle.fromItem(raw);
       if (found != null) items.add(_titleOf(found));
     }
-    return items.isEmpty ? null : MediaRow(title: title, items: items);
+    if (items.isNotEmpty) rows.add(MediaRow(title: title, items: items));
   }
 
   @override
