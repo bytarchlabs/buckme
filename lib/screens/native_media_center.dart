@@ -2500,6 +2500,9 @@ class _HomeViewState extends State<_HomeView> {
                   context,
                   title: row.title,
                   items: row.items,
+                  onOpen: widget.onOpenTitle,
+                  onPlay: widget.onPlayTitle,
+                  onMetadata: widget.onMetadata,
                 ),
               ),
               _posterRail([
