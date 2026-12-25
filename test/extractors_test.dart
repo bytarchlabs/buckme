@@ -11,6 +11,7 @@ import 'package:buckme_savings/extractors/dom.dart';
 import 'package:buckme_savings/extractors/extractor_api.dart';
 import 'package:buckme_savings/extractors/extractors.dart';
 import 'package:buckme_savings/extractors/html.dart';
+import 'package:buckme_savings/extractors/js.dart';
 import 'package:buckme_savings/extractors/network.dart';
 
 void main() {
@@ -163,6 +164,29 @@ seg0.ts
       final div = selectFirst(doc, 'div');
       expect(textOf(div), 'outer inner');
       expect(ownTextOf(div), 'outer');
+    });
+  });
+
+  group('js helpers', () {
+    const packed = "eval(function(p,a,c,k,e,d){e=function(c){return c};"
+        "if(!''.replace(/^/,String)){while(c--)d[c]=k[c]||c;"
+        "k=[function(e){return d[e]}];e=function(){return'\\\\w+'};c=1};"
+        "while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+e(c)+'\\\\b','g'),k[c]);"
+        "return p}('0.1.2',10,3,'var|foo|bar'.split('|'),0,{}))";
+
+    test('unpacks a packed script and leaves plain text alone', () {
+      expect(unpackPacker(packed), 'var.foo.bar');
+      expect(getAndUnpack('prefix $packed suffix'), 'prefix var.foo.bar suffix');
+      expect(getAndUnpack('var plain = 1;'), 'var plain = 1;');
+      expect(getPacked(packed), isNotNull);
+      expect(getPacked('var plain = 1;'), isNull);
+      expect(unpackPacker('var plain = 1;'), isNull);
+    });
+
+    test('decodes higher radix tokens', () {
+      const base62 = "eval(function(p,a,c,k,e,r){return p}"
+          "('a.b',62,12,'0|1|2|3|4|5|6|7|8|9|ten|eleven'.split('|'),0,{}))";
+      expect(unpackPacker(base62), 'ten.eleven');
     });
   });
 
