@@ -5,6 +5,12 @@
 // The JavaScript-only fallbacks (WebView interception) are not here: the app
 // has no JavaScript engine. Everything the page serves as HTML, JSON or a
 // packed script is handled.
+//
+// Five CloudStream extractors are not ported because they need machinery
+// this app does not have: Streamplay and Vinovo (captcha solving), WatchSB
+// (a WebView interceptor), Userload (JavaScript evaluation; its obfuscation
+// strings were already lost in the CloudStream source) and YouTube
+// (NewPipeExtractor, a JVM library).
 
 import 'dart:convert';
 import 'dart:math';
@@ -726,8 +732,9 @@ class VidHideProExtractor extends ExtractorApi {
 
   String _embedUrl(String url) {
     if (url.contains('/d/')) return url.replaceFirst('/d/', '/v/');
-    if (url.contains('/download/'))
+    if (url.contains('/download/')) {
       return url.replaceFirst('/download/', '/v/');
+    }
     if (url.contains('/file/')) return url.replaceFirst('/file/', '/v/');
     return url.replaceFirst('/f/', '/v/');
   }
@@ -1409,7 +1416,7 @@ class HexloadExtractor extends ExtractorApi {
     if (data == null) return const [];
     final fields = <String, String>{};
     for (final match in RegExp(
-      '(\\w+):\\s*[\'\"](\\w+)[\'"]',
+      '(\\w+):\\s*[\'"](\\w+)[\'"]',
     ).allMatches(data)) {
       fields[match.group(1)!] = match.group(2)!;
     }
@@ -3026,7 +3033,7 @@ class ContentXExtractor extends ExtractorApi {
       );
     }
 
-    await addSource(sourceId, this.name);
+    await addSource(sourceId, name);
     final dublaj = group1(page, ',"([^",]+)","Türkçe"');
     if (dublaj != null) {
       await addSource(dublaj, '$name Türkçe Dublaj');
@@ -3896,7 +3903,7 @@ class VkExtractor extends ExtractorApi {
 
   @override
   Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
-    final userAgent =
+    const userAgent =
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:144.0) '
         'Gecko/20100101 Firefox/144.0';
     final headers = <String, String>{

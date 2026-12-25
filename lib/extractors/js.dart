@@ -159,7 +159,7 @@ class _JsStringParser {
     if (_isDigit(ch)) return parseNumber();
     if (ch == '-') {
       pos++;
-      return '-' + parseNumber();
+      return '-${parseNumber()}';
     }
     throw const FormatException('unsupported token');
   }
