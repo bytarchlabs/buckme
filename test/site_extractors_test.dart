@@ -772,6 +772,239 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
       );
     });
   });
+  group('batch 4 extractors', () {
+    test('Linkbox resolves the share token to its resolutions', () async {
+      final pages = <String, String>{
+        'https://www.linkbox.to/api/file/share_out_list/?sortField=utime&sortAsc=0&pageNo=1&pageSize=50&shareToken=TOK':
+            '{"data":{"itemId":"42"}}',
+        'https://www.linkbox.to/api/file/detail?itemId=42':
+            '{"data":{"itemInfo":{"resolutionList":['
+            '{"url":"https://cdn.test/720.mp4","resolution":"720p"},'
+            '{"url":"https://cdn.test/1080.mp4","resolution":"1080p"}]}}}',
+      };
+      final ex = LinkboxExtractor(
+        fetch: (request) async =>
+            ExtractorResponse.ok(pages[request.url] ?? '', url: request.url),
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://www.linkbox.to/f/TOK');
+      expect(links.map((l) => l.quality).toList(), [720, 1080]);
+      expect(links.first.referer, 'https://www.linkbox.to/f/TOK');
+    });
+
+    test('MailRu reads the renditions with the video key cookie', () async {
+      final ex = MailRuExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://my.mail.ru/+/video/meta/abc');
+          return ExtractorResponse(
+            url: request.url,
+            statusCode: 200,
+            body:
+                '{"provider":"mailru","videos":['
+                '{"url":"//cdn.test/360.mp4","key":"360p"},'
+                '{"url":"https://cdn.test/720.mp4","key":"720p"}]}',
+            cookies: {'video_key': 'KEY'},
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://my.mail.ru/video/embed/abc');
+      expect(links.map((l) => l.url).toList(), [
+        'https://cdn.test/360.mp4',
+        'https://cdn.test/720.mp4',
+      ]);
+      expect(links.map((l) => l.quality).toList(), [360, 720]);
+      expect(links.first.headers, {'Cookie': 'video_key=KEY'});
+      expect(links.first.isM3u8, isTrue);
+    });
+
+    test('Maxstream unpacks and splits the HLS source', () async {
+      const payload = 'src:"https://cdn.test/max/master.m3u8",type:"hls"';
+      final pages = <String, String>{
+        'https://maxstream.video/e/abc':
+            "<script>cript\">eval(function(p,a,c,k,e,d){return p}"
+            "('0',10,1,'$payload'.split('|'),0,{})</script>",
+        'https://cdn.test/max/master.m3u8':
+            '#EXTM3U\n'
+            '#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720/index.m3u8\n',
+      };
+      final ex = MaxstreamExtractor(
+        fetch: (request) async =>
+            ExtractorResponse.ok(pages[request.url] ?? '', url: request.url),
+      );
+      final links = await ex.getUrl('https://maxstream.video/e/abc');
+      expect(links.single.quality, 720);
+      expect(links.single.url, 'https://cdn.test/max/720/index.m3u8');
+    });
+
+    test(
+      'Moviehab follows the source redirect and reads the subtitle',
+      () async {
+        final pages = <String, String>{
+          'https://play.moviehab.com/e/abc':
+              '<video id="player"><source src="stream/abc.m3u8">'
+              '<track label="English"></video>'
+              '<script>var t = f("src", "https://cdn.test/en.vtt");</script>',
+          'https://play.moviehab.com/stream/abc.m3u8':
+              '#EXTM3U\n'
+              '#EXT-X-STREAM-INF:RESOLUTION=640x360\n360/index.m3u8\n',
+        };
+        final ex = MoviehabExtractor(
+          fetch: (request) async =>
+              ExtractorResponse.ok(pages[request.url] ?? '', url: request.url),
+        );
+        final result = await ex.extract('https://play.moviehab.com/e/abc');
+        expect(result.links.single.quality, 360);
+        expect(
+          result.subtitles.single.url,
+          'https://play.moviehab.com/https://cdn.test/en.vtt',
+        );
+        expect(result.subtitles.single.label, 'English');
+      },
+    );
+
+    test('Mp4Upload reads the player source and height', () async {
+      final ex = Mp4UploadExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://www.mp4upload.com/embed-abc123.html');
+          return ExtractorResponse.ok(
+            '<script>jwplayer("v").setup({ height=720 '
+            'player.src("https://cdn.test/mp4.mp4"); })</script>',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://www.mp4upload.com/abc123');
+      expect(links.single.url, 'https://cdn.test/mp4.mp4');
+      expect(links.single.quality, 720);
+    });
+
+    test('Mvidoo decodes the reversed hex array', () async {
+      const first = 'var player = { source src="htt';
+      const second = 'ps://cdn.test/mv.mp4" };';
+      String hex(String value) => value.codeUnits
+          .map((c) => c.toRadixString(16).padLeft(2, '0'))
+          .join();
+      final page = '{var x = ["\\x${hex(second)}", "\\x${hex(first)}"]}';
+      final ex = MvidooExtractor(
+        fetch: (request) async => ExtractorResponse.ok(page, url: request.url),
+      );
+      final links = await ex.getUrl('https://mvidoo.com/e/abc');
+      expect(links.single.url, 'https://cdn.test/mv.mp4');
+      expect(links.single.referer, 'https://mvidoo.com/');
+    });
+
+    test('Odnoklassniki unescapes and reads the videos', () async {
+      final ex = OdnoklassnikiExtractor(
+        fetch: (request) async {
+          expect(request.url, 'https://odnoklassniki.ru/videoembed/123');
+          return ExtractorResponse.ok(
+            'var x = {\\u0022videos\\u0022:[{"name":"HD",'
+            '"url":"//cdn.test/ok.mp4"},{"name":"LOW",'
+            '"url":"https://cdn.test/low.mp4"}]};',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl('https://odnoklassniki.ru/video/123');
+      expect(links.map((l) => l.url).toList(), [
+        'https://cdn.test/ok.mp4',
+        'https://cdn.test/low.mp4',
+      ]);
+      expect(links.map((l) => l.quality).toList(), [720, 360]);
+      expect(links.first.referer, 'https://odnoklassniki.ru/');
+      expect(links.first.headers['Origin'], 'https://odnoklassniki.ru');
+    });
+
+    test('PeaceMakerst posts the hash and takes the last source', () async {
+      final ex = PeaceMakerstExtractor(
+        fetch: (request) async {
+          expect(
+            request.url,
+            'https://peacemakerst.com/video/HASH?do=getVideo',
+          );
+          expect(request.method, 'POST');
+          expect(request.body, 'hash=HASH&r=https%3A%2F%2Fref.test%2F&s=');
+          expect(request.headers['X-Requested-With'], 'XMLHttpRequest');
+          return ExtractorResponse.ok(
+            '{"videoSources":[{"file":"https://cdn.test/p1.mp4"},'
+            '{"file":"https://cdn.test/p2.mp4"}]}',
+            url: request.url,
+          );
+        },
+        decode: (source) => jsonDecode(source),
+      );
+      final links = await ex.getUrl(
+        'https://peacemakerst.com/video/HASH',
+        referer: 'https://ref.test/',
+      );
+      expect(links.single.url, 'https://cdn.test/p2.mp4');
+      expect(links.single.referer, 'https://ref.test/');
+    });
+
+    test('Voxzer finds the HLS URL in the list page', () async {
+      final ex = PlayerVoxzerExtractor(
+        fetch: (request) async {
+          if (request.url == 'https://player.voxzer.org/list/xyz') {
+            return ExtractorResponse(
+              url: request.url,
+              statusCode: 200,
+              body: 'var stream = "https://cdn.test/vox.m3u8";',
+              headers: {'x-test': 'yes'},
+            );
+          }
+          if (request.url == 'https://player.voxzer.org/view/xyz') {
+            return ExtractorResponse.ok('', url: request.url);
+          }
+          return ExtractorResponse.ok(
+            '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720/index.m3u8\n',
+            url: request.url,
+          );
+        },
+      );
+      final links = await ex.getUrl('https://player.voxzer.org/view/xyz');
+      expect(links.single.url, 'https://cdn.test/720/index.m3u8');
+      expect(links.single.quality, 720);
+    });
+
+    test('the registry routes batch 4 hosts', () {
+      expect(
+        extractorFor('https://www.linkbox.to/f/x'),
+        isA<LinkboxExtractor>(),
+      );
+      expect(
+        extractorFor('https://my.mail.ru/video/embed/x'),
+        isA<MailRuExtractor>(),
+      );
+      expect(
+        extractorFor('https://maxstream.video/e/x'),
+        isA<MaxstreamExtractor>(),
+      );
+      expect(
+        extractorFor('https://play.moviehab.asia/e/x'),
+        isA<MoviehabExtractor>(),
+      );
+      expect(
+        extractorFor('https://www.mp4upload.com/x'),
+        isA<Mp4UploadExtractor>(),
+      );
+      expect(extractorFor('https://mvidoo.com/e/x'), isA<MvidooExtractor>());
+      expect(extractorFor('https://mvidoo.com/e/x'), isA<MvidooExtractor>());
+      expect(
+        extractorFor('https://ok.ru/video/x'),
+        isA<OdnoklassnikiExtractor>(),
+      );
+      expect(
+        extractorFor('https://hdstreamable.com/video/x'),
+        isA<PeaceMakerstExtractor>(),
+      );
+      expect(
+        extractorFor('https://player.voxzer.org/view/x'),
+        isA<PlayerVoxzerExtractor>(),
+      );
+    });
+  });
 }
 
 /// The inverse of Voe's decoder, to build a fixture payload.

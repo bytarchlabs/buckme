@@ -1464,6 +1464,365 @@ class JeniusplayExtractor extends ExtractorApi {
   }
 }
 
+/// Linkbox: two JSON APIs turn a share token into the file's resolutions.
+class LinkboxExtractor extends ExtractorApi {
+  LinkboxExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Linkbox';
+  @override
+  String get mainUrl => 'https://www.linkbox.to';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final token = group1(url, r'(?:/f/|/file/|\?id=)(\w+)');
+    if (token == null) return const [];
+    final list = _tryDecode(
+      await fetchText(
+        '$mainUrl/api/file/share_out_list/'
+        '?sortField=utime&sortAsc=0&pageNo=1&pageSize=50&shareToken=$token',
+      ),
+    );
+    final id = _textAt(list, ['data', 'itemId']);
+    if (id.isEmpty) return const [];
+    final detail = _tryDecode(
+      await fetchText('$mainUrl/api/file/detail?itemId=$id', referer: url),
+    );
+    final resolutions = _at(detail, ['data', 'itemInfo', 'resolutionList']);
+    if (resolutions is! List) return const [];
+    final links = <ExtractorLink>[];
+    for (final link in resolutions) {
+      final linkUrl = _textAt(link, ['url']);
+      if (linkUrl.isEmpty) continue;
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: name,
+          url: linkUrl,
+          quality: qualityFromName(_textAt(link, ['resolution'])),
+          referer: url,
+        ),
+      );
+    }
+    return links;
+  }
+}
+
+/// MailRu: the video metadata lists every rendition; the video key cookie is
+/// required to play them.
+class MailRuExtractor extends ExtractorApi {
+  MailRuExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'MailRu';
+  @override
+  String get mainUrl => 'https://my.mail.ru';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final vidId = url.split('video/embed/').last.trim();
+    final response = await send('$mainUrl/+/video/meta/$vidId', referer: url);
+    final videoKey = response.cookies['video_key'] ?? '';
+    final data = _tryDecode(response.body);
+    final videos = _at(data, ['videos']);
+    if (videos is! List) return const [];
+    final links = <ExtractorLink>[];
+    for (final video in videos) {
+      var videoUrl = _textAt(video, ['url']);
+      if (videoUrl.isEmpty) continue;
+      if (videoUrl.startsWith('//')) videoUrl = 'https:$videoUrl';
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: name,
+          url: videoUrl,
+          quality: qualityFromName(_textAt(video, ['key'])),
+          referer: url,
+          headers: {'Cookie': 'video_key=$videoKey'},
+          isM3u8: true,
+        ),
+      );
+    }
+    return links;
+  }
+}
+
+/// Maxstream: a packed script holds the HLS source.
+class MaxstreamExtractor extends ExtractorApi {
+  MaxstreamExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Maxstream';
+  @override
+  String get mainUrl => 'https://maxstream.video';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url);
+    final packed = group1(page, 'cript">eval((.|\\n)*?)</script>');
+    if (packed == null) return const [];
+    final unpacked = unpackPacker('eval$packed');
+    if (unpacked == null) return const [];
+    final extracted = group1(unpacked, 'src:"((.|\\n)*?)",type');
+    if (extracted == null || extracted.isEmpty) return const [];
+    return resolveM3u8(
+      extracted,
+      name: name,
+      referer: url,
+      headers: {'referer': url},
+    );
+  }
+}
+
+/// Moviehab: the player's source redirects to the HLS stream.
+class MoviehabExtractor extends ExtractorApi {
+  MoviehabExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Moviehab';
+  @override
+  String get mainUrl => 'https://play.moviehab.com';
+  @override
+  List<String> get aliases => const ['https://play.moviehab.asia'];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url);
+    final doc = parseHtml(page);
+    final player = selectFirst(doc, 'video#player');
+    if (player == null) return const [];
+    final src = attrOfNode(selectFirst(player, 'source'), 'src') ?? '';
+    if (src.isEmpty) return const [];
+    final link = (await send('$mainUrl/$src', referer: url)).url;
+    final links = await resolveM3u8(link, name: name, referer: url);
+    final sub = group1(page, 'src["|\'],\\s["|\'](\\S+)["|\']\\)');
+    if (sub != null && sub.isNotEmpty) {
+      final label = attrOfNode(selectFirst(player, 'track'), 'label') ?? '';
+      addSubtitle(
+        ExtractorSubtitle(url: '$mainUrl/$sub', label: label, language: label),
+      );
+    }
+    return links;
+  }
+}
+
+/// Mp4Upload: the unpacked player script holds the file and its height.
+class Mp4UploadExtractor extends ExtractorApi {
+  Mp4UploadExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Mp4Upload';
+  @override
+  String get mainUrl => 'https://www.mp4upload.com';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final id = group1(url, r'mp4upload\.com/(embed-|)([A-Za-z0-9]*)', group: 2);
+    final realUrl = id == null ? url : '$mainUrl/embed-$id.html';
+    final response = await fetchText(realUrl);
+    final unpacked = getAndUnpack(response);
+    final lower = unpacked.toLowerCase();
+    final quality = lower.contains(' height=')
+        ? int.tryParse(lower.split(' height=').last.split(' ').first)
+        : null;
+    var link = group1(unpacked, r'player\.src\("(.*?)"');
+    link ??= group1(unpacked, r'player\.src\([\w\W]*src: "(.*?)"');
+    if (link == null || link.isEmpty) return const [];
+    return [
+      ExtractorLink(
+        source: name,
+        name: name,
+        url: link,
+        quality: quality,
+        referer: url,
+      ),
+    ];
+  }
+}
+
+/// Mvidoo: a hex-encoded array is reversed and joined into the player HTML.
+class MvidooExtractor extends ExtractorApi {
+  MvidooExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Mvidoo';
+  @override
+  String get mainUrl => 'https://mvidoo.com';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final page = await fetchText(url, referer: referer);
+    final raw = group1(page, r'\{var\s*[^\s]+\s*=\s*(\[[^\]]+])');
+    if (raw == null) return const [];
+    final data = raw
+        .substring(1, raw.length - 1)
+        .replaceAll('"', '')
+        .replaceAll(r'\x', '')
+        .split(',')
+        .map((part) {
+          try {
+            return utf8.decode(hexToBytes(part));
+          } catch (_) {
+            return '';
+          }
+        })
+        .toList()
+        .reversed
+        .join();
+    final link = group1(data, 'source\\s*src="([^"]+)');
+    if (link == null || link.isEmpty) return const [];
+    return [
+      ExtractorLink(
+        source: name,
+        name: name,
+        url: link,
+        referer: '$mainUrl/',
+        headers: const {'Range': 'bytes=0-'},
+      ),
+    ];
+  }
+}
+
+/// Odnoklassniki / OK.ru: the embed page lists the videos as JSON.
+class OdnoklassnikiExtractor extends ExtractorApi {
+  OdnoklassnikiExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Odnoklassniki';
+  @override
+  String get mainUrl => 'https://odnoklassniki.ru';
+  @override
+  List<String> get aliases => const ['https://ok.ru', 'https://m.ok.ru'];
+
+  static const Map<String, String> _headers = {
+    'Accept': '*/*',
+    'Connection': 'keep-alive',
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Mode': 'cors',
+    'Sec-Fetch-Site': 'cross-site',
+  };
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final embedUrl = url.replaceFirst('/video/', '/videoembed/');
+    var page = await fetchText(
+      embedUrl,
+      headers: {..._headers, 'Origin': mainUrl},
+    );
+    page = page
+        .replaceAll(r'\&quot;', '"')
+        .replaceAll(r'\\', r'\')
+        .replaceAllMapped(
+          RegExp(r'\\u([0-9A-Fa-f]{4})'),
+          (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)),
+        );
+    final videosStr = group1(page, r'"videos":(\[[^\]]*])');
+    if (videosStr == null) return const [];
+    final videos = _tryDecode(videosStr);
+    if (videos is! List) return const [];
+    final links = <ExtractorLink>[];
+    for (final video in videos) {
+      var videoUrl = _textAt(video, ['url']);
+      if (videoUrl.isEmpty) continue;
+      if (videoUrl.startsWith('//')) videoUrl = 'https:$videoUrl';
+      final quality = _textAt(video, ['name'])
+          .toUpperCase()
+          .replaceAll('MOBILE', '144p')
+          .replaceAll('LOWEST', '240p')
+          .replaceAll('LOW', '360p')
+          .replaceAll('SD', '480p')
+          .replaceAll('HD', '720p')
+          .replaceAll('FULL', '1080p')
+          .replaceAll('QUAD', '1440p')
+          .replaceAll('ULTRA', '4k');
+      links.add(
+        ExtractorLink(
+          source: name,
+          name: name,
+          url: videoUrl,
+          quality: qualityFromName(quality),
+          referer: '$mainUrl/',
+          headers: {..._headers, 'Origin': mainUrl},
+        ),
+      );
+    }
+    return links;
+  }
+}
+
+/// PeaceMakerst / HDStreamAble: a hashed POST returns the player sources.
+class PeaceMakerstExtractor extends ExtractorApi {
+  PeaceMakerstExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'PeaceMakerst';
+  @override
+  String get mainUrl => 'https://peacemakerst.com';
+  @override
+  List<String> get aliases => const ['https://hdstreamable.com'];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final extRef = referer ?? '';
+    final response = await postForm(
+      '$url?do=getVideo',
+      {'hash': url.split('video/').last, 'r': extRef, 's': ''},
+      referer: extRef,
+      headers: const {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    );
+    String? m3uLink;
+    if (response.body.contains(r'teve2.com.tr\/embed\/')) {
+      final id = response.body
+          .split(r'teve2.com.tr\/embed\/')
+          .last
+          .split('"')
+          .first;
+      final teve2 = _tryDecode(
+        await fetchText(
+          'https://www.teve2.com.tr/action/media/$id',
+          referer: 'https://www.teve2.com.tr/embed/$id',
+        ),
+      );
+      m3uLink =
+          '${_textAt(teve2, ['Media', 'Link', 'ServiceUrl'])}//'
+          '${_textAt(teve2, ['Media', 'Link', 'SecurePath'])}';
+    } else {
+      final sources = _at(_tryDecode(response.body), ['videoSources']);
+      if (sources is List && sources.isNotEmpty) {
+        m3uLink = _textAt(sources.last, ['file']);
+      }
+    }
+    if (m3uLink == null || m3uLink.isEmpty) return const [];
+    return [
+      ExtractorLink(source: name, name: name, url: m3uLink, referer: extRef),
+    ];
+  }
+}
+
+/// Voxzer: the list page holds an HLS URL.
+class PlayerVoxzerExtractor extends ExtractorApi {
+  PlayerVoxzerExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'Voxzer';
+  @override
+  String get mainUrl => 'https://player.voxzer.org';
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final listUrl = url.replaceFirst('/view/', '/list/');
+    final page = await fetchText(listUrl, referer: url);
+    final match = RegExp(r'(https?:)?//.*\.m3u8').firstMatch(page);
+    final listM3 = match?.group(0);
+    if (listM3 == null || !listM3.contains('m3u8')) return const [];
+    final headers = (await send(url)).headers;
+    return resolveM3u8(listM3, name: name, referer: url, headers: headers);
+  }
+}
+
 /// Whether [script] looks like a jwplayer setup the parser can read.
 bool _canParseJwScript(String script) =>
     script.contains('sources:') ||
@@ -1574,4 +1933,22 @@ final List<SiteExtractorBuilder> siteExtractors = [
       HexloadExtractor(fetch: fetch, decode: decode),
   ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
       JeniusplayExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      LinkboxExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      MailRuExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      MaxstreamExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      MoviehabExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      Mp4UploadExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      MvidooExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      OdnoklassnikiExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      PeaceMakerstExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      PlayerVoxzerExtractor(fetch: fetch, decode: decode),
 ];
