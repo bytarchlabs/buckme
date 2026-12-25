@@ -13,6 +13,7 @@ import 'package:buckme_savings/services/no_spend_service.dart';
 import 'package:buckme_savings/services/proximity_alert_service.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/feed.dart';
+import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/services/notification_service.dart';
 import 'package:buckme_savings/screens/splash_screen.dart';
 import 'package:buckme_savings/screens/onboarding_screen.dart';
@@ -261,10 +262,21 @@ class BuckMeApp extends StatelessWidget {
             break;
           }
           case '/extension': {
-            final id = settings.arguments is String
-                ? settings.arguments as String
-                : query['id'] ?? '';
-            page = ExtensionScreen(extensionId: id);
+            final arg = settings.arguments;
+            var id = query['id'] ?? '';
+            MediaOpenRequest? media;
+            if (arg is String) {
+              id = arg;
+            } else if (arg is Map) {
+              id = (arg['id'] ?? id).toString();
+              final rawMedia = arg['media'];
+              if (rawMedia is MediaOpenRequest) {
+                media = rawMedia;
+              } else if (rawMedia is Map) {
+                media = MediaOpenRequest.fromMap(rawMedia);
+              }
+            }
+            page = ExtensionScreen(extensionId: id, media: media);
             break;
           }
           case '/offline-packs':

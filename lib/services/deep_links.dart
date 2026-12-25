@@ -7,6 +7,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'package:buckme_savings/extensions/registry.dart';
+import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/models/post.dart';
 import 'package:buckme_savings/models/social.dart';
 import 'package:buckme_savings/screens/marketplace_screen.dart';
@@ -14,7 +15,7 @@ import 'package:buckme_savings/services/feed_service.dart';
 import 'package:buckme_savings/services/friend_service.dart';
 
 /// The scheme every in-app link uses (`buckme://add`, `buckme://post`,
-/// `buckme://story`, `buckme://extension`).
+/// `buckme://story`, `buckme://extension`, `buckme://media`).
 const String buckmeLinkScheme = 'buckme';
 
 /// Opens a buckme:// link on [navigator].
@@ -70,6 +71,18 @@ bool openBuckmeLink(
             repo: parsed.repo,
             extensionId: parsed.extensionId,
           ));
+      return true;
+    case 'media':
+      // buckme://media?extension=id&provider=id&url=...
+      final request = MediaOpenRequest.fromUri(uri);
+      if (request == null || !request.isValid) {
+        onUnavailable?.call('That media link is not valid');
+        return false;
+      }
+      navigator.pushNamed('/extension', arguments: {
+        'id': request.extensionId,
+        'media': request,
+      });
       return true;
   }
   return false;

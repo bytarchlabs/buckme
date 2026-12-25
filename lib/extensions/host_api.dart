@@ -20,7 +20,6 @@ import 'package:flutter/material.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
-import 'package:url_launcher/url_launcher.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -31,6 +30,7 @@ import 'package:buckme_savings/extractors/html.dart' as extractor_html;
 import 'package:buckme_savings/extractors/js.dart' as extractor_js;
 import 'package:buckme_savings/extractors/network.dart';
 import 'package:buckme_savings/extractors/subtitles.dart' as extractor_subtitles;
+import 'package:buckme_savings/services/deep_links.dart';
 import 'package:buckme_savings/services/navigator_key.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/extras.dart';
@@ -1056,17 +1056,16 @@ class ExtensionHostApi {
         borderRadius: BorderRadius.circular(radius), child: image);
   }
 
-  /// Opens an http(s) link outside the app (the browser). Only with the
-  /// `navigation` permission. Returns whether the link opened.
+  /// Opens a `buckme://` deep link inside the app. Only with the
+  /// `navigation` permission. Returns false for other schemes (nothing is
+  /// ever handed to a browser or another app).
   Future<bool> openUrl(String url) async {
     grants.require(ExtensionPermission.navigation);
     final uri = Uri.tryParse(url.trim());
-    if (uri == null ||
-        (uri.scheme != 'https' && uri.scheme != 'http') ||
-        uri.host.isEmpty) {
-      throw ArgumentError('url must be http(s)');
-    }
-    return launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (uri == null || uri.scheme != buckmeLinkScheme) return false;
+    final nav = appNavigatorKey.currentState;
+    if (nav == null) return false;
+    return openBuckmeLink(nav, uri);
   }
 
   // ---- media playback ----

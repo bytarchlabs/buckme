@@ -5,10 +5,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'package:buckme_savings/extensions/manifest.dart';
+import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
 import 'package:buckme_savings/screens/cloudstream_player.dart';
@@ -175,19 +176,16 @@ class _ProviderInfo {
     required this.id,
     required this.name,
     required this.description,
-    required this.siteUrl,
   });
 
   final String id;
   final String name;
   final String description;
-  final String siteUrl;
 
   factory _ProviderInfo.fromMap(Map<String, dynamic> m) => _ProviderInfo(
         id: (m['id'] ?? '').toString(),
         name: (m['name'] ?? '').toString(),
         description: (m['description'] ?? '').toString(),
-        siteUrl: (m['siteUrl'] ?? '').toString(),
       );
 }
 
@@ -203,6 +201,7 @@ class NativeMediaCenterScreen extends StatefulWidget {
     required this.grants,
     this.showBack = false,
     this.callOverride,
+    this.initialRequest,
   });
 
   final ExtensionManifest manifest;
@@ -210,6 +209,7 @@ class NativeMediaCenterScreen extends StatefulWidget {
   final ExtensionGrants grants;
   final bool showBack;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)? callOverride;
+  final MediaOpenRequest? initialRequest;
 
   @override
   State<NativeMediaCenterScreen> createState() => _NativeMediaCenterScreenState();
@@ -221,6 +221,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   int _tab = 0;
   bool _loadingProviders = true;
   String? _providerError;
+  bool _initialRequestHandled = false;
 
   // Library, persisted under the extension's own key.
   final List<Map<String, dynamic>> _favorites = [];
@@ -322,6 +323,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         _provider = 0;
         _loadingProviders = false;
       });
+      _maybeOpenInitialRequest();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -342,6 +344,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => _NativeTitleScreen(
         title: title,
+        extensionId: widget.manifest.id,
         call: _call,
         initialSaved: _isFavorite(title.url),
         initialStatus: _status[title.url] ?? '',
@@ -370,6 +373,36 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
 
   int _searchSeed = 0;
   String _searchInitial = '';
+
+  void _maybeOpenInitialRequest() {
+    final request = widget.initialRequest;
+    if (_initialRequestHandled || request == null || _providers.isEmpty) {
+      return;
+    }
+    _initialRequestHandled = true;
+    var index = 0;
+    for (var i = 0; i < _providers.length; i++) {
+      if (_providers[i].id == request.providerId) {
+        index = i;
+        break;
+      }
+    }
+    final provider = _providers[index];
+    if (index != _provider) setState(() => _provider = index);
+    final title = _MediaTitle(
+      name: request.name.isEmpty ? request.url : request.name,
+      url: request.url,
+      providerId: provider.id,
+      providerName: provider.name,
+      posterUrl: request.poster,
+      type: request.type,
+      score: request.score,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _openTitle(title, autoPlay: request.play);
+    });
+  }
 
   bool _isFavorite(String url) => _favorites.any((e) => e['url'] == url);
 
@@ -1160,6 +1193,7 @@ class _MetadataSheet extends StatefulWidget {
   });
 
   final _MediaTitle title;
+  final String extensionId;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>) call;
   final bool initialFavorite;
   final String initialStatus;
@@ -1855,14 +1889,12 @@ class _DarkButton extends StatelessWidget {
     required this.label,
     this.icon,
     this.onPressed,
-    this.width,
     this.expand = false,
   });
 
   final String label;
   final IconData? icon;
   final VoidCallback? onPressed;
-  final double? width;
   final bool expand;
 
   @override
@@ -1885,7 +1917,6 @@ class _DarkButton extends StatelessWidget {
         ),
       ),
     );
-    if (width != null) return SizedBox(width: width, child: button);
     if (expand) return SizedBox(width: double.infinity, child: button);
     return button;
   }
@@ -1895,12 +1926,10 @@ class _ErrorView extends StatelessWidget {
   const _ErrorView({
     required this.message,
     this.onRetry,
-    this.onOpenBrowser,
   });
 
   final String message;
   final VoidCallback? onRetry;
-  final VoidCallback? onOpenBrowser;
 
   @override
   Widget build(BuildContext context) {
@@ -1915,15 +1944,6 @@ class _ErrorView extends StatelessWidget {
                 label: 'Retry connection.',
                 icon: Icons.autorenew,
                 onPressed: onRetry,
-              ),
-              const SizedBox(height: 10),
-            ],
-            if (onOpenBrowser != null) ...[
-              _DarkButton(
-                label: 'Open In Browser',
-                icon: Icons.public,
-                onPressed: onOpenBrowser,
-                width: 220,
               ),
               const SizedBox(height: 10),
             ],
@@ -2160,10 +2180,6 @@ class _HomeViewState extends State<_HomeView> {
         child: _ErrorView(
           message: _error!,
           onRetry: _load,
-          onOpenBrowser: widget.provider.siteUrl.isEmpty
-              ? null
-              : () => launchUrl(Uri.parse(widget.provider.siteUrl),
-                  mode: LaunchMode.externalApplication),
         ),
       );
     }
@@ -3302,6 +3318,7 @@ class _SettingsRow extends StatelessWidget {
 class _NativeTitleScreen extends StatefulWidget {
   const _NativeTitleScreen({
     required this.title,
+    required this.extensionId,
     required this.call,
     required this.initialSaved,
     required this.initialStatus,
@@ -3506,18 +3523,22 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                     ),
                     IconButton(
                       icon: const Icon(Icons.share_outlined, color: _text, size: 22),
-                      onPressed: () {
+                      onPressed: () async {
+                        final link = MediaOpenRequest(
+                          extensionId: widget.extensionId,
+                          providerId: t.providerId,
+                          url: t.url,
+                          name: t.name,
+                          poster: t.posterUrl,
+                          type: t.type,
+                          score: t.score,
+                        ).toLink();
+                        await Clipboard.setData(ClipboardData(text: link));
+                        if (!mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(t.url)),
+                          const SnackBar(content: Text('Link copied')),
                         );
                       },
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.public, color: _text, size: 23),
-                      onPressed: t.url.isEmpty
-                          ? null
-                          : () => launchUrl(Uri.parse(t.url),
-                              mode: LaunchMode.externalApplication),
                     ),
                     IconButton(
                       icon: const Icon(Icons.search, color: _text, size: 23),
@@ -3564,10 +3585,6 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
         child: _ErrorView(
           message: _error!,
           onRetry: _load,
-          onOpenBrowser: t.url.isEmpty
-              ? null
-              : () => launchUrl(Uri.parse(t.url),
-                  mode: LaunchMode.externalApplication),
         ),
       );
     }

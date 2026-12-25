@@ -4,6 +4,7 @@ import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
+import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/screens/native_media_center.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 
@@ -12,9 +13,17 @@ import 'package:buckme_savings/theme/app_theme.dart';
 /// failure or a crash inside the extension shows an error card, never a
 /// white screen, and never takes the host app down with it.
 class ExtensionScreen extends StatefulWidget {
-  const ExtensionScreen({super.key, required this.extensionId, this.showBack});
+  const ExtensionScreen({
+    super.key,
+    required this.extensionId,
+    this.showBack,
+    this.media,
+  });
 
   final String extensionId;
+
+  /// A shared media link to open once the extension's media center loads.
+  final MediaOpenRequest? media;
 
   /// Whether to offer a back arrow. Null (the default) means: yes when the
   /// extension was pushed as a page, no when it is one of the nav-bar tabs.
@@ -164,6 +173,7 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
         sources: _nativeSources!,
         grants: _nativeGrants!,
         showBack: Navigator.canPop(context),
+        initialRequest: widget.media,
       );
     }
     final showHostBar = !_extensionOwnsChrome || _loading || _error != null;

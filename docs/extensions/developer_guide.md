@@ -61,8 +61,8 @@ against the importing file's folder (`lib/main.dart` + `ext_api.dart` ->
 | `hostNotify({title, body})` | `notifications` | Shows a local notification |
 | `hostUserName`, `hostUserHandle`, `hostCheckingBalance`, `hostSavingsBalance` | `profile` | Read-only profile fields |
 | `hostRecentTransactions({limit})` | `transactions` | The newest transactions (max 100) |
-| `hostLog(message)` | — | Writes to the extension's own log |
-| `hostJsonEncode(value)` / `hostJsonDecode(source)` | — | JSON helpers |
+| `hostLog(message)` | â€” | Writes to the extension's own log |
+| `hostJsonEncode(value)` / `hostJsonDecode(source)` | â€” | JSON helpers |
 | `hostAiChat(prompt)` | `ai` | One-shot prompt through the user's local chat model |
 | `hostCommunityPosts()` / `hostCommunityEvents()` | `social` | The community board (posts and events) |
 | `hostPostCommunityPost(text, {announcement})` | `social` | Posts on the community board (broadcast to friends) |
@@ -82,11 +82,11 @@ against the importing file's folder (`lib/main.dart` + `ext_api.dart` ->
 | `hostErrands()` / `hostPostErrand({title, place, reward, note, lat, lng})` | `social` | The errand ping list and posting |
 | `hostAcceptErrand(id)` / `hostCompleteErrand(id)` / `hostReopenErrand(id)` | `social` | Takes, finishes and releases pings |
 | `hostRemoveErrand(id)` | `social` | Removes your ping, hides someone else's |
-| `hostCarpools()` / `hostOfferRide({fromLabel, toLabel, …})` | `social` | The ride radar and offering seats |
+| `hostCarpools()` / `hostOfferRide({fromLabel, toLabel, â€¦})` | `social` | The ride radar and offering seats |
 | `hostClaimSeat(id)` / `hostReleaseSeat(id)` / `hostRemoveCarpool(id)` | `social` | Claims, releases and removes rides |
-| `hostPools()` / `hostCreatePool({title, unitPrice, targetQty, …})` | `social` | The bulk-buy pools and starting one |
+| `hostPools()` / `hostCreatePool({title, unitPrice, targetQty, â€¦})` | `social` | The bulk-buy pools and starting one |
 | `hostJoinPool(id, qty)` / `hostLeavePool(id)` / `hostClosePool(id)` / `hostRemovePool(id)` | `social` | Joins, leaves, closes and removes pools |
-| `hostPrices()` / `hostSharePrice({item, store, price, …})` / `hostRemovePrice(id)` | `social` | The price book |
+| `hostPrices()` / `hostSharePrice({item, store, price, â€¦})` / `hostRemovePrice(id)` | `social` | The price book |
 | `hostSouSous()` / `hostCreateSouSou({name, amount, members, period})` | `transactions` | The sou-sou tracker |
 | `hostSetSouSouMemberPaid(id, memberId, paid)` / `hostMarkSouSouAllPaid(id)` | `transactions` | Marks members paid for the round |
 | `hostRecordSouSouPayout(id)` | `transactions` | Records the pot hand-out for the next recipient |
@@ -111,7 +111,7 @@ against the importing file's folder (`lib/main.dart` + `ext_api.dart` ->
 | `hostReceipts()` / `hostRemoveReceipt(id)` / `hostClearReceipts()` | `receipts` | The scanned-receipt archive |
 | `hostReceiptImage(path, {width, height})` | `receipts` | A receipt image as a widget (the host builds it) |
 | `hostSplitFriends()` | `receipts` | Friends you can split with |
-| `hostReceiptSplits()` / `hostCreateReceiptSplit({merchant, total, …})` | `receipts` | Receipt splits over the peer channel |
+| `hostReceiptSplits()` / `hostCreateReceiptSplit({merchant, total, â€¦})` | `receipts` | Receipt splits over the peer channel |
 | `hostMarkReceiptSplitPaid(id, sharePeerId, paid)` / `hostRemoveReceiptSplit(id)` / `hostDismissReceiptSplit(id)` | `receipts` | Marks, deletes and hides splits |
 | `hostHelpRequests()` / `hostPostHelpRequest({title, kind, detail})` | `help` | Help requests and asking for help |
 | `hostOfferHelp(id)` / `hostCompleteHelp(id)` / `hostReopenHelp(id)` / `hostRemoveHelp(id)` | `help` | Answers and manages them |
@@ -122,10 +122,20 @@ against the importing file's folder (`lib/main.dart` + `ext_api.dart` ->
 | `hostDownloadUpdate()` / `hostInstallUpdate(path)` | `updates` | Downloads and installs an update |
 | `hostCanInstallUpdate()` / `hostOpenUpdateSettings()` | `updates` | The "install unknown apps" detour |
 | `hostPoster(url, {width, height, radius})` | `network` | A network poster as a widget (https only, with loading and error states) |
-| `hostOpenUrl(url)` | `navigation` | Opens an http(s) link in the browser |
+| `hostOpenUrl(url)` | `navigation` | Opens a `buckme://` deep link inside the app (never a browser) |
 
 Every call checks the extension's granted permissions. A call without its
 permission throws `ExtensionPermissionException`, which the host logs.
+
+Deep links with `hostOpenUrl` stay inside BuckMe; http(s) links are rejected
+and no browser is ever opened. Useful links:
+
+- `buckme://media?extension=<extension-id>&provider=<provider-id>&url=<title-url>`
+  opens that title in the extension's native media center. Optional
+  `name`, `poster`, `type`, `score` prefill the card, and `play=1` starts the
+  first playable entry. The title page's share button copies this link.
+- `buckme://extension?repo=owner/name[&id=extension-id]` opens the
+  marketplace for an extension install.
 
 ## The manifest
 
@@ -209,17 +219,17 @@ dart run tool/extension_cli.dart package examples/weather_extension
 names. Attach that folder as the assets of a GitHub release tagged
 `<id>@<version>` (for example `com.example.weather@1.0.0`) in a public repo.
 
-Users add that repo in **Settings → Extensions → Marketplace** and install
+Users add that repo in **Settings â†’ Extensions â†’ Marketplace** and install
 from the listing. The host validates the manifest and entrypoint, and refuses
 any release whose tag disagrees with its manifest.
 
 Pasting the full repo link (`https://github.com/owner/name`) works anywhere
-`owner/name` is accepted — in the marketplace's add-repo dialog and in
-**Settings → Extensions → Install from link**.
+`owner/name` is accepted â€” in the marketplace's add-repo dialog and in
+**Settings â†’ Extensions â†’ Install from link**.
 
 ## Installing from a link
 
-**Settings → Extensions** has an **Install from link** action that accepts a
+**Settings â†’ Extensions** has an **Install from link** action that accepts a
 GitHub repo link or a `buckme://extension` deep link:
 
 ```
@@ -243,5 +253,5 @@ adb shell am start -a android.intent.action.VIEW \
 
 ## Installing from files (no marketplace)
 
-**Settings → Extensions → Install** lets you pick `manifest.json` and the
+**Settings â†’ Extensions â†’ Install** lets you pick `manifest.json` and the
 `.dart` files together. Same manifest and entrypoint validation applies.

@@ -460,7 +460,7 @@ Widget hostPoster(String url, {double? width, double? height, double radius = 0}
 
 // ---- links ----
 
-// Opens an http(s) link outside the app (the browser). true when it opened.
+// Opens a buckme:// deep link inside the app (never a browser). true when it opened.
 Future<bool> hostOpenUrl(String url) => throw UnimplementedError();
 
 Future<List<Map<String, dynamic>>> hostListFiles() =>
