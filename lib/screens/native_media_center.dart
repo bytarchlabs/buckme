@@ -17,7 +17,6 @@ import 'package:buckme_savings/extensions/runtime.dart';
 // ---- CloudStream palette and measurements ----
 
 const Color _primary = Color(0xFF3D50FA);
-const Color _accent = Color(0xFF3B65F5);
 const Color _grayBg = Color(0xFF2B2C30);
 const Color _blackBg = Color(0xFF111111);
 const Color _iconGray = Color(0xFF1C1C20);
@@ -42,7 +41,6 @@ const TextStyle _titleStyle = TextStyle(
     color: _text, fontSize: 20, fontWeight: FontWeight.bold, height: 1.2);
 const TextStyle _bodyStyle = TextStyle(color: _text, fontSize: 15, height: 1.35);
 const TextStyle _mutedStyle = TextStyle(color: _grayText, fontSize: 15, height: 1.35);
-const TextStyle _smallStyle = TextStyle(color: _grayText, fontSize: 12.5, height: 1.4);
 
 const List<String> _watchTypes = [
   'Watching',
@@ -816,29 +814,23 @@ class _PosterCard extends StatelessWidget {
 }
 
 class _RailHeader extends StatelessWidget {
-  const _RailHeader({required this.title, this.onMore});
+  const _RailHeader({required this.title});
 
   final String title;
-  final VoidCallback? onMore;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onMore,
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _headerStyle),
-            ),
-            if (onMore != null)
-              const Icon(Icons.arrow_forward, color: _white, size: 24),
-          ],
-        ),
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _headerStyle),
+          ),
+        ],
       ),
     );
   }
@@ -2761,7 +2753,7 @@ class _NativePlayerScreenState extends State<_NativePlayerScreen> {
           : SubRipCaptionFile(text);
       final c = _controller;
       if (c != null && mounted) {
-        await c.setClosedCaptionFile(_captionFile!);
+        await c.setClosedCaptionFile(Future<ClosedCaptionFile>.value(_captionFile!));
         setState(() => _subsOn = true);
       }
     } catch (_) {}
@@ -2806,9 +2798,9 @@ class _NativePlayerScreenState extends State<_NativePlayerScreen> {
     if (c == null) return;
     final total = c.value.duration.inMilliseconds;
     if (total <= 0) return;
-    final target = (c.value.position + Duration(seconds: seconds))
-        .clamp(Duration.zero, c.value.duration);
-    await c.seekTo(target);
+    final raw = (c.value.position + Duration(seconds: seconds)).inMilliseconds;
+    final targetMs = raw < 0 ? 0 : (raw > total ? total : raw);
+    await c.seekTo(Duration(milliseconds: targetMs));
     _poke();
   }
 
@@ -2817,9 +2809,10 @@ class _NativePlayerScreenState extends State<_NativePlayerScreen> {
     if (c == null || _captionFile == null) return;
     final on = !_subsOn;
     if (on) {
-      await c.setClosedCaptionFile(_captionFile!);
+      await c.setClosedCaptionFile(Future<ClosedCaptionFile>.value(_captionFile!));
     } else {
-      await c.setClosedCaptionFile(WebVTTCaptionFile(''));
+      await c.setClosedCaptionFile(
+          Future<ClosedCaptionFile>.value(WebVTTCaptionFile('')));
     }
     setState(() => _subsOn = on);
     _poke();
