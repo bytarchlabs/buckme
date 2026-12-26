@@ -772,6 +772,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   bool _isLive = false;
   bool _holdSpeed = false;
   double _speedBeforeHold = 1.0;
+  double _pinchScale = 1.0;
+  double _pinchStart = 1.0;
 
   Offset _doubleTapPos = Offset.zero;
   bool _manualOrientation = false;
@@ -1534,6 +1536,34 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     _poke();
   }
 
+  // Scale gestures carry both the one-finger drag (seek / brightness /
+  // volume) and the two-finger pinch (zoom), like CloudStream's player.
+
+  void _handleScaleStart(ScaleStartDetails details) {
+    _pinchStart = _pinchScale;
+    _handlePanStart(DragStartDetails(
+        globalPosition: details.localFocalPoint,
+        localPosition: details.localFocalPoint));
+  }
+
+  void _handleScaleUpdate(ScaleUpdateDetails details) {
+    if (details.pointerCount >= 2) {
+      final next = (_pinchStart * details.scale).clamp(1.0, 3.0).toDouble();
+      if (mounted) setState(() => _pinchScale = next);
+      return;
+    }
+    _handlePanUpdate(DragUpdateDetails(
+        globalPosition: details.localFocalPoint,
+        localPosition: details.localFocalPoint,
+        delta: details.focalPointDelta));
+  }
+
+  void _handleScaleEnd(ScaleEndDetails details) {
+    if (_pinchScale < 1.05) _pinchScale = 1.0;
+    _handlePanEnd(DragEndDetails(
+        primaryVelocity: details.velocity.pixelsPerSecond.dx));
+  }
+
   void _handlePanStart(DragStartDetails details) {
     if (_locked || _loading || _error != null || _episodesOpen) return;
     _gestureAction = _GestureAction.none;
@@ -1933,7 +1963,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              _dialogListHeader('Video tracks'),
+                              _dialogListHeader('Sources'),
                               Expanded(
                                 child: Container(
                                   color: _black,
@@ -2355,9 +2385,9 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                   onDoubleTapDown: (details) =>
                       _doubleTapPos = details.localPosition,
                   onDoubleTap: _handleDoubleTap,
-                  onPanStart: _handlePanStart,
-                  onPanUpdate: _handlePanUpdate,
-                  onPanEnd: _handlePanEnd,
+                  onScaleStart: _handleScaleStart,
+                  onScaleUpdate: _handleScaleUpdate,
+                  onScaleEnd: _handleScaleEnd,
                   onLongPressStart: (_) => _startHoldSpeed(),
                   onLongPressEnd: (_) => _endHoldSpeed(),
                 ),
@@ -2527,7 +2557,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     };
     final width = size.width > 0 ? size.width : 16.0;
     final height = size.height > 0 ? size.height : 9.0;
-    return SizedBox.expand(
+    final content = SizedBox.expand(
       child: FittedBox(
         fit: fit,
         clipBehavior: Clip.hardEdge,
@@ -2537,6 +2567,10 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
           child: VideoPlayer(controller),
         ),
       ),
+    );
+    if (_pinchScale <= 1.0) return content;
+    return ClipRect(
+      child: Transform.scale(scale: _pinchScale, child: content),
     );
   }
 
