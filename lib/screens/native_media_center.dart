@@ -519,6 +519,9 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             'poster': t.posterUrl,
             'provider': t.providerName,
             'providerId': t.providerId,
+            'score': t.score,
+            'type': t.type,
+            'episode': t.episode,
           });
         }
       } else {
@@ -543,6 +546,9 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             'poster': t.posterUrl,
             'provider': t.providerName,
             'providerId': t.providerId,
+            'score': t.score,
+            'type': t.type,
+            'episode': t.episode,
           });
         }
         _status[t.url] = status;
@@ -2828,6 +2834,7 @@ class _SearchViewState extends State<_SearchView> {
   bool _searched = false;
   String? _error;
   int _requestId = 0;
+  bool _grid = false;
   final List<bool> _typesOn = [true, true, true, true, true, true, true];
   static const List<String> _typeLabels = [
     'Movies',
@@ -3148,6 +3155,12 @@ class _SearchViewState extends State<_SearchView> {
                   busy: _busy,
                 ),
               ),
+              IconButton(
+                tooltip: _grid ? 'List view' : 'Grid view',
+                icon: Icon(_grid ? Icons.view_list : Icons.grid_view,
+                    color: _text, size: 24),
+                onPressed: () => setState(() => _grid = !_grid),
+              ),
             ],
           ),
           _MultiChipRow(
@@ -3246,6 +3259,42 @@ class _SearchViewState extends State<_SearchView> {
         child: Center(child: Text('No results', style: _mutedStyle)),
       );
     }
+    if (_grid) {
+      final all = <_MediaTitle>[
+        for (final p in activeProviders)
+          for (final t in _resultsByProvider[p.id]!) t,
+      ];
+      return ColoredBox(
+        color: _blackBg,
+        child: GridView.builder(
+          padding: const EdgeInsets.all(6),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 4,
+            mainAxisSpacing: 4,
+            mainAxisExtent: 236,
+          ),
+          itemCount: all.length,
+          itemBuilder: (context, i) {
+            final t = all[i];
+            return _PosterCard(
+              title: t.name,
+              posterUrl: t.posterUrl,
+              episode: t.episode,
+              rating: t.score,
+              quality: t.quality,
+              isDub: t.isDub,
+              isSub: t.isSub,
+              titleBelow: true,
+              width: double.infinity,
+              height: double.infinity,
+              onTap: () => widget.onOpenTitle(t),
+              onLongPress: () => widget.onMetadata(t),
+            );
+          },
+        ),
+      );
+    }
     return ColoredBox(
       color: _blackBg,
       child: ListView.builder(
@@ -3311,6 +3360,17 @@ class _LibraryViewState extends State<_LibraryView>
   final TextEditingController _controller = TextEditingController();
   late TabController _tabs;
 
+  /// CloudStream's library sorting (ListSorting in LibraryViewModel.kt).
+  String _sort = 'None';
+
+  static const List<String> _sortOptions = [
+    'None',
+    'Rating: High to Low',
+    'Rating: Low to High',
+    'Alphabetical: A to Z',
+    'Alphabetical: Z to A',
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -3318,6 +3378,60 @@ class _LibraryViewState extends State<_LibraryView>
     _tabs.addListener(() {
       if (mounted) setState(() {});
     });
+  }
+
+  void _sortEntries(List<Map<String, dynamic>> entries) {
+    double score(Map<String, dynamic> e) =>
+        double.tryParse((e['score'] ?? '').toString()) ?? 0;
+    String name(Map<String, dynamic> e) =>
+        (e['name'] ?? '').toString().toLowerCase();
+    switch (_sort) {
+      case 'Rating: High to Low':
+        entries.sort((a, b) => score(b).compareTo(score(a)));
+        break;
+      case 'Rating: Low to High':
+        entries.sort((a, b) => score(a).compareTo(score(b)));
+        break;
+      case 'Alphabetical: A to Z':
+        entries.sort((a, b) => name(a).compareTo(name(b)));
+        break;
+      case 'Alphabetical: Z to A':
+        entries.sort((a, b) => name(b).compareTo(name(a)));
+        break;
+    }
+  }
+
+  Future<void> _pickSort() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: _boxItem,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Sort by', style: _titleStyle),
+              ),
+            ),
+            for (final option in _sortOptions)
+              _CheckRow(
+                label: option,
+                selected: _sort == option,
+                onTap: () => Navigator.pop(ctx, option),
+              ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+    if (picked != null && mounted) setState(() => _sort = picked);
   }
 
   @override
@@ -3329,66 +3443,85 @@ class _LibraryViewState extends State<_LibraryView>
 
   @override
   Widget build(BuildContext context) {
-    return ColoredBox(
-      color: _grayBg,
-      child: Column(
-        children: [
-          Row(
+    return Stack(
+      children: [
+        ColoredBox(
+          color: _grayBg,
+          child: Column(
             children: [
-              if (widget.showBack)
-                _BackIconButton(onTap: widget.onBack),
-              const Padding(
-                padding: EdgeInsets.only(left: 10),
-                child: Icon(Icons.extension_outlined, color: _text, size: 25),
+              Row(
+                children: [
+                  if (widget.showBack)
+                    _BackIconButton(onTap: widget.onBack),
+                  const Padding(
+                    padding: EdgeInsets.only(left: 10),
+                    child: Icon(Icons.extension_outlined, color: _text, size: 25),
+                  ),
+                  Expanded(
+                    child: _SearchBox(
+                      controller: _controller,
+                      onSubmit: (_) => setState(() {}),
+                      onFilter: () => setState(() {}),
+                      hint: 'Search.',
+                    ),
+                  ),
+                ],
               ),
               Expanded(
-                child: _SearchBox(
-                  controller: _controller,
-                  onSubmit: (_) => setState(() {}),
-                  onFilter: () => setState(() {}),
-                  hint: 'Search.',
+                child: ColoredBox(
+                  color: _blackBg,
+                  child: TabBarView(
+                    controller: _tabs,
+                    children: [
+                      for (final status in _watchTypes) _page(status),
+                      _page(''),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                height: 40,
+                color: _grayBg,
+                child: TabBar(
+                  controller: _tabs,
+                  isScrollable: true,
+                  labelColor: _blackBg,
+                  unselectedLabelColor: _text,
+                  labelStyle: const TextStyle(
+                      fontSize: 14, fontWeight: FontWeight.w600),
+                  indicator: BoxDecoration(
+                    color: _text,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  indicatorSize: TabBarIndicatorSize.tab,
+                  indicatorPadding:
+                      const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
+                  dividerColor: Colors.transparent,
+                  tabs: [
+                    for (final label in [..._watchTypes, 'Favorites'])
+                      Tab(text: label),
+                  ],
                 ),
               ),
             ],
           ),
-          Expanded(
-            child: ColoredBox(
-              color: _blackBg,
-              child: TabBarView(
-                controller: _tabs,
-                children: [
-                  for (final status in _watchTypes) _page(status),
-                  _page(''),
-                ],
-              ),
-            ),
+        ),
+        Positioned(
+          right: 16,
+          bottom: 56,
+          child: FloatingActionButton.extended(
+            heroTag: 'library-sort-fab',
+            backgroundColor: _grayBg,
+            foregroundColor: _text,
+            elevation: 0,
+            onPressed: _pickSort,
+            icon: const Icon(Icons.sort, color: _text, size: 20),
+            label: Text('Sort',
+                style: const TextStyle(
+                    color: _text, fontWeight: FontWeight.bold)),
           ),
-          Container(
-            height: 40,
-            color: _grayBg,
-            child: TabBar(
-              controller: _tabs,
-              isScrollable: true,
-              labelColor: _blackBg,
-              unselectedLabelColor: _text,
-              labelStyle: const TextStyle(
-                  fontSize: 14, fontWeight: FontWeight.w600),
-              indicator: BoxDecoration(
-                color: _text,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              indicatorSize: TabBarIndicatorSize.tab,
-              indicatorPadding:
-                  const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
-              dividerColor: Colors.transparent,
-              tabs: [
-                for (final label in [..._watchTypes, 'Favorites'])
-                  Tab(text: label),
-              ],
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -3401,6 +3534,7 @@ class _LibraryViewState extends State<_LibraryView>
                 (e['name'] ?? '').toString().toLowerCase().contains(query)))
           e,
     ];
+    _sortEntries(entries);
     if (entries.isEmpty) {
       return const Center(
         child: Padding(
@@ -3410,7 +3544,7 @@ class _LibraryViewState extends State<_LibraryView>
       );
     }
     return GridView.builder(
-      padding: const EdgeInsets.all(6),
+      padding: const EdgeInsets.fromLTRB(6, 6, 6, 70),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 3,
         crossAxisSpacing: 4,
