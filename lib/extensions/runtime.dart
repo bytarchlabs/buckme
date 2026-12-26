@@ -788,14 +788,22 @@ class ExtensionRuntime {
       return raw is String ? raw : '${raw ?? ''}';
     } on BundleImportException catch (e) {
       throw ExtensionLoadException(e.message);
-    } catch (e) {
+    } catch (e, stack) {
       final detail = e.toString();
       ExtensionLog.instance.add(manifest.id, 'media call failed: $detail');
       // Keep the cause in the message: the media screen shows it, so a
       // failing provider can be diagnosed without a log viewer.
-      final short = detail.length > 240 ? detail.substring(0, 240) : detail;
+      final short = detail.length > 180 ? detail.substring(0, 180) : detail;
+      final frames = stack
+          .toString()
+          .split('\n')
+          .where((line) => line.trim().isNotEmpty)
+          .take(4)
+          .map((line) => line.trim())
+          .join(' | ');
       throw ExtensionLoadException(
-          'Extension "${manifest.name}" could not provide media data: $short');
+          'Extension "${manifest.name}" could not provide media data: $short'
+          '${frames.isEmpty ? '' : ' [$frames]'}');
     }
   }
 
