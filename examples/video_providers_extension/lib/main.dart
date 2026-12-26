@@ -1600,6 +1600,7 @@ Future<String> mediaOp(String requestJson) async {
         for (final row in rows)
           <String, dynamic>{
             'title': row.title,
+            'type': row.type,
             'items': [for (final t in row.items) _titleMap(t)],
           }
       ],

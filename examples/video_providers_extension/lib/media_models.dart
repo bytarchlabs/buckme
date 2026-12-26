@@ -99,9 +99,13 @@ class StreamLinks {
 
 /// One named row of the home screen (Trending, Popular Movies, ...).
 class MediaRow {
-  const MediaRow({required this.title, required this.items});
+  const MediaRow({required this.title, required this.items, this.type = ''});
 
   final String title;
+
+  /// The content type of the row (Movies, TV Shows, Anime, ...), shown as a
+  /// chip and used to keep rows of a type together.
+  final String type;
   final List<MediaTitle> items;
 }
 

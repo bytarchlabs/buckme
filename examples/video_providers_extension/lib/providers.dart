@@ -1115,8 +1115,9 @@ class EclipsiaProvider extends Provider {
     return [for (final t in titles) _titleOf(t)];
   }
 
-  /// The home shelves, like CloudStream's home: TMDB trending, popular movies
-  /// and shows, anime and top rated (or the anime catalog's page).
+  /// The home shelves, grouped by type like CloudStream's home: trending,
+  /// then every movie row, every TV row, anime and Korean drama together (or
+  /// the anime catalog's page).
   @override
   Future<List<MediaRow>> homeRows() async {
     final catalog = _catalog;
@@ -1124,34 +1125,51 @@ class EclipsiaProvider extends Provider {
       return <MediaRow>[
         MediaRow(
             title: catalog.name,
+            type: 'Anime',
             items: await _fromCatalog(await catalog.list())),
       ];
     }
     final rows = <MediaRow>[];
-    await _addShelf(rows, 'Top Anime', '/discover/tv', <String, String>{
-      'with_genres': '16',
-      'sort_by': 'vote_average.desc',
-      'vote_count.gte': '200',
-    });
-    await _addShelf(rows, 'Airing Now', '/tv/on_the_air');
-    await _addShelf(rows, 'Most Popular', '/tv/popular');
-    await _addShelf(rows, 'Upcoming', '/movie/upcoming');
-    await _addShelf(rows, 'Top Anime Movies', '/discover/movie', <String, String>{
-      'with_genres': '16',
-      'sort_by': 'vote_average.desc',
-      'vote_count.gte': '200',
-    });
-    await _addShelf(rows, 'This Season', '/discover/tv', <String, String>{
+    await _addShelf(rows, 'Trending', 'All', '/trending/all/week');
+    await _addShelf(rows, 'Popular Movies', 'Movies', '/movie/popular');
+    await _addShelf(rows, 'Top Rated Movies', 'Movies', '/movie/top_rated');
+    await _addShelf(rows, 'Upcoming Movies', 'Movies', '/movie/upcoming');
+    await _addShelf(rows, 'Popular TV Shows', 'TV Shows', '/tv/popular');
+    await _addShelf(rows, 'Airing Now', 'TV Shows', '/tv/on_the_air');
+    await _addShelf(
+        rows, 'This Season', 'TV Shows', '/discover/tv', <String, String>{
       'first_air_date.gte': _seasonStart(),
       'first_air_date.lte': _seasonEnd(),
       'sort_by': 'popularity.desc',
     });
-    await _addShelf(rows, 'Korean Drama', '/discover/tv', <String, String>{
+    await _addShelf(rows, 'Top Anime', 'Anime', '/discover/tv', <String, String>{
+      'with_genres': '16',
+      'sort_by': 'vote_average.desc',
+      'vote_count.gte': '200',
+    });
+    await _addShelf(
+        rows, 'Airing Anime', 'Anime', '/discover/tv', <String, String>{
+      'with_genres': '16',
+      'sort_by': 'first_air_date.desc',
+      'vote_count.gte': '100',
+    });
+    await _addShelf(
+        rows, 'Top Anime Movies', 'Anime', '/discover/movie', <String, String>{
+      'with_genres': '16',
+      'sort_by': 'vote_average.desc',
+      'vote_count.gte': '200',
+    });
+    await _addShelf(
+        rows, 'Korean Drama', 'Korean Drama', '/discover/tv', <String, String>{
       'with_origin_country': 'KR',
       'sort_by': 'popularity.desc',
     });
-    await _addShelf(rows, 'Trending', '/trending/all/week');
-    await _addShelf(rows, 'Top Rated', '/movie/top_rated');
+    await _addShelf(rows, 'Airing Korean Drama', 'Korean Drama', '/discover/tv',
+        <String, String>{
+      'with_origin_country': 'KR',
+      'sort_by': 'first_air_date.desc',
+      'vote_count.gte': '50',
+    });
     return rows;
   }
 
@@ -1180,15 +1198,15 @@ class EclipsiaProvider extends Provider {
     return '${end.year}-$paddedMonth-$paddedDay';
   }
 
-  Future<void> _addShelf(List<MediaRow> rows, String title, String path,
-      [Map<String, String> extra = const <String, String>{}]) async {
+  Future<void> _addShelf(List<MediaRow> rows, String title, String type,
+      String path, [Map<String, String> extra = const <String, String>{}]) async {
     final data = await eTmdb(path, extra);
     final items = <MediaTitle>[];
     for (final raw in eList(data['results'])) {
       final found = ETmdbTitle.fromItem(raw);
       if (found != null) items.add(_titleOf(found));
     }
-    if (items.isNotEmpty) rows.add(MediaRow(title: title, items: items));
+    if (items.isNotEmpty) rows.add(MediaRow(title: title, type: type, items: items));
   }
 
   @override
@@ -1297,46 +1315,49 @@ class EclipsiaProvider extends Provider {
       title: title.name,
     );
     final all = <EStream>[];
-    // Resolve the sources in small batches: the interpreter orchestrates, but
-    // the network I/O of a batch runs natively in the host at the same time,
-    // the way CloudStream's coroutines fetch extractors concurrently. Each hit
-    // is pushed to the player right away so playback can start on the first
-    // one while the rest load; the call returns the complete list at the end.
-    const batchSize = 4;
-    var stopped = false;
-    for (var start = 0; start < sources.length && !stopped; start += batchSize) {
-      final batch = sources.skip(start).take(batchSize).toList();
-      final replies = await Future.wait(<Future<List<EStream>>>[
-        for (final source in batch)
-          () async {
-            try {
-              return await source.streams(query);
-            } catch (_) {
-              return const <EStream>[];
-            }
-          }()
-      ]);
-      for (final found in replies) {
-        if (found.isEmpty) continue;
+    // Every source runs at once: the interpreter orchestrates, but the network
+    // I/O of all of them runs natively in the host at the same time, the way
+    // CloudStream's coroutines fetch every extractor concurrently. Each hit is
+    // pushed to the player the moment it arrives, so playback starts on the
+    // first one while the rest keep loading - and loading never stops early,
+    // so the source list is complete.
+    final attempted = <String>{};
+    final tasks = <Future<void>>[];
+    for (final source in sources) {
+      tasks.add(() async {
+        List<EStream> found;
+        try {
+          found = await source.streams(query);
+        } catch (_) {
+          return;
+        }
+        if (found.isEmpty) return;
         all.addAll(found);
-        final subtitles = <ESubtitle>[];
-        for (final stream in found) {
-          subtitles.addAll(stream.subtitles);
-        }
+        final subtitles = <ESubtitle>[
+          for (final stream in found) ...stream.subtitles,
+        ];
         ePushSources(found, subtitles: subtitles, tag: entry.data);
-        // CloudStream's AUTO_SKIP_PRIORITY: once a link at this priority is
-        // loaded, stop loading the remaining sources.
-        var bestQuality = 0;
+        // Host pages are resolved by the native extractors, in parallel too.
+        final pages = <String>[];
         for (final stream in found) {
-          final quality = eQualityOf(stream.quality);
-          if (quality > bestQuality) bestQuality = quality;
+          final page = stream.url;
+          if (!page.startsWith('https://')) continue;
+          if (_directMediaUrl.hasMatch(page.split('?').first)) continue;
+          if (!attempted.add(page)) continue;
+          pages.add(page);
         }
-        if (bestQuality >= 1080) {
-          stopped = true;
-          break;
+        if (pages.isEmpty) return;
+        final resolved = await Future.wait(<Future<List<EStream>>>[
+          for (final page in pages) _extractPage(page),
+        ]);
+        for (final extra in resolved) {
+          if (extra.isEmpty) continue;
+          all.addAll(extra);
+          ePushSources(extra, tag: entry.data);
         }
-      }
+      }());
     }
+    await Future.wait(tasks);
     final ordered = eSortStreams(eDedupe(all));
     if (ordered.isEmpty) return null;
     final best = ordered.first;
@@ -1362,6 +1383,47 @@ class EclipsiaProvider extends Provider {
           }
       ],
     );
+  }
+}
+
+/// A URL that already points at a media file (nothing to extract).
+final RegExp _directMediaUrl = RegExp(
+    r'\.(?:mp4|mkv|webm|m3u8|mpd|avi|mov|ts|m4v|flv|wmv|mp3|m4a|aac|ogg|zip|txt)$',
+    caseSensitive: false);
+
+/// Resolves a host page through the native extractors and returns its links
+/// as streams (empty when there is nothing).
+Future<List<EStream>> _extractPage(String page) async {
+  try {
+    final media = await hostExtractMedia(page);
+    final links = media['links'];
+    if (links is! List) return const <EStream>[];
+    final out = <EStream>[];
+    for (final link in links) {
+      if (link is! Map) continue;
+      final linkUrl = (link['url'] ?? '').toString();
+      if (linkUrl.isEmpty || linkUrl == page) continue;
+      final headers = <String, String>{};
+      final rawHeaders = link['headers'];
+      if (rawHeaders is Map) {
+        for (final header in rawHeaders.entries) {
+          headers['${header.key}'] = '${header.value}';
+        }
+      }
+      final rawQuality = link['quality'];
+      final quality = rawQuality is num ? rawQuality.toInt() : 0;
+      final label = (link['name'] ?? link['source'] ?? '').toString();
+      out.add(EStream(
+        url: linkUrl,
+        label: label.isEmpty ? 'Extractor' : label,
+        quality: quality > 0 ? '${quality}p' : '',
+        height: quality,
+        headers: headers,
+      ));
+    }
+    return out;
+  } catch (_) {
+    return const <EStream>[];
   }
 }
 

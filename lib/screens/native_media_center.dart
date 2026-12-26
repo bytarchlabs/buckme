@@ -1137,9 +1137,12 @@ class _PosterCard extends StatelessWidget {
 }
 
 class _RailHeader extends StatelessWidget {
-  const _RailHeader({required this.title, this.onTap});
+  const _RailHeader({required this.title, this.type = '', this.onTap});
 
   final String title;
+
+  /// The row's content type (Movies, Anime, ...), shown as a chip.
+  final String type;
   final VoidCallback? onTap;
 
   @override
@@ -1148,6 +1151,21 @@ class _RailHeader extends StatelessWidget {
       padding: const EdgeInsets.all(12),
       child: Row(
         children: [
+          if (type.isNotEmpty) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                border: Border.all(color: _iconGray),
+                borderRadius: BorderRadius.circular(3),
+              ),
+              child: Text(type.toUpperCase(),
+                  style: const TextStyle(
+                      color: _iconGray,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(width: 8),
+          ],
           Expanded(
             child: Text(title,
                 maxLines: 1,
@@ -2085,9 +2103,10 @@ class _LoadingView extends StatelessWidget {
 
 /// One named row of a provider's home (Trending, Popular Movies, ...).
 class _HomeRow {
-  const _HomeRow({required this.title, required this.items});
+  const _HomeRow({required this.title, required this.items, this.type = ''});
 
   final String title;
+  final String type;
   final List<_MediaTitle> items;
 }
 
@@ -2175,7 +2194,9 @@ class _HomeViewState extends State<_HomeView> {
             _mapList(raw['items']).map(_MediaTitle.fromMap).toList();
         if (rowItems.isEmpty) continue;
         rows.add(_HomeRow(
-            title: (raw['title'] ?? '').toString(), items: rowItems));
+            title: (raw['title'] ?? '').toString(),
+            type: (raw['type'] ?? '').toString(),
+            items: rowItems));
       }
       if (rows.isEmpty && items.isNotEmpty) {
         rows.add(_HomeRow(title: widget.provider.name, items: items));
@@ -2496,6 +2517,7 @@ class _HomeViewState extends State<_HomeView> {
             for (final row in _rows) ...[
               _RailHeader(
                 title: row.title,
+                type: row.type,
                 onTap: () => _showExpandedRailSheet(
                   context,
                   title: row.title,
