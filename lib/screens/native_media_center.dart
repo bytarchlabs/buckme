@@ -3847,6 +3847,13 @@ class _DownloadsViewState extends State<_DownloadsView> {
               label: 'Downloaded',
             ),
           ],
+          subtitles: [
+            for (var i = 0; i < item.subtitlePaths.length; i++)
+              PlayerSubtitle(
+                url: Uri.file(item.subtitlePaths[i]).toString(),
+                label: 'Sub ${i + 1}',
+              ),
+          ],
         ),
         episodes: [PlayerEpisode(name: item.entryName)],
       ),
@@ -3860,15 +3867,36 @@ class _DownloadsViewState extends State<_DownloadsView> {
       if (reason.isEmpty) return 'Failed';
       return 'Failed: ${reason.length > 90 ? reason.substring(0, 90) : reason}';
     }
-    if (item.state == 'paused') return 'Paused';
+    if (item.state == 'paused') return 'Paused · ${item.received}/${item.total}';
     if (item.total > 0) {
       final percent = (item.progress * 100).round();
+      final speed = item.speed > 0 ? ' · ${_speed(item.speed)}' : '';
+      final eta = item.speed > 0 ? ' · ${_eta(item)}' : '';
       if (item.playlist) {
-        return '$percent% · ${item.received}/${item.total} segments';
+        return '$percent%$speed$eta · ${item.received}/${item.total} segments';
       }
-      return '$percent% · ${_size(item.received)} / ${_size(item.total)}';
+      return '$percent% · ${_size(item.received)} / ${_size(item.total)}$speed$eta';
     }
     return item.state == 'running' ? 'Downloading…' : 'Queued';
+  }
+
+  static String _speed(double bytesPerSecond) {
+    final mb = bytesPerSecond / (1024 * 1024);
+    if (mb >= 1) return '${mb.toStringAsFixed(1)} MB/s';
+    return '${(bytesPerSecond / 1024).toStringAsFixed(0)} KB/s';
+  }
+
+  static String _eta(MediaDownload item) {
+    if (item.speed <= 0) return '';
+    final remaining = item.playlist
+        ? (item.received > 0
+            ? item.bytes / item.received * (item.total - item.received)
+            : 0.0)
+        : (item.total - item.received).toDouble();
+    if (remaining <= 0) return '';
+    final seconds = (remaining / item.speed).round();
+    if (seconds < 60) return '${seconds}s left';
+    return '${(seconds / 60).ceil()}m left';
   }
 
   static String _size(int bytes) {
@@ -4001,6 +4029,15 @@ class _DownloadsViewState extends State<_DownloadsView> {
               IconButton(
                 onPressed: () => unawaited(_open(item)),
                 icon: const Icon(Icons.play_arrow, color: _text, size: 24),
+              ),
+            if (item.playlist && item.isActive)
+              IconButton(
+                onPressed: () =>
+                    unawaited(MediaDownloads.instance.togglePause(item)),
+                icon: Icon(
+                    item.paused ? Icons.play_arrow : Icons.pause,
+                    color: _grayText,
+                    size: 21),
               ),
             IconButton(
               onPressed: () => unawaited(MediaDownloads.instance.remove(item)),
@@ -4592,6 +4629,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     final tag = entry.data;
     final collected = <PlayerSource>[];
     final seen = <String>{};
+    PlayerLink? resolvedLink;
     void collect(List<Map<String, dynamic>> rawSources) {
       for (final raw in rawSources) {
         final source = PlayerSource.fromMap(raw);
@@ -4614,7 +4652,8 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     });
     try {
       final res = await _requestLinks(entry, firstSource: true);
-      collect(PlayerLink.fromMap(res).sources.map((s) => s.toMap()).toList());
+      resolvedLink = PlayerLink.fromMap(res);
+      collect(resolvedLink.sources.map((s) => s.toMap()).toList());
     } catch (e) {
       messenger?.showSnackBar(SnackBar(
           content: Text(
@@ -4635,6 +4674,16 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
       headers: source.headers,
       posterUrl: widget.title.posterUrl,
     );
+    if (item != null && resolvedLink != null) {
+      await MediaDownloads.instance.addSubtitles(item, [
+        for (final subtitle in resolvedLink.subtitles)
+          DownloadSubtitle(
+            url: subtitle.url,
+            label: subtitle.label,
+            headers: subtitle.headers,
+          ),
+      ]);
+    }
     messenger?.showSnackBar(SnackBar(
         content: Text(item == null
             ? 'Already downloading: ${entry.name}'

@@ -9,11 +9,27 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'background_downloader.dart';
+
+/// A subtitle track to save next to the media file.
+class DownloadSubtitle {
+  const DownloadSubtitle({
+    required this.url,
+    this.label = '',
+    this.headers = const {},
+  });
+
+  final String url;
+  final String label;
+  final Map<String, String> headers;
+}
 
 /// One media file being (or already) downloaded.
 class MediaDownload {
@@ -35,7 +51,8 @@ class MediaDownload {
     this.playlist = false,
     this.localPath = '',
     this.error = '',
-  });
+    List<String>? subtitlePaths,
+  }) : subtitlePaths = subtitlePaths ?? <String>[];
 
   final String id;
   final String titleName;
@@ -63,6 +80,17 @@ class MediaDownload {
   /// Why the download failed, when known.
   String error;
 
+  /// Subtitle files saved next to the media, as absolute paths.
+  List<String> subtitlePaths;
+
+  /// Bytes seen so far (DownloadManager bytes, or merged HLS bytes) and the
+  /// speed sample used to show MB/s and the remaining time.
+  int bytes = 0;
+  int sampleBytes = 0;
+  int sampleAt = 0;
+  double speed = 0;
+  bool paused = false;
+
   bool get isDone => state == 'success';
 
   bool get isActive => !isDone && state != 'failed';
@@ -88,6 +116,7 @@ class MediaDownload {
         'playlist': playlist,
         'localPath': localPath,
         'error': error,
+        'subtitlePaths': subtitlePaths,
       };
 
   factory MediaDownload.fromJson(Map<String, dynamic> m) {
@@ -116,6 +145,12 @@ class MediaDownload {
       playlist: m['playlist'] == true,
       localPath: (m['localPath'] ?? '').toString(),
       error: (m['error'] ?? '').toString(),
+      subtitlePaths: [
+        for (final path in (m['subtitlePaths'] is List
+            ? m['subtitlePaths'] as List
+            : const []))
+          path.toString(),
+      ],
     );
   }
 }
@@ -309,13 +344,19 @@ class MediaDownloads extends ChangeNotifier {
       try {
         int received;
         int total;
+        int bytes;
         String state;
+        bool paused = false;
         if (item.playlist) {
           final status =
               await BackgroundDownloader.instance.hlsStatus(item.id);
-          state = status.state == 'cancelled' ? 'failed' : status.state;
+          paused = status.paused;
+          state = status.state == 'cancelled'
+              ? 'failed'
+              : (paused && status.state == 'running' ? 'paused' : status.state);
           received = status.received;
           total = status.total;
+          bytes = status.bytes;
           if (status.path != null && status.path!.isNotEmpty) {
             item.localPath = status.path!;
           }
@@ -327,7 +368,25 @@ class MediaDownloads extends ChangeNotifier {
           state = status.state;
           received = status.received;
           total = status.total;
+          bytes = received;
         }
+        item.paused = paused;
+        // Speed: an exponential average of the bytes per second between polls,
+        // used for the MB/s and remaining-time text.
+        final now = DateTime.now().millisecondsSinceEpoch;
+        if (item.sampleAt > 0 && now > item.sampleAt) {
+          final delta = bytes - item.sampleBytes;
+          if (delta > 0) {
+            final instant = delta * 1000 / (now - item.sampleAt);
+            item.speed =
+                item.speed <= 0 ? instant : item.speed * 0.6 + instant * 0.4;
+          } else if (now - item.sampleAt > 6000) {
+            item.speed = 0;
+          }
+        }
+        item.sampleBytes = bytes;
+        item.sampleAt = now;
+        item.bytes = bytes;
         if (item.state != state ||
             item.received != received ||
             item.total != total) {
@@ -359,6 +418,50 @@ class MediaDownloads extends ChangeNotifier {
     }
   }
 
+  /// Saves [subtitles] next to a download's media file and remembers their
+  /// paths so offline playback can show them.
+  Future<void> addSubtitles(
+      MediaDownload item, List<DownloadSubtitle> subtitles) async {
+    if (subtitles.isEmpty) return;
+    try {
+      final base = await getExternalStorageDirectory();
+      if (base == null) return;
+      final dir = Directory('${base.path}/Download/$folder');
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      for (var i = 0; i < subtitles.length; i++) {
+        final sub = subtitles[i];
+        if (sub.url.isEmpty) continue;
+        try {
+          final res = await http.get(Uri.parse(sub.url), headers: sub.headers);
+          if (res.statusCode < 200 || res.statusCode >= 300) continue;
+          final label = sub.label
+              .replaceAll(RegExp(r'[^A-Za-z0-9 _-]'), '')
+              .trim()
+              .replaceAll(RegExp(r'\s+'), '_');
+          final ext = sub.url.toLowerCase().contains('.srt') ? 'srt' : 'vtt';
+          final file = File('${dir.path}/${item.fileName}.'
+              '${i}_${label.isEmpty ? 'sub' : label}.$ext');
+          await file.writeAsBytes(res.bodyBytes);
+          if (!item.subtitlePaths.contains(file.path)) {
+            item.subtitlePaths.add(file.path);
+          }
+        } catch (_) {}
+      }
+      notifyListeners();
+      await _save();
+    } catch (_) {}
+  }
+
+  /// Pauses or resumes a running HLS download (the notification has the same
+  /// actions).
+  Future<void> togglePause(MediaDownload item) async {
+    if (!item.playlist || !item.isActive) return;
+    item.paused = !item.paused;
+    notifyListeners();
+    await BackgroundDownloader.instance
+        .hlsAction(item.id, item.paused ? 'pause' : 'resume');
+  }
+
   /// Cancels and deletes one download (file included).
   Future<void> remove(MediaDownload item) async {
     _items.remove(item);
@@ -374,6 +477,12 @@ class MediaDownloads extends ChangeNotifier {
         fileName: item.fileName,
         folder: folder,
       );
+    }
+    for (final path in item.subtitlePaths) {
+      try {
+        final file = File(path);
+        if (file.existsSync()) file.deleteSync();
+      } catch (_) {}
     }
     _ensurePoll();
   }

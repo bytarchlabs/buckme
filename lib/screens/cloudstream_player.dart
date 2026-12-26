@@ -1196,12 +1196,20 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     final request = ++_subtitleRequest;
     final sub = _subtitles[index - 1];
     try {
-      final res = await http.get(Uri.parse(sub.url), headers: sub.headers);
-      if (!mounted || request != _subtitleRequest) return;
-      if (res.statusCode != 200 || res.bodyBytes.length > 4 * 1024 * 1024) {
-        return;
+      String text;
+      if (sub.url.startsWith('file://') || sub.url.startsWith('/')) {
+        final path = sub.url.startsWith('file://')
+            ? Uri.parse(sub.url).toFilePath()
+            : sub.url;
+        text = utf8.decode(await File(path).readAsBytes(), allowMalformed: true);
+      } else {
+        final res = await http.get(Uri.parse(sub.url), headers: sub.headers);
+        if (!mounted || request != _subtitleRequest) return;
+        if (res.statusCode != 200 || res.bodyBytes.length > 4 * 1024 * 1024) {
+          return;
+        }
+        text = utf8.decode(res.bodyBytes, allowMalformed: true);
       }
-      final text = utf8.decode(res.bodyBytes, allowMalformed: true);
       final cues = _parseSubtitleCues(text);
       if (!mounted || request != _subtitleRequest) return;
       final pos = _controller?.value.position.inMilliseconds ?? 0;
@@ -1730,6 +1738,16 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
       url: source.url,
       headers: source.headers,
     );
+    if (item != null && _subtitles.isNotEmpty) {
+      await MediaDownloads.instance.addSubtitles(item, [
+        for (final subtitle in _subtitles)
+          DownloadSubtitle(
+            url: subtitle.url,
+            label: subtitle.label,
+            headers: subtitle.headers,
+          ),
+      ]);
+    }
     messenger?.showSnackBar(SnackBar(
         content: Text(item == null
             ? 'Already downloaded or downloading'

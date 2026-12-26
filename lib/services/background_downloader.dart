@@ -106,20 +106,47 @@ class BackgroundDownloader {
 
   /// Progress of an HLS download: state, segments (or bytes) and the final
   /// file path once done.
-  Future<({String state, int received, int total, String? path, String? error})>
-      hlsStatus(String id) async {
+  Future<
+      ({
+        String state,
+        int received,
+        int total,
+        int bytes,
+        bool paused,
+        String? path,
+        String? error
+      })> hlsStatus(String id) async {
     final res = await _channel
         .invokeMapMethod<String, dynamic>('hlsStatus', {'id': id});
     if (res == null) {
-      return (state: 'missing', received: 0, total: 0, path: null, error: null);
+      return (
+        state: 'missing',
+        received: 0,
+        total: 0,
+        bytes: 0,
+        paused: false,
+        path: null,
+        error: null
+      );
     }
     return (
       state: res['state']?.toString() ?? 'unknown',
       received: (res['received'] as num?)?.toInt() ?? 0,
       total: (res['total'] as num?)?.toInt() ?? 0,
+      bytes: (res['bytes'] as num?)?.toInt() ?? 0,
+      paused: res['paused'] == true,
       path: res['path']?.toString(),
       error: res['error']?.toString(),
     );
+  }
+
+  /// Pauses, resumes or stops a running HLS download ("pause", "resume",
+  /// "stop"); the notification actions do the same.
+  Future<void> hlsAction(String id, String action) async {
+    if (!isSupported) return;
+    try {
+      await _channel.invokeMethod('hlsAction', {'id': id, 'action': action});
+    } catch (_) {}
   }
 
   /// Cancels an HLS download and deletes its file.

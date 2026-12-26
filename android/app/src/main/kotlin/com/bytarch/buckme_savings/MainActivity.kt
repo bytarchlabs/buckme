@@ -201,6 +201,8 @@ class MainActivity : FlutterActivity() {
                             "state" to (task?.state ?: "missing"),
                             "received" to (task?.received ?: 0),
                             "total" to (task?.total ?: 0),
+                            "bytes" to (task?.bytes ?: 0L),
+                            "paused" to (task?.paused ?: false),
                             "path" to task?.path,
                             "error" to task?.error
                         )
@@ -216,6 +218,20 @@ class MainActivity : FlutterActivity() {
                         try {
                             File(path).delete()
                         } catch (_: Exception) {
+                        }
+                    }
+                    result.success(true)
+                }
+
+                "hlsAction" -> {
+                    val id = call.argument<String>("id") ?: ""
+                    val action = call.argument<String>("action") ?: ""
+                    val task = HlsDownloadService.tasks[id]
+                    if (task != null) {
+                        when (action) {
+                            "pause" -> task.paused = true
+                            "resume" -> task.paused = false
+                            "stop" -> task.cancelled = true
                         }
                     }
                     result.success(true)

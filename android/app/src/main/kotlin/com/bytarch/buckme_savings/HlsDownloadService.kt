@@ -47,9 +47,11 @@ class HlsTask(val id: String) {
     @Volatile var state: String = "queued"
     @Volatile var received: Int = 0
     @Volatile var total: Int = 0
+    @Volatile var bytes: Long = 0
     @Volatile var path: String? = null
     @Volatile var error: String? = null
     @Volatile var cancelled: Boolean = false
+    @Volatile var paused: Boolean = false
 }
 
 class HlsDownloadService : Service() {
@@ -62,6 +64,9 @@ class HlsDownloadService : Service() {
         const val EXTRA_FOLDER = "folder"
         const val EXTRA_TITLE = "title"
         const val EXTRA_HEADERS = "headers"
+        const val ACTION_PAUSE = "com.bytarch.buckme_savings.HLS_PAUSE"
+        const val ACTION_RESUME = "com.bytarch.buckme_savings.HLS_RESUME"
+        const val ACTION_STOP = "com.bytarch.buckme_savings.HLS_STOP"
 
         /// Every task of this process, by id.
         val tasks = ConcurrentHashMap<String, HlsTask>()
@@ -98,6 +103,25 @@ class HlsDownloadService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action
+        if (action == ACTION_PAUSE || action == ACTION_RESUME || action == ACTION_STOP) {
+            val id = intent.getStringExtra(EXTRA_ID) ?: ""
+            val task = tasks[id]
+            if (task != null) {
+                when (action) {
+                    ACTION_PAUSE -> task.paused = true
+                    ACTION_RESUME -> task.paused = false
+                    ACTION_STOP -> task.cancelled = true
+                }
+                val percent =
+                    if (task.total > 0) task.received * 100 / task.total else 0
+                getSystemService(NotificationManager::class.java).notify(
+                    NOTIFICATION_ID,
+                    buildNotification(task, progressText(task), percent),
+                )
+            }
+            return START_NOT_STICKY
+        }
         val id = intent?.getStringExtra(EXTRA_ID)
         val url = intent?.getStringExtra(EXTRA_URL)
         if (id.isNullOrEmpty() || url.isNullOrEmpty()) {
@@ -119,7 +143,9 @@ class HlsDownloadService : Service() {
                 headers = headers,
             )
         )
-        startForegroundCompat(buildNotification("Preparing download…", 0, true))
+        startForegroundCompat(
+            buildNotification(null, "Preparing download…", 0, true)
+        )
         ensureWorker()
         return START_NOT_STICKY
     }
@@ -363,13 +389,16 @@ class HlsDownloadService : Service() {
         try {
             val initUrl = playlist.initUrl
             if (initUrl != null) {
-                output.write(
+                val bytes =
                     fetchBytes(initUrl, headers, playlist.initOffset, playlist.initLength)
-                )
+                output.write(bytes)
+                task.bytes += bytes.size
                 task.received++
                 notifyProgress(task)
             }
             for (segment in playlist.segments) {
+                // Pause from the notification waits here; stop aborts.
+                while (task.paused && !task.cancelled) Thread.sleep(200)
                 if (task.cancelled) throw IllegalStateException("Cancelled")
                 val raw = fetchBytes(
                     segment.url,
@@ -388,6 +417,7 @@ class HlsDownloadService : Service() {
                     decryptAes128(raw, key, iv)
                 }
                 output.write(data)
+                task.bytes += data.size
                 task.received++
                 notifyProgress(task)
             }
@@ -515,16 +545,58 @@ class HlsDownloadService : Service() {
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(
             NOTIFICATION_ID,
-            buildNotification("Downloading ($percent%)", percent, false),
+            buildNotification(
+                task,
+                progressText(task),
+                percent,
+                task.total <= 0,
+            ),
         )
     }
 
+    private var lastBytes = 0L
+    private var lastAt = 0L
+    private var lastSpeedText = ""
+
+    private fun progressText(task: HlsTask): String {
+        val percent = if (task.total > 0) task.received * 100 / task.total else 0
+        val head = if (task.paused) "Paused ($percent%)" else "Downloading ($percent%)"
+        val mb = "%.1f".format(task.bytes / 1000000.0)
+        return "$head - $mb MB${speedText(task)}"
+    }
+
+    private fun speedText(task: HlsTask): String {
+        val now = System.currentTimeMillis()
+        val dt = now - lastAt
+        if (lastAt == 0L || dt >= 900) {
+            val delta = task.bytes - lastBytes
+            val speed = if (dt > 0) delta * 1000 / dt else 0L
+            lastBytes = task.bytes
+            lastAt = now
+            lastSpeedText =
+                if (speed > 0) " - ${"%.1f".format(speed / 1000000.0)} MB/s" else ""
+        }
+        return lastSpeedText
+    }
+
+    private fun actionIntent(id: String, action: String, code: Int):
+        android.app.PendingIntent {
+        val intent = Intent(this, HlsDownloadService::class.java).apply {
+            this.action = action
+            putExtra(EXTRA_ID, id)
+        }
+        val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+            android.app.PendingIntent.FLAG_IMMUTABLE
+        return android.app.PendingIntent.getService(this, code, intent, flags)
+    }
+
     private fun buildNotification(
+        task: HlsTask?,
         text: String,
         progress: Int,
-        indeterminate: Boolean,
+        indeterminate: Boolean = false,
     ): Notification {
-        if (Build.VERSION.SDK_INT >= 26) {
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
             val manager = getSystemService(NotificationManager::class.java)
             if (manager.getNotificationChannel(CHANNEL_ID) == null) {
                 manager.createNotificationChannel(
@@ -535,21 +607,44 @@ class HlsDownloadService : Service() {
                     )
                 )
             }
-            return Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("BuckMe download")
-                .setContentText(text)
-                .setSmallIcon(android.R.drawable.stat_sys_download)
-                .setProgress(100, progress, indeterminate)
-                .setOngoing(true)
-                .build()
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            Notification.Builder(this)
         }
-        return Notification.Builder(this)
+        builder
             .setContentTitle("BuckMe download")
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setProgress(100, progress, indeterminate)
             .setOngoing(true)
-            .build()
+            .setOnlyAlertOnce(true)
+        if (task != null && !task.cancelled) {
+            if (task.paused) {
+                builder.addAction(
+                    Notification.Action.Builder(
+                        android.R.drawable.ic_media_play,
+                        "Resume",
+                        actionIntent(task.id, ACTION_RESUME, 1),
+                    ).build()
+                )
+            } else {
+                builder.addAction(
+                    Notification.Action.Builder(
+                        android.R.drawable.ic_media_pause,
+                        "Pause",
+                        actionIntent(task.id, ACTION_PAUSE, 2),
+                    ).build()
+                )
+            }
+            builder.addAction(
+                Notification.Action.Builder(
+                    android.R.drawable.ic_menu_close_clear_cancel,
+                    "Stop",
+                    actionIntent(task.id, ACTION_STOP, 3),
+                ).build()
+            )
+        }
+        return builder.build()
     }
 
     private fun fetchText(url: String, headers: Map<String, String>): String {
