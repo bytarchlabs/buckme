@@ -666,6 +666,11 @@ const String kTmdbKey = '307b7b8ef035c6aa336900aef4e203bd';
 
 const String kTmdbImage = 'https://image.tmdb.org/t/p/w500';
 
+/// Session cache for TMDB responses: the home entries, details and search all
+/// ask for the same titles and a media session repeats them.
+final Map<String, Map<String, dynamic>> _tmdbCache =
+    <String, Map<String, dynamic>>{};
+
 /// A TMDB request as a map, or an empty map on failure.
 Future<Map<String, dynamic>> eTmdb(String path,
     [Map<String, String> extra = const <String, String>{}]) async {
@@ -673,8 +678,16 @@ Future<Map<String, dynamic>> eTmdb(String path,
   for (final entry in extra.entries) {
     query.add('${entry.key}=${Uri.encodeQueryComponent(entry.value)}');
   }
+  final key = '$path?${extra.entries.map((e) => '${e.key}=${e.value}').join('&')}';
+  final cached = _tmdbCache[key];
+  if (cached != null) return cached;
   final data = await eFetchJson('$kTmdbApi$path?${query.join('&')}');
-  return eMap(data);
+  final map = eMap(data);
+  if (map.isNotEmpty) {
+    if (_tmdbCache.length >= 300) _tmdbCache.clear();
+    _tmdbCache[key] = map;
+  }
+  return map;
 }
 
 /// The TMDB media type of a search result ('movie' or 'tv'), or "".

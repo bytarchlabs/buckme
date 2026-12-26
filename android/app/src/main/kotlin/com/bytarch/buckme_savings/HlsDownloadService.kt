@@ -2,9 +2,10 @@
 //
 // Android's DownloadManager cannot save an HLS playlist: it would only store
 // the .m3u8 text. This service fetches the playlist, downloads every segment
-// (AES-128 decrypted when the playlist asks for it), concatenates them into a
-// .ts (MPEG-TS) or .mp4 (fMP4, when the playlist has an EXT-X-MAP init
-// section) file and reports progress through HlsDownloads.
+// (AES-128 decrypted when the playlist asks for it), concatenates them and -
+// when the stream has a separate audio rendition - muxes the audio and video
+// tracks into one MP4 with MediaExtractor/MediaMuxer, so the saved file always
+// plays with sound.
 //
 // The task state lives in a companion map, read by MainActivity's
 // "hlsStatus" channel method; the service keeps running when the app is
@@ -19,19 +20,27 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
 import android.os.Build
 import android.os.Environment
 import android.os.IBinder
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import kotlin.math.max
+import kotlin.math.min
 
 /// One HLS download as seen by the UI.
 class HlsTask(val id: String) {
@@ -65,6 +74,13 @@ class HlsDownloadService : Service() {
         val sequence: Long,
         val rangeOffset: Long,
         val rangeLength: Long,
+    )
+
+    private class Playlist(
+        val segments: List<Segment>,
+        val initUrl: String?,
+        val initOffset: Long,
+        val initLength: Long,
     )
 
     private class Job(
@@ -155,22 +171,22 @@ class HlsDownloadService : Service() {
 
     private fun download(job: Job, task: HlsTask) {
         task.state = "running"
-        val mediaUrl: String
         var playlist = fetchText(job.url, job.headers)
-        var baseUrl = job.url
+        var mediaUrl = job.url
+        var audioUrl: String? = null
         if (playlist.contains("#EXT-X-STREAM-INF")) {
             var bestUri: String? = null
             var bestBandwidth = -1L
             var bestHasResolution = false
-            var bestHasAudioGroup = false
+            var bestAudioGroup: String? = null
             val lines = playlist.lines()
             for (i in lines.indices) {
                 val line = lines[i].trim()
                 if (!line.startsWith("#EXT-X-STREAM-INF")) continue
-                val bandwidth = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues
-                    ?.getOrNull(1)?.toLongOrNull() ?: 0L
-                val hasResolution = line.contains("RESOLUTION=")
-                val hasAudioGroup = line.contains("AUDIO=")
+                val attributes = parseAttributes(line.substringAfter(":"))
+                val bandwidth = attributes["BANDWIDTH"]?.toLongOrNull() ?: 0L
+                val hasResolution = attributes.containsKey("RESOLUTION")
+                val audioGroup = attributes["AUDIO"]
                 var uri: String? = null
                 for (j in i + 1 until lines.size) {
                     val next = lines[j].trim()
@@ -189,25 +205,86 @@ class HlsDownloadService : Service() {
                 if (better) {
                     bestBandwidth = bandwidth
                     bestHasResolution = hasResolution
-                    bestHasAudioGroup = hasAudioGroup
+                    bestAudioGroup = audioGroup
                     bestUri = uri
                 }
             }
             if (bestUri == null) throw IllegalStateException("Empty HLS master")
-            // A separate audio rendition would produce a silent video: this
-            // downloader cannot mux it, so refuse instead.
-            if (bestHasAudioGroup && playlist.contains("#EXT-X-MEDIA:")) {
-                throw IllegalStateException(
-                    "This stream has a separate audio track; it cannot be downloaded with audio"
-                )
-            }
-            baseUrl = resolve(baseUrl, bestUri)
-            mediaUrl = baseUrl
+            mediaUrl = resolve(mediaUrl, bestUri)
             playlist = fetchText(mediaUrl, job.headers)
-        } else {
-            mediaUrl = job.url
+            audioUrl = audioRendition(lines, bestAudioGroup, mediaUrl)
         }
 
+        val video = parsePlaylist(playlist, mediaUrl)
+        if (video.segments.isEmpty()) throw IllegalStateException("No HLS segments")
+        var audio: Playlist? = null
+        if (audioUrl != null) {
+            try {
+                audio = parsePlaylist(
+                    fetchText(audioUrl, job.headers),
+                    audioUrl,
+                )
+            } catch (_: Exception) {
+                audio = null
+            }
+        }
+        task.total = video.segments.size + (audio?.segments.size ?: 0)
+        task.received = 0
+
+        val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), job.folder)
+        if (!dir.exists()) dir.mkdirs()
+        val videoPart = File(dir, "${job.fileName}.video.part")
+        val audioPart = File(dir, "${job.fileName}.audio.part")
+        val keys = HashMap<String, ByteArray>()
+        writePlaylist(video, job.headers, videoPart, keys, task)
+        if (audio != null) {
+            writePlaylist(audio, job.headers, audioPart, keys, task)
+        }
+        if (audio != null) {
+            // Mux both tracks into one MP4 so the saved file has sound.
+            val target = File(dir, "${job.fileName}.mp4")
+            if (target.exists()) target.delete()
+            mux(videoPart, audioPart, target)
+            videoPart.delete()
+            audioPart.delete()
+            task.path = target.absolutePath
+        } else {
+            val finalName = if (video.initUrl != null) {
+                "${job.fileName}.mp4"
+            } else {
+                "${job.fileName}.ts"
+            }
+            val target = File(dir, finalName)
+            if (target.exists()) target.delete()
+            videoPart.renameTo(target)
+            task.path = target.absolutePath
+        }
+        task.state = "success"
+    }
+
+    /// The audio playlist of the chosen variant's AUDIO group, if any.
+    private fun audioRendition(
+        masterLines: List<String>,
+        group: String?,
+        base: String,
+    ): String? {
+        if (group.isNullOrEmpty()) return null
+        var fallback: String? = null
+        for (line in masterLines) {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("#EXT-X-MEDIA:")) continue
+            val attributes = parseAttributes(trimmed.substringAfter(":"))
+            if (attributes["TYPE"] != "AUDIO") continue
+            if (attributes["GROUP-ID"] != group) continue
+            val uri = attributes["URI"] ?: continue
+            val resolved = resolve(base, uri)
+            if (attributes["DEFAULT"] == "YES") return resolved
+            if (fallback == null) fallback = resolved
+        }
+        return fallback
+    }
+
+    private fun parsePlaylist(text: String, baseUrl: String): Playlist {
         val segments = mutableListOf<Segment>()
         var initUrl: String? = null
         var initOffset = 0L
@@ -217,28 +294,31 @@ class HlsDownloadService : Service() {
         var mediaSequence = 0L
         var pendingRange: Pair<Long, Long>? = null
         var rangeEnd = 0L
-        for (raw in playlist.lines()) {
+        for (raw in text.lines()) {
             val line = raw.trim()
             when {
                 line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> {
                     mediaSequence = line.substringAfter(":").trim().toLongOrNull() ?: 0L
                 }
                 line.startsWith("#EXT-X-KEY:") -> {
-                    val attrs = parseAttributes(line.substringAfter(":"))
-                    val method = attrs["METHOD"] ?: "NONE"
-                    if (method == "NONE") {
-                        keyUrl = null
-                        keyIv = null
-                    } else if (method == "AES-128") {
-                        keyUrl = attrs["URI"]?.let { resolve(mediaUrl, it) }
-                        keyIv = attrs["IV"]?.removePrefix("0x")?.let { hexToBytes(it) }
+                    val attributes = parseAttributes(line.substringAfter(":"))
+                    when (attributes["METHOD"] ?: "NONE") {
+                        "AES-128" -> {
+                            keyUrl = attributes["URI"]?.let { resolve(baseUrl, it) }
+                            keyIv = attributes["IV"]?.removePrefix("0x")
+                                ?.let { hexToBytes(it) }
+                        }
+                        else -> {
+                            keyUrl = null
+                            keyIv = null
+                        }
                     }
                 }
                 line.startsWith("#EXT-X-MAP:") -> {
-                    val attrs = parseAttributes(line.substringAfter(":"))
-                    val uri = attrs["URI"] ?: continue
-                    initUrl = resolve(mediaUrl, uri)
-                    val range = attrs["BYTERANGE"]
+                    val attributes = parseAttributes(line.substringAfter(":"))
+                    val uri = attributes["URI"] ?: continue
+                    initUrl = resolve(baseUrl, uri)
+                    val range = attributes["BYTERANGE"]
                     if (range != null) {
                         val parts = range.split("@")
                         initLength = parts[0].toLongOrNull() ?: -1L
@@ -258,7 +338,7 @@ class HlsDownloadService : Service() {
                     pendingRange = null
                     segments.add(
                         Segment(
-                            url = resolve(mediaUrl, line),
+                            url = resolve(baseUrl, line),
                             keyUrl = keyUrl,
                             iv = keyIv,
                             sequence = mediaSequence + segments.size,
@@ -269,66 +349,169 @@ class HlsDownloadService : Service() {
                 }
             }
         }
-        if (segments.isEmpty()) throw IllegalStateException("No HLS segments")
+        return Playlist(segments, initUrl, initOffset, initLength)
+    }
 
-        task.total = segments.size + if (initUrl != null) 1 else 0
-        task.received = 0
-        val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), job.folder)
-        if (!dir.exists()) dir.mkdirs()
-        val part = File(dir, "${job.fileName}.part")
-        val output = FileOutputStream(part)
-        val keys = HashMap<String, ByteArray>()
+    private fun writePlaylist(
+        playlist: Playlist,
+        headers: Map<String, String>,
+        target: File,
+        keys: MutableMap<String, ByteArray>,
+        task: HlsTask,
+    ) {
+        val output = FileOutputStream(target)
         try {
+            val initUrl = playlist.initUrl
             if (initUrl != null) {
-                val bytes = fetchBytes(initUrl!!, job.headers, initOffset, initLength)
-                output.write(bytes)
+                output.write(
+                    fetchBytes(initUrl, headers, playlist.initOffset, playlist.initLength)
+                )
                 task.received++
-                notifyProgress(job.title, task)
+                notifyProgress(task)
             }
-            for (segment in segments) {
+            for (segment in playlist.segments) {
                 if (task.cancelled) throw IllegalStateException("Cancelled")
                 val raw = fetchBytes(
                     segment.url,
-                    job.headers,
+                    headers,
                     segment.rangeOffset,
                     segment.rangeLength,
                 )
-                val data = if (segment.keyUrl == null) {
+                val keyUrl = segment.keyUrl
+                val data = if (keyUrl == null) {
                     raw
                 } else {
-                    val key = keys[segment.keyUrl!!]
-                        ?: fetchBytes(segment.keyUrl!!, job.headers).also {
-                            keys[segment.keyUrl!!] = it
-                        }
+                    val key = keys[keyUrl] ?: fetchBytes(keyUrl, headers).also {
+                        keys[keyUrl] = it
+                    }
                     val iv = segment.iv ?: sequenceIv(segment.sequence)
                     decryptAes128(raw, key, iv)
                 }
                 output.write(data)
                 task.received++
-                notifyProgress(job.title, task)
+                notifyProgress(task)
             }
         } finally {
             output.close()
-            if (task.cancelled) part.delete()
+            if (task.cancelled) target.delete()
         }
-        val finalName = if (initUrl != null) "${job.fileName}.mp4" else "${job.fileName}.ts"
-        val target = File(dir, finalName)
-        if (target.exists()) target.delete()
-        part.renameTo(target)
-        task.path = target.absolutePath
-        task.state = "success"
     }
 
-    private fun notifyProgress(title: String, task: HlsTask) {
-        val percent = if (task.total > 0) {
-            (task.received * 100 / task.total)
+    /// Combines the video-only and audio-only files into one MP4 track pair.
+    private fun mux(videoFile: File, audioFile: File, target: File) {
+        val videoExtractor = MediaExtractor()
+        val audioExtractor = MediaExtractor()
+        val muxer = MediaMuxer(
+            target.absolutePath,
+            MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4,
+        )
+        try {
+            videoExtractor.setDataSource(videoFile.absolutePath)
+            audioExtractor.setDataSource(audioFile.absolutePath)
+            val videoTrack = firstTrack(videoExtractor, "video/")
+            val audioTrack = firstTrack(audioExtractor, "audio/")
+            videoExtractor.selectTrack(videoTrack)
+            audioExtractor.selectTrack(audioTrack)
+            val videoFormat = videoExtractor.getTrackFormat(videoTrack)
+            val audioFormat = audioExtractor.getTrackFormat(audioTrack)
+            val videoOut = muxer.addTrack(videoFormat)
+            val audioOut = muxer.addTrack(audioFormat)
+            muxer.start()
+            val videoBuffer = newBuffer(videoFormat)
+            val audioBuffer = newBuffer(audioFormat)
+            val videoInfo = MediaCodec.BufferInfo()
+            val audioInfo = MediaCodec.BufferInfo()
+            // Both tracks share the media timeline; align their first
+            // timestamps so the muxed file keeps the original sync.
+            val videoStart = videoExtractor.sampleTime
+            val audioStart = audioExtractor.sampleTime
+            var offset = 0L
+            if (videoStart >= 0 && audioStart >= 0) {
+                offset = min(videoStart, audioStart)
+            }
+            var videoDone = videoExtractor.sampleSize < 0
+            var audioDone = audioExtractor.sampleSize < 0
+            while (!videoDone || !audioDone) {
+                val videoTime =
+                    if (videoDone) Long.MAX_VALUE else videoExtractor.sampleTime
+                val audioTime =
+                    if (audioDone) Long.MAX_VALUE else audioExtractor.sampleTime
+                if (videoTime <= audioTime) {
+                    val size = videoExtractor.readSampleData(videoBuffer, 0)
+                    if (size < 0) {
+                        videoDone = true
+                    } else {
+                        fillInfo(videoInfo, size, videoExtractor)
+                        videoInfo.presentationTimeUs =
+                            max(0L, videoInfo.presentationTimeUs - offset)
+                        muxer.writeSampleData(videoOut, videoBuffer, videoInfo)
+                        if (!videoExtractor.advance()) videoDone = true
+                    }
+                } else {
+                    val size = audioExtractor.readSampleData(audioBuffer, 0)
+                    if (size < 0) {
+                        audioDone = true
+                    } else {
+                        fillInfo(audioInfo, size, audioExtractor)
+                        audioInfo.presentationTimeUs =
+                            max(0L, audioInfo.presentationTimeUs - offset)
+                        muxer.writeSampleData(audioOut, audioBuffer, audioInfo)
+                        if (!audioExtractor.advance()) audioDone = true
+                    }
+                }
+            }
+            muxer.stop()
+        } finally {
+            try {
+                muxer.release()
+            } catch (_: Exception) {
+            }
+            videoExtractor.release()
+            audioExtractor.release()
+            if (!target.exists()) throw IllegalStateException("Muxing failed")
+        }
+    }
+
+    private fun firstTrack(extractor: MediaExtractor, prefix: String): Int {
+        for (i in 0 until extractor.trackCount) {
+            val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME)
+            if (mime?.startsWith(prefix) == true) return i
+        }
+        throw IllegalStateException("No $prefix track in the downloaded stream")
+    }
+
+    private fun newBuffer(format: MediaFormat): ByteBuffer {
+        val size = if (format.containsKey(MediaFormat.KEY_MAX_INPUT_SIZE)) {
+            format.getInteger(MediaFormat.KEY_MAX_INPUT_SIZE)
         } else {
             0
         }
+        return ByteBuffer.allocateDirect(max(size, 1 shl 20))
+    }
+
+    private fun fillInfo(
+        info: MediaCodec.BufferInfo,
+        size: Int,
+        extractor: MediaExtractor,
+    ) {
+        info.offset = 0
+        info.size = size
+        info.presentationTimeUs = extractor.sampleTime
+        info.flags = if (extractor.sampleFlags and
+            MediaExtractor.SAMPLE_FLAG_SYNC != 0
+        ) {
+            MediaCodec.BUFFER_FLAG_KEY_FRAME
+        } else {
+            0
+        }
+    }
+
+    private fun notifyProgress(task: HlsTask) {
+        val percent = if (task.total > 0) task.received * 100 / task.total else 0
         val manager = getSystemService(NotificationManager::class.java)
         manager.notify(
             NOTIFICATION_ID,
-            buildNotification("$title ($percent%)", percent, false),
+            buildNotification("Downloading ($percent%)", percent, false),
         )
     }
 

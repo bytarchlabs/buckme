@@ -1312,6 +1312,13 @@ class EclipsiaProvider extends Provider {
       <String, List<MediaRow>>{};
   static final Map<String, DateTime> _homeCacheAt = <String, DateTime>{};
 
+  /// Resolved streams per episode for a few minutes, so reopening or
+  /// retrying is instant.
+  static final Map<String, List<EStream>> _streamCache =
+      <String, List<EStream>>{};
+  static final Map<String, DateTime> _streamCacheAt = <String, DateTime>{};
+  static const Duration _streamCacheTtl = Duration(minutes: 5);
+
   @override
   String get category {
     final category = _category;
@@ -1705,9 +1712,15 @@ class EclipsiaProvider extends Provider {
     return out;
   }
 
+  /// Session cache of catalog-to-TMDB lookups (the same anime appears in
+  /// several shelves and searches).
+  static final Map<String, ETmdbTitle?> _mapCache = <String, ETmdbTitle?>{};
+
   static Future<ETmdbTitle?> _mapToTmdb(String rawTitle, int year) async {
     final wanted = rawTitle.trim().toLowerCase();
     if (wanted.isEmpty) return null;
+    final cacheKey = '$wanted|$year';
+    if (_mapCache.containsKey(cacheKey)) return _mapCache[cacheKey];
     final results = await eTmdbSearch(rawTitle);
     ETmdbTitle? best;
     var bestScore = -1;
@@ -1727,7 +1740,10 @@ class EclipsiaProvider extends Provider {
         best = item;
       }
     }
-    return bestScore > 0 ? best : null;
+    final found = bestScore > 0 ? best : null;
+    if (_mapCache.length >= 300) _mapCache.clear();
+    _mapCache[cacheKey] = found;
+    return found;
   }
 
   @override
@@ -1807,6 +1823,21 @@ class EclipsiaProvider extends Provider {
       episode: episode,
       title: title.name,
     );
+    final cacheKey = '$id|${entry.data}';
+    final cached = _streamCache[cacheKey];
+    final cachedAt = _streamCacheAt[cacheKey];
+    if (cached != null &&
+        cachedAt != null &&
+        DateTime.now().difference(cachedAt) < _streamCacheTtl) {
+      ePushSources(cached,
+          subtitles: <ESubtitle>[
+            for (final stream in cached) ...stream.subtitles,
+          ],
+          tag: entry.data,
+          done: 1,
+          total: 1);
+      return _linksFor(cached);
+    }
     final all = <EStream>[];
     // Every source is pulled - nothing stops early - but only a few at a
     // time: the interpreter shares the UI isolate with the app, so
@@ -1817,7 +1848,10 @@ class EclipsiaProvider extends Provider {
     final pages = <String>[];
     final total = sources.length;
     var completed = 0;
-    const concurrency = 3;
+    // Network-bound: several sources in flight at once finishes much sooner.
+    // The interpreter shares the UI isolate, so it is still bounded and
+    // yields between sources.
+    const concurrency = 6;
     var next = 0;
     // Set once a source resolved: a download does not need the rest.
     var stop = false;
@@ -1928,6 +1962,15 @@ class EclipsiaProvider extends Provider {
     }
     final ordered = eSortStreams(eDedupe(all));
     if (ordered.isEmpty) return null;
+    // Keep the result for a few minutes: reopening the episode or retrying
+    // the source list is then instant.
+    _streamCache[cacheKey] = ordered;
+    _streamCacheAt[cacheKey] = DateTime.now();
+    return _linksFor(ordered);
+  }
+
+  /// The StreamLinks payload for already ordered streams.
+  StreamLinks _linksFor(List<EStream> ordered) {
     final best = ordered.first;
     return StreamLinks(
       videoUrl: best.url,
