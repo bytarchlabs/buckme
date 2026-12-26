@@ -217,16 +217,21 @@ class _ProviderInfo {
     required this.id,
     required this.name,
     required this.description,
+    this.type = '',
   });
 
   final String id;
   final String name;
   final String description;
 
+  /// The content type group shown in the provider sheet (Movies, Anime, ...).
+  final String type;
+
   factory _ProviderInfo.fromMap(Map<String, dynamic> m) => _ProviderInfo(
         id: (m['id'] ?? '').toString(),
         name: (m['name'] ?? '').toString(),
         description: (m['description'] ?? '').toString(),
+        type: (m['type'] ?? '').toString(),
       );
 }
 
@@ -658,6 +663,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
 
   Future<void> _pickProvider() async {
     if (_providers.isEmpty) return;
+    final sheetRows = _providerSheetRows();
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _boxItem,
@@ -685,45 +691,60 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
               Flexible(
                 child: ListView.builder(
                   shrinkWrap: true,
-                  itemCount: _providers.length,
-                  itemBuilder: (context, i) => InkWell(
-                    onTap: () {
-                      _setProvider(i);
-                      Navigator.pop(ctx);
-                    },
-                    child: Container(
-                      height: 54,
-                      padding: const EdgeInsets.symmetric(horizontal: 24),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Text(_providers[i].name,
-                                style: TextStyle(
-                                    color: _text,
-                                    fontSize: 16,
-                                    fontWeight: i == _provider
-                                        ? FontWeight.bold
-                                        : FontWeight.w500)),
-                          ),
-                          if (i == _provider)
-                            const Icon(Icons.check, color: _primary, size: 22),
-                          IconButton(
-                            onPressed: () {
-                              _toggleProvider(i);
-                              setSheetState(() {});
-                            },
-                            icon: Icon(
-                              i < _providersOn.length && _providersOn[i]
-                                  ? Icons.visibility_outlined
-                                  : Icons.visibility_off_outlined,
-                              color: _grayText,
-                              size: 20,
+                  itemCount: sheetRows.length,
+                  itemBuilder: (context, row) {
+                    final entry = sheetRows[row];
+                    if (entry is String) {
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(24, 14, 24, 4),
+                        child: Text(entry.toUpperCase(),
+                            style: const TextStyle(
+                                color: _grayText,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                letterSpacing: 0.6)),
+                      );
+                    }
+                    final i = entry as int;
+                    return InkWell(
+                      onTap: () {
+                        _setProvider(i);
+                        Navigator.pop(ctx);
+                      },
+                      child: Container(
+                        height: 54,
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(_providers[i].name,
+                                  style: TextStyle(
+                                      color: _text,
+                                      fontSize: 16,
+                                      fontWeight: i == _provider
+                                          ? FontWeight.bold
+                                          : FontWeight.w500)),
                             ),
-                          ),
-                        ],
+                            if (i == _provider)
+                              const Icon(Icons.check, color: _primary, size: 22),
+                            IconButton(
+                              onPressed: () {
+                                _toggleProvider(i);
+                                setSheetState(() {});
+                              },
+                              icon: Icon(
+                                i < _providersOn.length && _providersOn[i]
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                                color: _grayText,
+                                size: 20,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
               ),
               const SizedBox(height: 16),
@@ -734,6 +755,52 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       ),
     );
     await _saveLibrary();
+  }
+
+  /// The provider sheet as flat rows: a type header (String) before each
+  /// group, then the provider indices (int) of that group. Typed providers
+  /// come first, grouped by type; untyped ones fall under "Other".
+  List<Object> _providerSheetRows() {
+    const preferred = [
+      'Movies',
+      'TV Shows',
+      'Anime',
+      'Korean Drama',
+      'Streaming',
+    ];
+    int rank(String type) {
+      final index = preferred.indexOf(type);
+      return index < 0 ? preferred.length : index;
+    }
+
+    final types = <String>[];
+    for (final provider in _providers) {
+      if (provider.type.isNotEmpty && !types.contains(provider.type)) {
+        types.add(provider.type);
+      }
+    }
+    types.sort((a, b) => rank(a).compareTo(rank(b)));
+    final rows = <Object>[];
+    final used = <int>{};
+    for (final type in types) {
+      final indices = [
+        for (var i = 0; i < _providers.length; i++)
+          if (_providers[i].type == type) i,
+      ];
+      if (indices.isEmpty) continue;
+      rows.add(type);
+      rows.addAll(indices);
+      used.addAll(indices);
+    }
+    final others = [
+      for (var i = 0; i < _providers.length; i++)
+        if (!used.contains(i)) i,
+    ];
+    if (others.isNotEmpty) {
+      rows.add('Other');
+      rows.addAll(others);
+    }
+    return rows;
   }
 
   void _setProvider(int index) {
