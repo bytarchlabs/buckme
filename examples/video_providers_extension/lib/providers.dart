@@ -1048,7 +1048,7 @@ class YouTubeProvider extends Provider {
     final videoId = _videoIdOf(sourceUrl);
     if (videoId.isEmpty) return null;
     final innertube = await _innertubeStream(videoId);
-    if (innertube.isNotEmpty) return StreamLinks(videoUrl: innertube);
+    if (innertube.isNotEmpty) return _linksFrom(innertube);
     try {
       final html =
           await hostFetch('$_base/watch?v=$videoId&hl=en&gl=US');
@@ -1118,7 +1118,7 @@ class YouTubeProvider extends Provider {
     return null;
   }
 
-  Future<String> _innertubeStream(String videoId) async {
+  Future<List<Map<String, dynamic>>> _innertubeStream(String videoId) async {
     try {
       final body = <String, dynamic>{
         'context': <String, dynamic>{
@@ -1148,29 +1148,70 @@ class YouTubeProvider extends Provider {
             'Referer': 'https://www.youtube.com/',
           });
       final rawBody = _s(response['body']);
-      if (rawBody.isEmpty) return '';
+      if (rawBody.isEmpty) return const <Map<String, dynamic>>[];
       final player = _mapOf(hostJsonDecode(rawBody));
       final streaming = _mapOf(player['streamingData']);
-      final hls = _s(streaming['hlsManifestUrl']);
-      if (hls.isNotEmpty) return hls;
+      final sources = <Map<String, dynamic>>[];
+      // Muxed progressive formats first: they always carry audio.
       final formats = streaming['formats'];
       if (formats is List) {
-        var best = '';
-        var bestHeight = -1;
+        final muxed = <Map<dynamic, dynamic>>[];
         for (final item in formats) {
           if (item is! Map) continue;
-          final url = _s(item['url']);
-          if (!url.startsWith('http')) continue;
-          final height = int.tryParse(_s(item['height'])) ?? 0;
-          if (best.isEmpty || height > bestHeight) {
-            best = url;
-            bestHeight = height;
-          }
+          if (!_s(item['url']).startsWith('http')) continue;
+          muxed.add(item);
         }
-        return best;
+        muxed.sort((a, b) =>
+            (int.tryParse(_s(b['height'])) ?? 0) -
+            (int.tryParse(_s(a['height'])) ?? 0));
+        for (final item in muxed.take(6)) {
+          final height = int.tryParse(_s(item['height'])) ?? 0;
+          sources.add(<String, dynamic>{
+            'url': _s(item['url']),
+            'label': height > 0 ? 'YouTube ${height}p' : 'YouTube',
+            'quality': height,
+            'headers': <String, String>{},
+          });
+        }
       }
+      // HLS carries every resolution (the audio can be a separate group).
+      final hls = _s(streaming['hlsManifestUrl']);
+      if (hls.isNotEmpty) {
+        sources.add(<String, dynamic>{
+          'url': hls,
+          'label': 'YouTube HLS',
+          'quality': 0,
+          'headers': <String, String>{},
+        });
+      }
+      // DASH plays in the player but cannot be downloaded.
+      final dash = _s(streaming['dashManifestUrl']);
+      if (dash.isNotEmpty) {
+        sources.add(<String, dynamic>{
+          'url': dash,
+          'label': 'YouTube DASH',
+          'quality': 0,
+          'headers': <String, String>{},
+        });
+      }
+      return sources;
     } catch (_) {}
-    return '';
+    return const <Map<String, dynamic>>[];
+  }
+
+  /// StreamLinks from a list of source maps (best first).
+  StreamLinks _linksFrom(List<Map<String, dynamic>> sources) {
+    final first = sources.first;
+    return StreamLinks(
+      videoUrl: (first['url'] ?? '').toString(),
+      headers: first['headers'] is Map
+          ? <String, String>{
+              for (final e in (first['headers'] as Map).entries)
+                e.key.toString(): e.value.toString(),
+            }
+          : const <String, String>{},
+      sources: sources,
+    );
   }
 
   static String _videoIdOf(String url) {

@@ -24,7 +24,9 @@
 // ExtensionHostApi permission checks are the outer ring. An extension that
 // tries `dart:io` gets a runtime error, not host data.
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:isolate';
 
 import 'package:flutter/material.dart';
 import 'package:tom_d4rt/tom_d4rt.dart';
@@ -775,8 +777,22 @@ class ExtensionRuntime {
         entrypoint: manifest.entrypoint,
         sources: sources,
       );
-      final interpreter = _runner.interpreter;
       ExtensionApiRegistry.instance.register(api);
+      // Media calls are the heavy interpreter work: run them in a background
+      // isolate so browsing and the player stay smooth. Host calls are
+      // proxied back to this isolate, where the plugins live. Falls back to
+      // running inline when the interpreter cannot run off the UI isolate.
+      if (await _supportsIsolatedMedia()) {
+        try {
+          return await _runMediaInIsolate(
+              prepared, manifest.entrypoint, requestJson);
+        } catch (e) {
+          // Any isolate failure retries inline: the call must still work,
+          // even if it means the old (blocking) path.
+          debugPrint('Extension media isolate failed, running inline: $e');
+        }
+      }
+      final interpreter = _runner.interpreter;
       final raw = await interpreter.executeAsAsync<Object?>(
         library: manifest.entrypoint,
         sources: prepared,
@@ -2026,5 +2042,143 @@ class ExtensionRuntime {
       default:
         throw StateError('Unknown host API operation "$op"');
     }
+  }
+}
+
+// ---- isolated media calls ----
+//
+// The interpreter is CPU-bound and, inline, it blocks the UI isolate while a
+// provider resolves dozens of sources. Media calls are therefore run in a
+// background isolate with their own interpreter; the host API functions they
+// call are forwarded to the main isolate (where the plugins and the
+// ExtensionHostApi live) over ports.
+
+Future<bool>? _isolateSupport;
+
+/// Whether a headless interpreter can run in a background isolate. Probed
+/// once; false keeps media calls inline (the old behaviour).
+Future<bool> _supportsIsolatedMedia() {
+  return _isolateSupport ??= Isolate.run(() async {
+    try {
+      final runner =
+          SourceFlutterD4rt.withInterpreter(D4rt(reuseAcrossRuns: false));
+      final raw = await runner.interpreter.executeAsAsync<Object?>(
+        library: 'probe.dart',
+        sources: <String, String>{
+          'probe.dart': "import 'package:flutter/material.dart';\n"
+              'Future<int> probe() async => 1 + 1;',
+        },
+        basePath: null,
+        allowFileSystemImports: false,
+        name: 'probe',
+        positionalArgs: const <Object?>[],
+      );
+      return raw == 2;
+    } catch (_) {
+      return false;
+    }
+  });
+}
+
+/// Runs the extension's media entrypoint in a background isolate and returns
+/// its result string.
+Future<String> _runMediaInIsolate(
+  Map<String, String> prepared,
+  String entrypoint,
+  String requestJson,
+) async {
+  final hostCalls = ReceivePort();
+  final results = ReceivePort();
+  final done = Completer<List<Object?>>();
+  hostCalls.listen((message) async {
+    if (message is! List || message.length != 2) return;
+    final SendPort reply = message[0] as SendPort;
+    final positional = message[1];
+    try {
+      Object? value =
+          ExtensionRuntime.instance._dispatchHostCall(positional as List);
+      if (value is Future) value = await value;
+      reply.send(<Object?>['ok', value]);
+    } catch (e) {
+      reply.send(<Object?>['error', e.toString()]);
+    }
+  });
+  results.listen((message) {
+    if (done.isCompleted) return;
+    if (message is List) {
+      done.complete(message.cast<Object?>());
+    } else if (message != null) {
+      done.complete(<Object?>['error', message.toString()]);
+    }
+  });
+  final isolate = await Isolate.spawn(
+    _mediaIsolateEntry,
+    <Object?>[
+      hostCalls.sendPort,
+      results.sendPort,
+      prepared,
+      entrypoint,
+      requestJson,
+    ],
+    onError: results.sendPort,
+  );
+  try {
+    final message = await done.future.timeout(
+      const Duration(minutes: 15),
+      onTimeout: () => <Object?>['error', 'media call timed out'],
+    );
+    if (message.isNotEmpty && message[0] == 'ok') {
+      return (message[1] ?? '').toString();
+    }
+    throw StateError(
+        message.length > 1 ? message[1].toString() : 'media call failed');
+  } finally {
+    isolate.kill(priority: Isolate.immediate);
+    hostCalls.close();
+    results.close();
+  }
+}
+
+/// The background isolate: a headless interpreter whose `buckmeHostCall`
+/// dispatcher forwards every host call to the main isolate and waits for the
+/// answer.
+Future<void> _mediaIsolateEntry(List<Object?> message) async {
+  final SendPort hostCalls = message[0] as SendPort;
+  final SendPort results = message[1] as SendPort;
+  final prepared = Map<String, String>.from(message[2] as Map);
+  final entrypoint = message[3] as String;
+  final requestJson = message[4] as String;
+  try {
+    final runner =
+        SourceFlutterD4rt.withInterpreter(D4rt(reuseAcrossRuns: false));
+    final interpreter = runner.interpreter;
+    if (interpreter.providePackage(_hostDispatcherPackage) == false) {
+      interpreter.registertopLevelFunction(
+        'buckmeHostCall',
+        (visitor, positional, named, typeArgs) async {
+          final reply = ReceivePort();
+          hostCalls.send(<Object?>[reply.sendPort, positional]);
+          final answer = await reply.first;
+          reply.close();
+          if (answer is List && answer.isNotEmpty) {
+            if (answer[0] == 'error') throw StateError(answer[1].toString());
+            return answer[1];
+          }
+          return null;
+        },
+        kHostDispatcherLibrary,
+      );
+    }
+    final raw = await interpreter.executeAsAsync<Object?>(
+      library: entrypoint,
+      sources: prepared,
+      basePath: null,
+      allowFileSystemImports: false,
+      name: 'mediaOp',
+      positionalArgs: <Object?>[requestJson],
+    );
+    results.send(<Object?>['ok', raw is String ? raw : '${raw ?? ''}']);
+  } catch (e) {
+    results.send(<Object?>['error', e.toString()]);
   }
 }

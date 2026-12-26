@@ -204,6 +204,7 @@ class HlsDownloadService : Service() {
             var bestUri: String? = null
             var bestBandwidth = -1L
             var bestHasResolution = false
+            var bestHasAvc = false
             var bestAudioGroup: String? = null
             val lines = playlist.lines()
             for (i in lines.indices) {
@@ -212,6 +213,9 @@ class HlsDownloadService : Service() {
                 val attributes = parseAttributes(line.substringAfter(":"))
                 val bandwidth = attributes["BANDWIDTH"]?.toLongOrNull() ?: 0L
                 val hasResolution = attributes.containsKey("RESOLUTION")
+                // H.264 is the one video codec MediaMuxer reliably writes to
+                // MP4 alongside AAC; YouTube also offers VP9/AV1 variants.
+                val hasAvc = attributes["CODECS"]?.contains("avc1") == true
                 val audioGroup = attributes["AUDIO"]
                 var uri: String? = null
                 for (j in i + 1 until lines.size) {
@@ -221,16 +225,21 @@ class HlsDownloadService : Service() {
                     break
                 }
                 if (uri == null) continue
-                // Prefer a variant with a resolution (not an audio-only one).
+                // Prefer H.264, then a variant with a resolution (not an
+                // audio-only one), then the highest bandwidth.
                 val better = when {
                     bestUri == null -> true
-                    hasResolution && !bestHasResolution -> true
-                    hasResolution == bestHasResolution && bandwidth >= bestBandwidth -> true
+                    hasAvc && !bestHasAvc -> true
+                    hasAvc == bestHasAvc && hasResolution && !bestHasResolution -> true
+                    hasAvc == bestHasAvc &&
+                        hasResolution == bestHasResolution &&
+                        bandwidth >= bestBandwidth -> true
                     else -> false
                 }
                 if (better) {
                     bestBandwidth = bandwidth
                     bestHasResolution = hasResolution
+                    bestHasAvc = hasAvc
                     bestAudioGroup = audioGroup
                     bestUri = uri
                 }
@@ -266,7 +275,10 @@ class HlsDownloadService : Service() {
         if (audio != null) {
             writePlaylist(audio, job.headers, audioPart, keys, task)
         }
-        if (audio != null) {
+        // The video rendition may already carry audio; muxing the audio group
+        // on top of it would add a second audio track.
+        val videoHasAudio = audio != null && hasTrack(videoPart, "audio/")
+        if (audio != null && !videoHasAudio) {
             // Mux both tracks into one MP4 so the saved file has sound.
             val target = File(dir, "${job.fileName}.mp4")
             if (target.exists()) target.delete()
@@ -275,6 +287,7 @@ class HlsDownloadService : Service() {
             audioPart.delete()
             task.path = target.absolutePath
         } else {
+            if (audio != null) audioPart.delete()
             val finalName = if (video.initUrl != null) {
                 "${job.fileName}.mp4"
             } else {
@@ -286,6 +299,23 @@ class HlsDownloadService : Service() {
             task.path = target.absolutePath
         }
         task.state = "success"
+    }
+
+    /// Whether [file] has a track whose mime starts with [prefix].
+    private fun hasTrack(file: File, prefix: String): Boolean {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            (0 until extractor.trackCount).any {
+                extractor.getTrackFormat(it)
+                    .getString(MediaFormat.KEY_MIME)
+                    ?.startsWith(prefix) == true
+            }
+        } catch (_: Exception) {
+            false
+        } finally {
+            extractor.release()
+        }
     }
 
     /// The audio playlist of the chosen variant's AUDIO group, if any.
@@ -444,8 +474,24 @@ class HlsDownloadService : Service() {
             audioExtractor.selectTrack(audioTrack)
             val videoFormat = videoExtractor.getTrackFormat(videoTrack)
             val audioFormat = audioExtractor.getTrackFormat(audioTrack)
-            val videoOut = muxer.addTrack(videoFormat)
-            val audioOut = muxer.addTrack(audioFormat)
+            val videoMime = videoFormat.getString(MediaFormat.KEY_MIME) ?: "video"
+            val audioMime = audioFormat.getString(MediaFormat.KEY_MIME) ?: "audio"
+            val videoOut = try {
+                muxer.addTrack(videoFormat)
+            } catch (e: Exception) {
+                throw IllegalStateException(
+                    "Failed to add the video track ($videoMime) to the muxer",
+                    e,
+                )
+            }
+            val audioOut = try {
+                muxer.addTrack(audioFormat)
+            } catch (e: Exception) {
+                throw IllegalStateException(
+                    "Failed to add the audio track ($audioMime) to the muxer",
+                    e,
+                )
+            }
             muxer.start()
             val videoBuffer = newBuffer(videoFormat)
             val audioBuffer = newBuffer(audioFormat)
