@@ -768,6 +768,10 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   bool _liveLoading = false;
   int _liveDone = 0;
   int _liveTotal = 0;
+  int _lastDurationMs = 0;
+  bool _isLive = false;
+  bool _holdSpeed = false;
+  double _speedBeforeHold = 1.0;
 
   Offset _doubleTapPos = Offset.zero;
   bool _manualOrientation = false;
@@ -883,6 +887,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
       _completedHandled = false;
       _endTicks = 0;
       _lastSavedSecond = -1;
+      _lastDurationMs = 0;
+      _isLive = false;
     });
     VideoPlayerController? controller;
     try {
@@ -951,7 +957,17 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         setState(() => _currentSubtitle = subtitle);
       }
       _saveProgress(c);
+      // A growing duration means a live stream (its window slides); remember
+      // it so the controls can offer a jump to the live edge and the end
+      // detection does not mistake the window end for the video end.
+      if (durMs > 0) {
+        if (_lastDurationMs > 0 && durMs > _lastDurationMs + 2000) {
+          if (!_isLive) setState(() => _isLive = true);
+        }
+        _lastDurationMs = durMs;
+      }
       if (value.isPlaying &&
+          !_isLive &&
           durMs > 0 &&
           posMs >= durMs - 300 &&
           !_seeking &&
@@ -1492,6 +1508,32 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
 
   // ---- gestures ----
 
+  void _startHoldSpeed() {
+    if (_locked || _loading || _error != null || _episodesOpen) return;
+    if (_holdSpeed) return;
+    _speedBeforeHold = _speed;
+    setState(() => _holdSpeed = true);
+    unawaited(_controller?.setPlaybackSpeed(2.0));
+  }
+
+  void _endHoldSpeed() {
+    if (!_holdSpeed) return;
+    setState(() => _holdSpeed = false);
+    unawaited(_controller?.setPlaybackSpeed(_speed));
+  }
+
+  Future<void> _seekToLive() async {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    final end = c.value.duration;
+    if (end <= Duration.zero) return;
+    final target =
+        end > const Duration(seconds: 2) ? end - const Duration(seconds: 2) : end;
+    await c.seekTo(target);
+    await c.play();
+    _poke();
+  }
+
   void _handlePanStart(DragStartDetails details) {
     if (_locked || _loading || _error != null || _episodesOpen) return;
     _gestureAction = _GestureAction.none;
@@ -1847,6 +1889,23 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   Future<void> _showTracksDialog() async {
     _cancelHide();
     int draftSource = _sourceIndex;
+    final controller = _controller;
+    var audioTracks = const <VideoAudioTrack>[];
+    var selectedAudio = '';
+    if (controller != null &&
+        controller.value.isInitialized &&
+        controller.isAudioTrackSupportAvailable()) {
+      try {
+        audioTracks = await controller.getAudioTracks();
+        for (final track in audioTracks) {
+          if (track.isSelected) {
+            selectedAudio = track.id;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+    if (!mounted) return;
     final picked = await showDialog<int>(
       context: context,
       barrierColor: Colors.black54,
@@ -1904,11 +1963,26 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                                   color: _black,
                                   child: ListView(
                                     children: [
-                                      _dialogChoiceRow(
-                                        label: 'Default',
-                                        selected: true,
-                                        onTap: () {},
-                                      ),
+                                      for (var i = 0; i < audioTracks.length; i++)
+                                        _dialogChoiceRow(
+                                          label: _audioLabel(audioTracks[i], i),
+                                          selected: audioTracks[i].id ==
+                                              selectedAudio,
+                                          onTap: () {
+                                            setDialogState(() =>
+                                                selectedAudio =
+                                                    audioTracks[i].id);
+                                            unawaited(controller
+                                                ?.selectAudioTrack(
+                                                    audioTracks[i].id));
+                                          },
+                                        ),
+                                      if (audioTracks.isEmpty)
+                                        _dialogChoiceRow(
+                                          label: 'Default',
+                                          selected: true,
+                                          onTap: () {},
+                                        ),
                                     ],
                                   ),
                                 ),
@@ -1997,6 +2071,16 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         ),
       ),
     );
+  }
+
+  /// A short label for an ExoPlayer audio track.
+  String _audioLabel(VideoAudioTrack track, int index) {
+    final parts = <String>[
+      track.label ?? track.language ?? 'Audio ${index + 1}',
+      if ((track.codec ?? '').isNotEmpty) track.codec!,
+      if (track.channelCount != null) '${track.channelCount}ch',
+    ];
+    return parts.join(' · ');
   }
 
   Future<void> _showSubtitleOffsetDialog() async {
@@ -2274,6 +2358,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                   onPanStart: _handlePanStart,
                   onPanUpdate: _handlePanUpdate,
                   onPanEnd: _handlePanEnd,
+                  onLongPressStart: (_) => _startHoldSpeed(),
+                  onLongPressEnd: (_) => _endHoldSpeed(),
                 ),
               ),
             if (initialized &&
@@ -2323,6 +2409,22 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                     mirror: _flashSide < 0,
                     onTap: () {},
                   ),
+                ),
+              ),
+            if (_holdSpeed)
+              Center(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(24),
+                  ),
+                  child: const Text('2x ▶▶',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold)),
                 ),
               ),
             if (_indicator != _IndicatorKind.none && !_locked)
@@ -2409,6 +2511,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
             if (_loading || _error != null)
               _buildLoadingOrError(),
             if (_liveLoading && _error == null) _buildLiveLoadingChip(),
+            if (!_liveLoading && _isLive && _error == null && !_locked)
+              _buildLiveChip(),
           ],
         ),
       ),
@@ -3004,6 +3108,48 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         ? ' · ${_liveDone.clamp(0, _liveTotal)}/$_liveTotal loading'
         : '';
     return 'Sources (${_sources.length}$progress)';
+  }
+
+  /// A "LIVE" badge during live streams; tapping jumps to the live edge.
+  Widget _buildLiveChip() {
+    return Positioned(
+      top: 0,
+      right: 0,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.only(top: 10, right: 14),
+          child: Material(
+            color: Colors.black54,
+            borderRadius: BorderRadius.circular(20),
+            child: InkWell(
+              onTap: _seekToLive,
+              borderRadius: BorderRadius.circular(20),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                          color: Colors.red, shape: BoxShape.circle),
+                    ),
+                    const SizedBox(width: 6),
+                    const Text('LIVE',
+                        style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700)),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   /// The loading chip text: sources ready, fetch progress, and the skip hint.
