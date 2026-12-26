@@ -2,6 +2,8 @@ allprojects {
     repositories {
         google()
         mavenCentral()
+        // NewPipeExtractor (YouTube resolving) is published on JitPack.
+        maven { url = uri("https://jitpack.io") }
     }
 }
 

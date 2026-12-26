@@ -16,6 +16,7 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     private val updateChannel = "com.bytarch.buckme_savings/updater"
     private val downloadChannel = "com.bytarch.buckme_savings/downloads"
+    private val youtubeChannel = "com.bytarch.buckme_savings/youtube"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -187,6 +188,38 @@ class MainActivity : FlutterActivity() {
                     } catch (e: Exception) {
                         result.error("INSTALL_FAILED", e.message, null)
                     }
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            youtubeChannel
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "resolve" -> {
+                    val url = call.argument<String>("url")
+                    if (url.isNullOrEmpty()) {
+                        result.error("BAD_ARGS", "url is required", null)
+                        return@setMethodCallHandler
+                    }
+                    // NewPipe does network I/O: resolve off the main thread,
+                    // then answer on it.
+                    Thread {
+                        try {
+                            val links = YoutubeNewPipe.resolve(url)
+                            runOnUiThread { result.success(links) }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error(
+                                    "RESOLVE_FAILED",
+                                    e.message ?: e.toString(),
+                                    null
+                                )
+                            }
+                        }
+                    }.start()
                 }
 
                 else -> result.notImplemented()

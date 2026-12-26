@@ -4265,10 +4265,19 @@ class GDMirrorbotExtractor extends ExtractorApi {
 /// resolve nested links without importing the registry.
 ExtractorApi? Function(String url, ExtractorFetch fetch)? nestedExtractorLookup;
 
+/// A native YouTube resolver (set by the app when a platform bridge exists).
+typedef YoutubeNativeResolver = Future<List<ExtractorLink>> Function(
+    String url);
+
+/// Set by the app: resolves YouTube URLs natively (Android's NewPipe
+/// bridge). Null on platforms without one.
+YoutubeNativeResolver? youtubeNativeResolver;
+
 /// YouTube: the innertube player API. The iOS and Android clients still
 /// answer without a login; their muxed formats or HLS manifest are used
 /// first, and separate video-only renditions are returned (clearly labeled)
-/// when that is all YouTube serves.
+/// when that is all YouTube serves. When the app provides a native resolver
+/// (NewPipe on Android) it is used as the last resort.
 class YoutubeExtractor extends ExtractorApi {
   YoutubeExtractor({super.fetch, super.decode});
 
@@ -4306,6 +4315,13 @@ class YoutubeExtractor extends ExtractorApi {
       if (player == null) continue;
       final links = _linksOf(player);
       if (links.isNotEmpty) return links;
+    }
+    final native = youtubeNativeResolver;
+    if (native != null) {
+      try {
+        final links = await native(url);
+        if (links.isNotEmpty) return links;
+      } catch (_) {}
     }
     return const [];
   }

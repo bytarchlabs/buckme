@@ -49,8 +49,11 @@ android {
 }
 
 dependencies {
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+    // NewPipeExtractor needs the NIO variant of desugaring below minSdk 33.
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
     implementation("androidx.core:core:1.13.1")
+    // YouTube extraction (signature deciphering, muxed/HLS streams).
+    implementation("com.github.teamnewpipe:NewPipeExtractor:v0.27.2")
 }
 
 flutter {

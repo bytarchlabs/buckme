@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
@@ -34,6 +34,8 @@ import 'package:buckme_savings/screens/extensions_screen.dart';
 import 'package:buckme_savings/screens/extension_screen.dart';
 import 'package:buckme_savings/screens/marketplace_screen.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
+import 'package:buckme_savings/extractors/site_extractors.dart';
+import 'package:buckme_savings/services/youtube_native.dart';
 import 'package:buckme_savings/services/extension_update_service.dart';
 import 'package:buckme_savings/services/extension_defaults_service.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
@@ -141,6 +143,8 @@ Future<void> main() async {
   unawaited(EdgeChatService.instance.ensureDefaultModelIfNeeded());
   // Warm the extension interpreter off the first frame.
   unawaited(ExtensionRuntime.instance.warmup());
+  // YouTube resolving on Android goes through the NewPipe bridge.
+  youtubeNativeResolver = YoutubeNative.resolve;
   runApp(const BuckMeApp());
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(UpdateService.instance.autoCheckAndInstall(appNavigatorKey));
@@ -165,7 +169,7 @@ class BuckMeApp extends StatelessWidget {
       onGenerateRoute: (settings) {
         Widget page;
         // Routes may arrive with a query string (e.g. from a notification
-        // payload like /chat?peer=…), so switch on the bare path.
+        // payload like /chat?peer=â€¦), so switch on the bare path.
         final uri = settings.name == null
             ? null
             : Uri.tryParse(settings.name!);
@@ -317,3 +321,4 @@ class BuckMeApp extends StatelessWidget {
     );
   }
 }
+

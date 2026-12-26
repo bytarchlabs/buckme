@@ -1082,6 +1082,29 @@ class YouTubeProvider extends Provider {
         if (url.isNotEmpty) return StreamLinks(videoUrl: url);
       } catch (_) {}
     }
+    // Last resort: the host's extractors (on Android this includes the
+    // NewPipe bridge, which can decipher every stream).
+    try {
+      final media =
+          await hostExtractMedia('https://www.youtube.com/watch?v=$videoId');
+      final rawLinks = media['links'];
+      if (rawLinks is List) {
+        var best = '';
+        var bestQuality = -1;
+        for (final link in rawLinks) {
+          if (link is! Map) continue;
+          final url = _s(link['url']);
+          if (url.isEmpty) continue;
+          final quality =
+              link['quality'] is num ? (link['quality'] as num).toInt() : 0;
+          if (best.isEmpty || quality > bestQuality) {
+            best = url;
+            bestQuality = quality;
+          }
+        }
+        if (best.isNotEmpty) return StreamLinks(videoUrl: best);
+      }
+    } catch (_) {}
     return null;
   }
 
