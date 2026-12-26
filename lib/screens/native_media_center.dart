@@ -283,6 +283,10 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   // The title the player was last opened for, so its progress can be filed
   // under a card.
   _MediaTitle? _lastPlayedTitle;
+  // The entry (episode) key last played, so watch progress can name it.
+  String _lastPlayedEntryKey = '';
+  // Saved episode key per title url, so details can offer "Continue watching".
+  final Map<String, String> _resumeEntry = {};
 
   Future<void> _saveLibrary() async {
     try {
@@ -294,6 +298,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             'resume': _resume,
             'resumeDuration': _resumeDuration,
             'resumeTitles': _resumeTitles,
+            'resumeEntry': _resumeEntry,
             'episodeProgress': _episodeProgress,
             'status': _status,
             'providerId': _providers.isEmpty ? _savedProviderId : _providers[_provider].id,
@@ -361,6 +366,13 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
               _episodeProgress[e.key.toString()] =
                   (e.value as num).toDouble().clamp(0.0, 1.0);
             }
+          }
+        }
+        _resumeEntry.clear();
+        final resumeEntry = decoded['resumeEntry'];
+        if (resumeEntry is Map) {
+          for (final e in resumeEntry.entries) {
+            _resumeEntry[e.key.toString()] = e.value.toString();
           }
         }
         _status.clear();
@@ -447,9 +459,18 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         initialSaved: _isFavorite(title.url),
         initialStatus: _status[title.url] ?? '',
         initialResume: _resume[title.url] ?? 0,
+        initialResumeEntry: _resumeEntry[title.url] ?? '',
         episodeProgress: _episodeProgress,
         onEpisodeProgress: (key, fraction) {
           _episodeProgress[key] = fraction;
+          _saveLibrary();
+        },
+        onResumeEntryChanged: (key) {
+          if (key.isEmpty) {
+            _resumeEntry.remove(title.url);
+          } else {
+            _resumeEntry[title.url] = key;
+          }
           _saveLibrary();
         },
         onToggleFavorite: (t) => _setFavorite(t, !_isFavorite(t.url)),
@@ -3973,8 +3994,10 @@ class _NativeTitleScreen extends StatefulWidget {
     required this.initialSaved,
     required this.initialStatus,
     this.initialResume = 0,
+    this.initialResumeEntry = '',
     this.episodeProgress = const {},
     this.onEpisodeProgress,
+    this.onResumeEntryChanged,
     required this.onToggleFavorite,
     required this.onStatusChanged,
     required this.onResumeChanged,
@@ -3988,10 +4011,12 @@ class _NativeTitleScreen extends StatefulWidget {
   final bool initialSaved;
   final String initialStatus;
   final int initialResume;
+  final String initialResumeEntry;
 
   /// Persisted watched fraction per episode key.
   final Map<String, double> episodeProgress;
   final void Function(String key, double fraction)? onEpisodeProgress;
+  final void Function(String key)? onResumeEntryChanged;
   final void Function(_MediaTitle) onToggleFavorite;
   final void Function(String url, String status) onStatusChanged;
   final void Function(String url, int seconds, int durationSeconds)
@@ -4020,13 +4045,24 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
   /// filled from the watch history on load and as playback reports progress.
   Map<String, double> get _episodeProgressMap => widget.episodeProgress;
   _Entry? _playingEntry;
+  late String _resumeEntryKey;
 
   @override
   void initState() {
     super.initState();
     _saved = widget.initialSaved;
     _status = widget.initialStatus;
+    _resumeEntryKey = widget.initialResumeEntry;
     _load();
+  }
+
+  _Entry? _resumeEntryFor(List<_Entry> entries) {
+    if (_resumeEntryKey.isEmpty) return null;
+    for (final e in entries) {
+      final key = e.data.isNotEmpty ? e.data : e.name;
+      if (key == _resumeEntryKey) return e;
+    }
+    return null;
   }
 
   Future<void> _load() async {
@@ -4083,6 +4119,11 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
         e.name == entry.name && e.data == entry.data && e.url == entry.url);
     if (initialIndex < 0) initialIndex = 0;
     _playingEntry = entry;
+    final entryKey = entry.data.isNotEmpty ? entry.data : entry.name;
+    final savedKey = _resumeEntryKey;
+    final isSavedEntry = savedKey.isNotEmpty && savedKey == entryKey;
+    _resumeEntryKey = entryKey;
+    widget.onResumeEntryChanged?.call(entryKey);
     final episodes = [
       for (final e in entries)
         PlayerEpisode(
@@ -4108,7 +4149,8 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
         link: PlayerLink.fromMap(const <String, dynamic>{}),
         episodes: episodes,
         initialEpisode: initialIndex,
-        startAt: initialIndex == 0 && MediaSettings.rememberEpisode
+        startAt: MediaSettings.rememberEpisode &&
+                (isSavedEntry || (initialIndex == 0 && savedKey.isEmpty))
             ? widget.initialResume
             : 0,
         pendingLink: pending,
@@ -4141,6 +4183,10 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
         onEpisodeChanged: (index) {
           if (index >= 0 && index < entries.length) {
             _playingEntry = entries[index];
+            final key = entries[index].data.isNotEmpty
+                ? entries[index].data
+                : entries[index].name;
+            widget.onResumeEntryChanged?.call(key);
           }
         },
       ),
@@ -4362,13 +4408,34 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
               ],
               const SizedBox(height: 12),
               if (details.entries.isNotEmpty) ...[
-                _PrimaryButton(
-                  label: details.entries.length == 1
-                      ? 'Play Movie'
-                      : 'Play First Episode',
-                  icon: Icons.play_arrow,
-                  onPressed: () => _play(details.entries.first),
-                ),
+                Builder(builder: (context) {
+                  final resume = details.entries.length > 1
+                      ? _resumeEntryFor(details.entries)
+                      : null;
+                  return Column(
+                    children: [
+                      if (resume != null &&
+                          (_episodeProgressMap[resume.data] ??
+                                  _episodeProgressMap[resume.name] ??
+                                  0.0) >
+                              0.01) ...[
+                        _PrimaryButton(
+                          label: 'Continue watching: ${resume.name}',
+                          icon: Icons.play_arrow,
+                          onPressed: () => _play(resume),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      _PrimaryButton(
+                        label: details.entries.length == 1
+                            ? 'Play Movie'
+                            : 'Play First Episode',
+                        icon: Icons.play_arrow,
+                        onPressed: () => _play(details.entries.first),
+                      ),
+                    ],
+                  );
+                }),
                 const SizedBox(height: 12),
               ],
               ..._episodesSection(details),
