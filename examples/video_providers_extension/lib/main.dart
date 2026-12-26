@@ -1574,6 +1574,7 @@ Future<String> mediaOp(String requestJson) async {
             'name': p.name,
             'description': p.description,
             'siteUrl': p.siteUrl,
+            'type': p.category,
           }
       ],
     });

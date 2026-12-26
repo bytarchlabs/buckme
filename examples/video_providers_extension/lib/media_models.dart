@@ -116,6 +116,10 @@ abstract class Provider {
   String get description;
   String get siteUrl;
 
+  /// The provider's content type shown as a group in the provider sheet
+  /// (Movies, TV Shows, Anime, ...). Empty means no group.
+  String get category => '';
+
   /// The provider's home rail.
   Future<List<MediaTitle>> homeItems();
 

@@ -1238,12 +1238,16 @@ class EclipsiaProvider extends Provider {
     String? description,
     String? siteUrl,
     EAnimeCatalog? catalog,
+    String? category,
+    String? mediaType,
   })  : _id = id,
         _name = name,
         _sources = sources ?? kESources,
         _description = description,
         _siteUrl = siteUrl,
-        _catalog = catalog;
+        _catalog = catalog,
+        _category = category,
+        _mediaType = mediaType;
 
   final String _id;
   final String _name;
@@ -1251,6 +1255,29 @@ class EclipsiaProvider extends Provider {
   final String? _description;
   final String? _siteUrl;
   final EAnimeCatalog? _catalog;
+
+  /// The home row type this entry shows (Korean Drama, Streaming, ...).
+  final String? _category;
+
+  /// The media type this entry keeps (Movie, TV, Anime), applied to the home
+  /// rows and search results so each entry in the provider sheet is one type.
+  final String? _mediaType;
+
+  /// Row types each media type entry reads.
+  static const Map<String, Set<String>> _rowsForType = {
+    'Movie': {'All', 'Movies', 'Streaming'},
+    'TV': {'All', 'TV Shows', 'Streaming'},
+    'Anime': {'Anime'},
+  };
+
+  /// A short cache of the full home, shared by every type entry: switching
+  /// between "BytArch Movies" and "BytArch Anime" does not refetch TMDB,
+  /// NetMirror and the anime catalogs.
+  static List<MediaRow>? _homeCache;
+  static DateTime? _homeCacheAt;
+
+  @override
+  String get category => _category ?? _mediaType ?? '';
 
   /// The Eclipsia sources, tried in this order.
   List<ESource> get sources => _sources;
@@ -1289,10 +1316,33 @@ class EclipsiaProvider extends Provider {
 
   @override
   Future<List<MediaTitle>> homeItems() async {
-    final catalog = _catalog;
-    if (catalog != null) return _fromCatalog(await catalog.list());
-    final titles = await eTmdbTrending();
-    return [for (final t in titles) _titleOf(t)];
+    final rows = await homeRows();
+    if (rows.isNotEmpty) return rows.first.items;
+    return const <MediaTitle>[];
+  }
+
+  /// Keeps only the rows and cards this entry's type reads.
+  List<MediaRow> _filterRows(List<MediaRow> rows) {
+    final category = _category;
+    final mediaType = _mediaType;
+    if (category == null && mediaType == null) return rows;
+    final out = <MediaRow>[];
+    for (final row in rows) {
+      if (category != null) {
+        if (row.type != category) continue;
+        out.add(row);
+        continue;
+      }
+      final allowed = _rowsForType[mediaType];
+      if (allowed == null || !allowed.contains(row.type)) continue;
+      final items = <MediaTitle>[
+        for (final item in row.items)
+          if (item.type == mediaType) item,
+      ];
+      if (items.isEmpty) continue;
+      out.add(MediaRow(title: row.title, type: row.type, items: items));
+    }
+    return out;
   }
 
   /// The home shelves, grouped by type like CloudStream's home: trending,
@@ -1302,12 +1352,21 @@ class EclipsiaProvider extends Provider {
   Future<List<MediaRow>> homeRows() async {
     final catalog = _catalog;
     if (catalog != null) {
+      if (_mediaType != null && _mediaType != 'Anime') return const <MediaRow>[];
       return <MediaRow>[
         MediaRow(
             title: catalog.name,
             type: 'Anime',
             items: await _fromCatalog(await catalog.list())),
       ];
+    }
+    final now = DateTime.now();
+    final cached = _homeCache;
+    final cachedAt = _homeCacheAt;
+    if (cached != null &&
+        cachedAt != null &&
+        now.difference(cachedAt) < const Duration(minutes: 2)) {
+      return _filterRows(cached);
     }
     final rows = <MediaRow>[];
     await _addShelf(rows, 'Trending', 'All', '/trending/all/week');
@@ -1352,7 +1411,9 @@ class EclipsiaProvider extends Provider {
     });
     await _addSorynShelves(rows);
     await _addAnimeShelves(rows);
-    return rows;
+    _homeCache = rows;
+    _homeCacheAt = DateTime.now();
+    return _filterRows(rows);
   }
 
   /// Anime shelves from the Kitsu and AniList catalogs, mapped to TMDB so
@@ -1498,7 +1559,10 @@ class EclipsiaProvider extends Provider {
   @override
   Future<List<MediaTitle>> search(String query) async {
     final catalog = _catalog;
-    if (catalog != null) return _fromCatalog(await catalog.list(query: query));
+    if (catalog != null) {
+      if (_mediaType != null && _mediaType != 'Anime') return const <MediaTitle>[];
+      return _fromCatalog(await catalog.list(query: query));
+    }
     final titles = await eTmdbSearch(query);
     final out = [for (final t in titles) _titleOf(t)];
     // Anime also comes from Kitsu, mapped to TMDB and deduped.
@@ -1517,7 +1581,26 @@ class EclipsiaProvider extends Provider {
         out.add(item);
       }
     } catch (_) {}
-    return out;
+    return _filterTitles(out);
+  }
+
+  /// Keeps the search hits of this entry's type: a media type entry only its
+  /// own type, the Korean Drama entry only shows, everything else as is.
+  List<MediaTitle> _filterTitles(List<MediaTitle> titles) {
+    final mediaType = _mediaType;
+    if (mediaType != null) {
+      return <MediaTitle>[
+        for (final title in titles)
+          if (title.type == mediaType) title,
+      ];
+    }
+    if (_category == 'Korean Drama') {
+      return <MediaTitle>[
+        for (final title in titles)
+          if (title.type == 'TV') title,
+      ];
+    }
+    return titles;
   }
 
   /// Maps catalog hits to TMDB titles (the ids the sources resolve), bounded
@@ -1768,11 +1851,12 @@ final RegExp _directMediaUrl = RegExp(
     caseSensitive: false);
 
 /// Every provider this extension ships: the five public video sites, the
-/// BytArch aggregate (every Eclipsia source behind one entry) and LiveSports.
+/// BytArch aggregate split by type (each entry reads its own shelves and
+/// search hits, all sharing the same Eclipsia sources) and LiveSports.
 ///
-/// The Eclipsia family is one entry on purpose: the aggregate already carries
-/// every source, the TMDB home and the NetMirror platform rows, so listing
-/// its variants separately only clutters the selector.
+/// BytArch is split like Eclipsia's own extension registers a provider per
+/// catalog: the provider sheet lists Movies, TV Shows, Anime, Korean Drama and
+/// Streaming platforms separately instead of one bundled entry.
 final List<Provider> kProviders = [
   YouTubeProvider(),
   DailymotionProvider(),
@@ -1780,9 +1864,38 @@ final List<Provider> kProviders = [
   InvidiousProvider(),
   TwitchProvider(),
   EclipsiaProvider(
-    name: 'BytArch',
-    description: 'Official BuckMe video provider - movies, TV, anime, '
-        'Korean drama and the streaming platforms, from every BytArch source',
+    id: 'eclipsia_movies',
+    name: 'BytArch Movies',
+    mediaType: 'Movie',
+    description: 'Movies from every BytArch source',
+    siteUrl: 'https://github.com/bytarchlabs',
+  ),
+  EclipsiaProvider(
+    id: 'eclipsia_tv',
+    name: 'BytArch TV Shows',
+    mediaType: 'TV',
+    description: 'TV shows from every BytArch source',
+    siteUrl: 'https://github.com/bytarchlabs',
+  ),
+  EclipsiaProvider(
+    id: 'eclipsia_anime',
+    name: 'BytArch Anime',
+    mediaType: 'Anime',
+    description: 'Anime from the BytArch sources, Kitsu and AniList',
+    siteUrl: 'https://github.com/bytarchlabs',
+  ),
+  EclipsiaProvider(
+    id: 'eclipsia_kdrama',
+    name: 'BytArch Korean Drama',
+    category: 'Korean Drama',
+    description: 'Korean drama from the BytArch sources',
+    siteUrl: 'https://github.com/bytarchlabs',
+  ),
+  EclipsiaProvider(
+    id: 'eclipsia_streaming',
+    name: 'BytArch Streaming',
+    category: 'Streaming',
+    description: 'Netflix, Disney+ Hotstar and the other streaming platforms',
     siteUrl: 'https://github.com/bytarchlabs',
   ),
   LivesportsProvider(),
