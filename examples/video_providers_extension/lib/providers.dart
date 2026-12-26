@@ -1324,7 +1324,37 @@ class EclipsiaProvider extends Provider {
       'vote_count.gte': '50',
     });
     await _addSorynShelves(rows);
+    await _addAnimeShelves(rows);
     return rows;
+  }
+
+  /// Anime shelves from the Kitsu and AniList catalogs, mapped to TMDB so
+  /// they open and play like every other card.
+  Future<void> _addAnimeShelves(List<MediaRow> rows) async {
+    await _addAnimeShelf(rows, 'Anime · Popular', const EKitsuCatalog());
+    await _addAnimeShelf(
+        rows, 'Anime · AniList Trending', const EAniListCatalog());
+  }
+
+  Future<void> _addAnimeShelf(
+      List<MediaRow> rows, String title, EAnimeCatalog catalog) async {
+    try {
+      final hits = await catalog.list();
+      final mapped = await Future.wait(<Future<MediaTitle?>>[
+        for (final hit in hits.take(10))
+          () async {
+            final found = await _mapToTmdb(es(hit['title']), eInt(hit['year']));
+            return found == null ? null : _titleOf(found);
+          }(),
+      ]);
+      final items = <MediaTitle>[
+        for (final item in mapped)
+          if (item != null) item
+      ];
+      if (items.isNotEmpty) {
+        rows.add(MediaRow(title: title, type: 'Anime', items: items));
+      }
+    } catch (_) {}
   }
 
   /// Adds the NetMirror platform rows (Netflix, Disney+ Hotstar, ...) after
@@ -1434,7 +1464,24 @@ class EclipsiaProvider extends Provider {
     final catalog = _catalog;
     if (catalog != null) return _fromCatalog(await catalog.list(query: query));
     final titles = await eTmdbSearch(query);
-    return [for (final t in titles) _titleOf(t)];
+    final out = [for (final t in titles) _titleOf(t)];
+    // Anime also comes from Kitsu, mapped to TMDB and deduped.
+    final seen = <String>{for (final item in out) item.url};
+    try {
+      final hits = await const EKitsuCatalog().list(query: query);
+      final mapped = await Future.wait(<Future<MediaTitle?>>[
+        for (final hit in hits.take(8))
+          () async {
+            final found = await _mapToTmdb(es(hit['title']), eInt(hit['year']));
+            return found == null ? null : _titleOf(found);
+          }(),
+      ]);
+      for (final item in mapped) {
+        if (item == null || !seen.add(item.url)) continue;
+        out.add(item);
+      }
+    } catch (_) {}
+    return out;
   }
 
   /// Maps catalog hits to TMDB titles (the ids the sources resolve), bounded
