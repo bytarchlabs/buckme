@@ -1558,7 +1558,7 @@ class EclipsiaProvider extends Provider {
       name.replaceFirst(RegExp(r'\s*\(\d{4}\)$'), '').trim();
 
   /// The year in a "(year)" suffix, or 0.
-  static int _yearOf(String name) {
+  static int _titleYear(String name) {
     final match = RegExp(r'\((\d{4})\)\s*$').firstMatch(name);
     return int.tryParse(match?.group(1) ?? '') ?? 0;
   }
@@ -1698,7 +1698,7 @@ class EclipsiaProvider extends Provider {
     if (title.url.startsWith('nm://')) {
       // A NetMirror card: resolve it to a TMDB title (the id the sources
       // stream for) before loading, so playback uses the existing flow.
-      final mapped = await _mapToTmdb(_bareName(title.name), _yearOf(title.name));
+      final mapped = await _mapToTmdb(_bareName(title.name), _titleYear(title.name));
       if (mapped == null) return const TitleDetails(entries: []);
       target = _titleOf(mapped);
     }
