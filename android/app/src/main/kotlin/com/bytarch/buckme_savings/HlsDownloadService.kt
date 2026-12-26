@@ -228,7 +228,7 @@ class HlsDownloadService : Service() {
                 audio = null
             }
         }
-        task.total = video.segments.size + (audio?.segments.size ?: 0)
+        task.total = video.segments.size + (audio?.segments?.size ?: 0)
         task.received = 0
 
         val dir = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), job.folder)
@@ -444,6 +444,8 @@ class HlsDownloadService : Service() {
                         fillInfo(videoInfo, size, videoExtractor)
                         videoInfo.presentationTimeUs =
                             max(0L, videoInfo.presentationTimeUs - offset)
+                        videoBuffer.position(0)
+                        videoBuffer.limit(size)
                         muxer.writeSampleData(videoOut, videoBuffer, videoInfo)
                         if (!videoExtractor.advance()) videoDone = true
                     }
@@ -455,6 +457,8 @@ class HlsDownloadService : Service() {
                         fillInfo(audioInfo, size, audioExtractor)
                         audioInfo.presentationTimeUs =
                             max(0L, audioInfo.presentationTimeUs - offset)
+                        audioBuffer.position(0)
+                        audioBuffer.limit(size)
                         muxer.writeSampleData(audioOut, audioBuffer, audioInfo)
                         if (!audioExtractor.advance()) audioDone = true
                     }
