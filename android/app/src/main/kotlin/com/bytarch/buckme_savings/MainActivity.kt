@@ -32,6 +32,7 @@ class MainActivity : FlutterActivity() {
                     val url = call.argument<String>("url")
                     val fileName = call.argument<String>("fileName")
                     val title = call.argument<String>("title") ?: "BuckMe model"
+                    val folder = call.argument<String>("folder") ?: "models"
                     if (url.isNullOrEmpty() || fileName.isNullOrEmpty()) {
                         result.error("BAD_ARGS", "url and fileName are required", null)
                         return@setMethodCallHandler
@@ -47,8 +48,19 @@ class MainActivity : FlutterActivity() {
                             .setDestinationInExternalFilesDir(
                                 this,
                                 Environment.DIRECTORY_DOWNLOADS,
-                                "models/$fileName"
+                                "$folder/$fileName"
                             )
+                        // Media streams often need the extractor's headers
+                        // (Referer, User-Agent, Cookie).
+                        val rawHeaders =
+                            (call.arguments as? Map<*, *>)?.get("headers") as? Map<*, *>
+                        rawHeaders?.forEach { key, value ->
+                            val name = key?.toString() ?: ""
+                            val text = value?.toString() ?: ""
+                            if (name.isNotEmpty() && text.isNotEmpty()) {
+                                request.addRequestHeader(name, text)
+                            }
+                        }
                         val id = dm.enqueue(request)
                         result.success(id)
                     } catch (e: Exception) {
@@ -112,15 +124,38 @@ class MainActivity : FlutterActivity() {
                 "localPath" -> {
                     val id = (call.argument<Number>("id"))?.toLong()
                     val fileName = call.argument<String>("fileName")
+                    val folder = call.argument<String>("folder") ?: "models"
                     if (id == null || fileName.isNullOrEmpty()) {
                         result.error("BAD_ARGS", "id and fileName are required", null)
                         return@setMethodCallHandler
                     }
                     val file = File(
                         getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
-                        "models/$fileName"
+                        "$folder/$fileName"
                     )
                     result.success(if (file.exists()) file.absolutePath else null)
+                }
+
+                "delete" -> {
+                    val id = (call.argument<Number>("id"))?.toLong()
+                    val fileName = call.argument<String>("fileName")
+                    val folder = call.argument<String>("folder") ?: "models"
+                    try {
+                        if (id != null) {
+                            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                            dm.remove(id)
+                        }
+                        if (!fileName.isNullOrEmpty()) {
+                            val file = File(
+                                getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS),
+                                "$folder/$fileName"
+                            )
+                            if (file.exists()) file.delete()
+                        }
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("DELETE_FAILED", e.message, null)
+                    }
                 }
 
                 "cancel" -> {

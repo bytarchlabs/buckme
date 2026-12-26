@@ -16,12 +16,15 @@ class BackgroundDownloader {
   /// Only Android implements this; elsewhere callers use the in-app download.
   bool get isSupported => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  /// Starts a download of [url] into the app's external models directory.
-  /// Returns the system download id, or null when not supported.
+  /// Starts a download of [url] into the app's external files directory
+  /// ([folder] under Downloads, default the models directory). Returns the
+  /// system download id, or null when not supported.
   Future<int?> enqueue({
     required String url,
     required String fileName,
     String title = 'BuckMe model',
+    String folder = 'models',
+    Map<String, String> headers = const {},
   }) async {
     if (!isSupported) return null;
     try {
@@ -29,6 +32,8 @@ class BackgroundDownloader {
         'url': url,
         'fileName': fileName,
         'title': title,
+        'folder': folder,
+        'headers': headers,
       });
     } on PlatformException {
       return null;
@@ -47,12 +52,30 @@ class BackgroundDownloader {
   }
 
   /// The downloaded file's path once the download succeeded, else null.
-  Future<String?> localPath(int id, String fileName) =>
-      _channel.invokeMethod<String>('localPath', {'id': id, 'fileName': fileName});
+  Future<String?> localPath(int id, String fileName,
+          {String folder = 'models'}) =>
+      _channel.invokeMethod<String>(
+          'localPath', {'id': id, 'fileName': fileName, 'folder': folder});
 
   Future<void> cancel(int id) async {
     try {
       await _channel.invokeMethod('cancel', {'id': id});
+    } catch (_) {}
+  }
+
+  /// Cancels the download (if [id] is given) and deletes the file.
+  Future<void> delete({
+    int? id,
+    required String fileName,
+    String folder = 'models',
+  }) async {
+    if (!isSupported) return;
+    try {
+      await _channel.invokeMethod('delete', {
+        'id': id,
+        'fileName': fileName,
+        'folder': folder,
+      });
     } catch (_) {}
   }
 }

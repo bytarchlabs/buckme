@@ -14,6 +14,7 @@ import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
 import 'package:buckme_savings/screens/cloudstream_player.dart';
 import 'package:buckme_savings/services/media_push_bus.dart';
+import 'package:buckme_savings/services/media_downloads.dart';
 import 'package:buckme_savings/services/media_settings.dart';
 
 // ---- CloudStream palette and measurements ----
@@ -3798,59 +3799,199 @@ class _LibraryViewState extends State<_LibraryView>
 
 // ---- downloads / settings ----
 
-class _DownloadsView extends StatelessWidget {
+class _DownloadsView extends StatefulWidget {
   const _DownloadsView({required this.showBack, required this.onBack});
 
   final bool showBack;
   final VoidCallback onBack;
 
   @override
+  State<_DownloadsView> createState() => _DownloadsViewState();
+}
+
+class _DownloadsViewState extends State<_DownloadsView> {
+  @override
+  void initState() {
+    super.initState();
+    unawaited(MediaDownloads.instance.load());
+  }
+
+  Future<void> _open(MediaDownload item) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final path = await MediaDownloads.instance.pathFor(item);
+    if (!mounted) return;
+    if (path == null) {
+      messenger?.showSnackBar(
+          const SnackBar(content: Text('The downloaded file is missing')));
+      return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => CloudStreamPlayerScreen(
+        title: item.titleName,
+        link: PlayerLink(
+          videoUrl: Uri.file(path).toString(),
+          sources: [
+            PlayerSource(
+              url: Uri.file(path).toString(),
+              label: 'Downloaded',
+            ),
+          ],
+        ),
+        episodes: [PlayerEpisode(name: item.entryName)],
+      ),
+    ));
+  }
+
+  String _stateText(MediaDownload item) {
+    if (item.isDone) return 'Downloaded';
+    if (item.state == 'failed') return 'Failed';
+    if (item.state == 'paused') return 'Paused';
+    if (item.total > 0) {
+      final percent = (item.progress * 100).round();
+      return '$percent% · ${_size(item.received)} / ${_size(item.total)}';
+    }
+    return item.state == 'running' ? 'Downloading…' : 'Queued';
+  }
+
+  static String _size(int bytes) {
+    if (bytes <= 0) return '0 MB';
+    final mb = bytes / (1024 * 1024);
+    return mb >= 1024
+        ? '${(mb / 1024).toStringAsFixed(1)} GB'
+        : '${mb.toStringAsFixed(0)} MB';
+  }
+
+  @override
   Widget build(BuildContext context) {
     return ColoredBox(
       color: _blackBg,
-      child: Column(
-        children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            child: Row(
-              children: [
-                if (showBack) _BackIconButton(onTap: onBack),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Internal Storage',
-                          style: TextStyle(color: _text, fontSize: 14)),
-                      SizedBox(height: 5),
-                      _ShimmerBlock(height: 12, width: 180),
-                    ],
-                  ),
+      child: ListenableBuilder(
+        listenable: MediaDownloads.instance,
+        builder: (context, _) {
+          final items = MediaDownloads.instance.items;
+          return Column(
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                child: Row(
+                  children: [
+                    if (widget.showBack)
+                      _BackIconButton(onTap: widget.onBack),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Internal Storage',
+                              style: TextStyle(color: _text, fontSize: 14)),
+                          const SizedBox(height: 5),
+                          Text(
+                            items.isEmpty
+                                ? 'No downloads'
+                                : '${items.length} items · '
+                                    '${_size([for (final i in items) if (i.isDone) i.total].fold<int>(0, (a, b) => a + b))}',
+                            style: const TextStyle(
+                                color: _grayText, fontSize: 12),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Refresh',
+                      onPressed: () =>
+                          unawaited(MediaDownloads.instance.refresh()),
+                      icon: const Icon(Icons.refresh, color: _text, size: 22),
+                    ),
+                  ],
                 ),
-              ],
-            ),
-          ),
-          const Expanded(
-            child: ColoredBox(
-              color: _blackBg,
-              child: Center(
-                child: Text('There are currently no downloads.',
-                    style: TextStyle(color: _text, fontSize: 15)),
+              ),
+              Expanded(
+                child: items.isEmpty
+                    ? const Center(
+                        child: Text('There are currently no downloads.',
+                            style: TextStyle(color: _text, fontSize: 15)),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 20),
+                        itemCount: items.length,
+                        itemBuilder: (context, index) =>
+                            _downloadTile(items[index]),
+                      ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _downloadTile(MediaDownload item) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      decoration: BoxDecoration(
+        color: _boxItem,
+        borderRadius: BorderRadius.circular(_radius),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(_radius),
+        onTap: item.isDone ? () => unawaited(_open(item)) : null,
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: const BorderRadius.horizontal(
+                  left: Radius.circular(_radius)),
+              child: SizedBox(
+                width: 90,
+                height: 60,
+                child: _posterImage(item.posterUrl),
               ),
             ),
-          ),
-          Container(
-            height: 50,
-            color: _blackBg,
-            child: const Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.keyboard_arrow_up, color: _text, size: 22),
-                Text('Download queue', style: TextStyle(color: _text, fontSize: 13)),
-              ],
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(item.titleName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: _text, fontSize: 14)),
+                  const SizedBox(height: 2),
+                  Text(item.entryName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          const TextStyle(color: _grayText, fontSize: 12)),
+                  const SizedBox(height: 4),
+                  if (!item.isDone)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: LinearProgressIndicator(
+                        value: item.total > 0 ? item.progress : null,
+                        minHeight: 3,
+                        backgroundColor: const Color(0x33FFFFFF),
+                        color: _primary,
+                      ),
+                    ),
+                  const SizedBox(height: 3),
+                  Text(_stateText(item),
+                      style: TextStyle(
+                          color: item.isDone ? _primary : _grayText,
+                          fontSize: 11)),
+                ],
+              ),
             ),
-          ),
-        ],
+            if (item.isDone)
+              IconButton(
+                onPressed: () => unawaited(_open(item)),
+                icon: const Icon(Icons.play_arrow, color: _text, size: 24),
+              ),
+            IconButton(
+              onPressed: () => unawaited(MediaDownloads.instance.remove(item)),
+              icon: const Icon(Icons.delete_outline,
+                  color: _grayText, size: 21),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -4425,6 +4566,78 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     ));
   }
 
+  /// Resolves [entry] and saves the first progressive stream for offline play.
+  /// It starts on the first source the extension pushes, so the download does
+  /// not wait for every source to be resolved.
+  Future<void> _download(_Entry entry) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final tag = entry.data;
+    StreamSubscription<Map<String, dynamic>>? sub;
+    var enqueued = false;
+
+    Future<void> enqueue(PlayerSource source) async {
+      if (enqueued) return;
+      enqueued = true;
+      await sub?.cancel();
+      final item = await MediaDownloads.instance.add(
+        titleName: widget.title.name,
+        titleUrl: widget.title.url,
+        providerId: widget.title.providerId,
+        entryName: entry.name,
+        url: source.url,
+        headers: source.headers,
+        posterUrl: widget.title.posterUrl,
+      );
+      messenger?.showSnackBar(SnackBar(
+          content: Text(item == null
+              ? 'Already downloading: ${entry.name}'
+              : 'Download started: ${entry.name}')));
+    }
+
+    messenger?.showSnackBar(const SnackBar(content: Text('Resolving sources…')));
+    sub = MediaPushBus.instance
+        .forExtension(widget.extensionId)
+        .listen((event) {
+      if (enqueued) return;
+      if (tag.isNotEmpty && (event['tag'] ?? '').toString() != tag) return;
+      final sources = event['sources'];
+      if (sources is! List) return;
+      for (final raw in sources) {
+        if (raw is! Map) continue;
+        final source = PlayerSource.fromMap(Map<String, dynamic>.from(raw));
+        if (source.url.isEmpty || MediaDownloads.isPlaylist(source.url)) continue;
+        unawaited(enqueue(source));
+        return;
+      }
+    });
+    try {
+      final res = await _requestLinks(entry);
+      if (!enqueued) {
+        final link = PlayerLink.fromMap(res);
+        for (final source in link.sources) {
+          if (source.url.isEmpty || MediaDownloads.isPlaylist(source.url)) {
+            continue;
+          }
+          await enqueue(source);
+          break;
+        }
+      }
+      if (!enqueued) {
+        messenger?.showSnackBar(const SnackBar(
+            content: Text(
+                'No downloadable source: only HLS/DASH playlists were found')));
+      }
+    } catch (e) {
+      if (!enqueued) {
+        messenger?.showSnackBar(SnackBar(
+            content: Text(
+                'Download failed: ${e.toString().replaceFirst('Exception: ', '')}')));
+      }
+    } finally {
+      await sub.cancel();
+    }
+  }
+
   void _toggleFavorite() {
     setState(() => _saved = !_saved);
     widget.onToggleFavorite(widget.title);
@@ -4665,6 +4878,13 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                         icon: Icons.play_arrow,
                         onPressed: () => _play(details.entries.first),
                       ),
+                      const SizedBox(height: 8),
+                      _DarkButton(
+                        label: 'Download',
+                        icon: Icons.download_outlined,
+                        expand: true,
+                        onPressed: () => _download(details.entries.first),
+                      ),
                     ],
                   );
                 }),
@@ -4772,6 +4992,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
       name: e.name,
       subtitle: e.subtitle,
       watched: progress,
+      onDownload: () => _download(e),
       onTap: () => _play(e),
     );
   }
@@ -4782,6 +5003,7 @@ class _EpisodeRow extends StatelessWidget {
     required this.name,
     this.subtitle = '',
     this.watched = 0.0,
+    this.onDownload,
     required this.onTap,
   });
 
@@ -4791,6 +5013,7 @@ class _EpisodeRow extends StatelessWidget {
   /// Watched fraction (0-1), drawn as a ring around the play marker like
   /// CloudStream's result_episode.xml.
   final double watched;
+  final VoidCallback? onDownload;
   final VoidCallback onTap;
 
   @override
@@ -4842,6 +5065,12 @@ class _EpisodeRow extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(color: _grayText, fontSize: 12)),
+              ),
+            if (onDownload != null)
+              IconButton(
+                onPressed: onDownload,
+                icon: const Icon(Icons.download_outlined,
+                    color: _grayText, size: 21),
               ),
           ],
         ),

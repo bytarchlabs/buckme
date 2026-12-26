@@ -6,6 +6,7 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 
 import 'package:buckme_savings/services/media_settings.dart';
+import 'package:buckme_savings/services/media_downloads.dart';
 import 'package:buckme_savings/services/pip_service.dart';
 
 const Color _primary = Color(0xFF3D50FA);
@@ -897,6 +899,10 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     VideoPlayerController? controller;
     try {
       final lowerUrl = source.url.toLowerCase();
+      // A downloaded file plays from disk; everything else over the network.
+      final isLocal = lowerUrl.startsWith('file://') ||
+          lowerUrl.startsWith('/') ||
+          RegExp(r'^[a-z]:\\').hasMatch(source.url);
       // Tell ExoPlayer what the URL is: a DASH manifest (YouTube), an HLS
       // playlist, or let it infer.
       final isDash = lowerUrl.contains('/dash') ||
@@ -904,15 +910,23 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
           lowerUrl.split('?').first.endsWith('.mpd');
       final isHls =
           lowerUrl.contains('.m3u8') || lowerUrl.contains('master.txt');
-      controller = VideoPlayerController.networkUrl(
-        Uri.parse(source.url),
-        httpHeaders: source.headers,
-        formatHint:
-            isDash ? VideoFormat.dash : isHls ? VideoFormat.hls : null,
-        // Keep playing when the app goes to the background (CloudStream's
-        // background playback).
-        videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
-      );
+      if (isLocal) {
+        final path = lowerUrl.startsWith('file://')
+            ? Uri.parse(source.url).toFilePath()
+            : source.url;
+        controller = VideoPlayerController.file(File(path));
+      } else {
+        controller = VideoPlayerController.networkUrl(
+          Uri.parse(source.url),
+          httpHeaders: source.headers,
+          formatHint:
+              isDash ? VideoFormat.dash : isHls ? VideoFormat.hls : null,
+          // Keep playing when the app goes to the background (CloudStream's
+          // background playback).
+          videoPlayerOptions:
+              VideoPlayerOptions(allowBackgroundPlayback: true),
+        );
+      }
       _controller = controller;
       await controller.initialize();
       if (!mounted) {
@@ -1571,6 +1585,35 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     if (_pinchScale < 1.05) _pinchScale = 1.0;
     _handlePanEnd(DragEndDetails(
         primaryVelocity: details.velocity.pixelsPerSecond.dx));
+  }
+
+  /// Saves the stream that is playing now for offline viewing.
+  Future<void> _downloadCurrent() async {
+    final source = _sources.isEmpty ? null : _sources[_sourceIndex];
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (source == null || source.url.isEmpty) {
+      messenger?.showSnackBar(
+          const SnackBar(content: Text('Nothing to download yet')));
+      return;
+    }
+    if (MediaDownloads.isPlaylist(source.url)) {
+      messenger?.showSnackBar(const SnackBar(
+          content: Text(
+              'This source is an HLS/DASH playlist and cannot be downloaded yet')));
+      return;
+    }
+    final item = await MediaDownloads.instance.add(
+      titleName: widget.title,
+      titleUrl: widget.title,
+      providerId: '',
+      entryName: _displayTitle,
+      url: source.url,
+      headers: source.headers,
+    );
+    messenger?.showSnackBar(SnackBar(
+        content: Text(item == null
+            ? 'Already downloaded or downloading'
+            : 'Download started: ${item.titleName}')));
   }
 
   Future<void> _restart() async {
@@ -2947,6 +2990,12 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                                         icon: Icons.aspect_ratio,
                                         label: 'Resize',
                                         onTap: _cycleResize,
+                                      ),
+                                      _ControlButton(
+                                        icon: Icons.download_outlined,
+                                        label: 'Download',
+                                        onTap: () =>
+                                            unawaited(_downloadCurrent()),
                                       ),
                                       _ControlButton(
                                         icon: Icons.picture_in_picture_alt,
