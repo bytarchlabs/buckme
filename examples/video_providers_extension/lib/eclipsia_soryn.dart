@@ -9,6 +9,40 @@ import 'dart:convert';
 
 import 'eclipsia_framework.dart';
 
+/// One card of a NetMirror home row.
+class SorynCard {
+  const SorynCard({
+    required this.id,
+    required this.ott,
+    this.poster = '',
+    this.landscape = false,
+  });
+
+  final String id;
+  final String ott;
+  final String poster;
+  final bool landscape;
+}
+
+/// One named row of the NetMirror home ("Trending", "Netflix", ...).
+class SorynRow {
+  const SorynRow({required this.title, required this.items});
+
+  final String title;
+  final List<SorynCard> items;
+}
+
+/// A NetMirror title's resolved name, kind and year.
+class SorynTitleInfo {
+  const SorynTitleInfo({this.title = '', this.kind = '', this.year = 0});
+
+  final String title;
+
+  /// "movie" or "series" (empty when the post is neither).
+  final String kind;
+  final int year;
+}
+
 class SorynSource extends ESiteSource {
   @override
   String get id => 'soryn';
@@ -73,8 +107,106 @@ class SorynSource extends ESiteSource {
         return streams;
       });
 
-  // ---- catalog api ----
+  /// The OTT catalog the app variant opens with (Netflix by default).
+  static const String _defaultOtt = 'nf';
 
+  /// Resolved titles, kept for the session: a card resolves once.
+  static final Map<String, SorynTitleInfo> _titleCache =
+      <String, SorynTitleInfo>{};
+
+  /// The NetMirror home rows: the slider ("Featured") and one row per
+  /// category of main.php, which also carries the per-platform rows
+  /// (Netflix, Disney+ Hotstar, ...).
+  Future<List<SorynRow>> homeRows() async {
+    final json = await _request('main.php', ott: _defaultOtt);
+    if (json == null) return const <SorynRow>[];
+    final map = eMap(json);
+    final wide =
+        es(map['imgcdn_h']).isNotEmpty ? es(map['imgcdn_h']) : es(map['imgcdn']);
+    final tall =
+        es(map['imgcdn_v']).isNotEmpty ? es(map['imgcdn_v']) : wide;
+    String fill(String template, String id) =>
+        id.isEmpty ? '' : template.replaceAll('------------------', id);
+
+    final trays = <String, List<SorynCard>>{};
+    final slides = <SorynCard>[];
+    final seenSlides = <String>{};
+    for (final raw in eList(map['slider'])) {
+      final slide = eMap(raw);
+      final id = es(slide['id']);
+      if (id.isEmpty || !seenSlides.add(id)) continue;
+      final hero =
+          es(slide['img']).isNotEmpty ? es(slide['img']) : fill(wide, id);
+      slides.add(
+          SorynCard(id: id, ott: _defaultOtt, poster: hero, landscape: true));
+    }
+    if (slides.isNotEmpty) trays['Featured'] = slides;
+
+    var index = 0;
+    for (final raw in eList(map['post'])) {
+      index++;
+      final row = eMap(raw);
+      final template = es(row['row']) == 'v' ? tall : wide;
+      final landscape = es(row['row']) != 'v' && _defaultOtt != 'hs';
+      final items = <SorynCard>[];
+      final seen = <String>{};
+      for (final part in es(row['ids']).split(',')) {
+        final id = part.trim();
+        if (id.isEmpty || !seen.add(id)) continue;
+        items.add(SorynCard(
+            id: id,
+            ott: _defaultOtt,
+            poster: fill(template, id),
+            landscape: landscape));
+      }
+      if (items.isEmpty) continue;
+      var name = es(row['cate']);
+      if (name.isEmpty) name = 'Featured';
+      while (trays.containsKey(name)) {
+        name = '$name $index';
+      }
+      trays[name] = items;
+    }
+    return [
+      for (final entry in trays.entries)
+        SorynRow(title: entry.key, items: entry.value)
+    ];
+  }
+
+  /// Titles and kinds for [ids], one post.php per id (cached), in parallel.
+  Future<Map<String, SorynTitleInfo>> titleInfos(List<String> ids) async {
+    final unique = <String>[];
+    final seen = <String>{};
+    for (final id in ids) {
+      if (id.isNotEmpty && seen.add(id)) unique.add(id);
+    }
+    final out = <String, SorynTitleInfo>{};
+    const batch = 8;
+    for (var start = 0; start < unique.length; start += batch) {
+      final chunk = unique.skip(start).take(batch).toList();
+      final results = await Future.wait(chunk.map((id) async {
+        final cached = _titleCache[id];
+        if (cached != null) return cached;
+        final data = await _request('post.php',
+            ott: _defaultOtt, params: <String, String>{'id': id});
+        final map = eMap(data);
+        final type = es(map['type']);
+        final info = SorynTitleInfo(
+          title: es(map['title']),
+          kind: type == 't' ? 'series' : type == 'm' ? 'movie' : '',
+          year: _parseInt(map['year']) ?? 0,
+        );
+        _titleCache[id] = info;
+        return info;
+      }));
+      for (var i = 0; i < chunk.length; i++) {
+        out[chunk[i]] = results[i];
+      }
+    }
+    return out;
+  }
+
+  // ---- catalog api ----
   /// One API call; a non-2xx answer or unparsable body is null.
   Future<dynamic> _request(String route,
       {String? ott,

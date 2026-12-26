@@ -11,6 +11,7 @@
 
 import 'eclipsia_anime_catalogs.dart';
 import 'eclipsia_framework.dart';
+import 'eclipsia_soryn.dart';
 import 'eclipsia_sources.dart';
 import 'ext_api.dart';
 import 'livesports_provider.dart';
@@ -1170,7 +1171,74 @@ class EclipsiaProvider extends Provider {
       'sort_by': 'first_air_date.desc',
       'vote_count.gte': '50',
     });
+    await _addSorynShelves(rows);
     return rows;
+  }
+
+  /// Adds the NetMirror platform rows (Netflix, Disney+ Hotstar, ...) after
+  /// the TMDB shelves, skipping row names the shelves already have.
+  Future<void> _addSorynShelves(List<MediaRow> rows) async {
+    final soryn = SorynSource();
+    List<SorynRow> home;
+    try {
+      home = await soryn.homeRows();
+    } catch (_) {
+      return;
+    }
+    if (home.isEmpty) return;
+    final existing = <String>{for (final row in rows) row.title.toLowerCase()};
+    final selected = <SorynRow>[];
+    for (final row in home) {
+      if (row.items.isEmpty) continue;
+      if (!existing.add(row.title.toLowerCase())) continue;
+      selected.add(row);
+    }
+    if (selected.isEmpty) return;
+    // NetMirror's home has dozens of rows of twenty cards: keep the home
+    // bounded so title resolution stays a few parallel requests.
+    const maxRows = 8;
+    const maxCards = 10;
+    const maxTitles = 40;
+    final ids = <String>[];
+    final limited = <SorynRow>[];
+    for (final row in selected.take(maxRows)) {
+      final cards = <SorynCard>[];
+      for (final card in row.items.take(maxCards)) {
+        if (ids.length >= maxTitles) break;
+        cards.add(card);
+        ids.add(card.id);
+      }
+      if (cards.isNotEmpty) limited.add(SorynRow(title: row.title, items: cards));
+    }
+    if (limited.isEmpty) return;
+    final infos = await soryn.titleInfos(ids);
+    for (final row in limited) {
+      final items = <MediaTitle>[];
+      for (final card in row.items) {
+        final info = infos[card.id];
+        if (info == null || info.title.isEmpty) continue;
+        items.add(MediaTitle(
+          name: info.year > 0 ? '${info.title} (${info.year})' : info.title,
+          url: 'nm://${card.ott}/${card.id}',
+          providerId: id,
+          providerName: name,
+          posterUrl: card.poster,
+          type: info.kind == 'series' ? 'TV' : 'Movie',
+        ));
+      }
+      if (items.isEmpty) continue;
+      rows.add(MediaRow(title: row.title, type: 'Streaming', items: items));
+    }
+  }
+
+  /// A title name without its "(year)" suffix.
+  static String _bareName(String name) =>
+      name.replaceFirst(RegExp(r'\s*\(\d{4}\)$'), '').trim();
+
+  /// The year in a "(year)" suffix, or 0.
+  static int _yearOf(String name) {
+    final match = RegExp(r'\((\d{4})\)\s*$').firstMatch(name);
+    return int.tryParse(match?.group(1) ?? '') ?? 0;
   }
 
   /// The first day of the current TMDB season quarter.
@@ -1255,8 +1323,16 @@ class EclipsiaProvider extends Provider {
 
   @override
   Future<TitleDetails> load(MediaTitle title) async {
-    final t = ETmdbTitle.fromUrl(title.url,
-        name: title.name, poster: title.posterUrl);
+    var target = title;
+    if (title.url.startsWith('nm://')) {
+      // A NetMirror card: resolve it to a TMDB title (the id the sources
+      // stream for) before loading, so playback uses the existing flow.
+      final mapped = await _mapToTmdb(_bareName(title.name), _yearOf(title.name));
+      if (mapped == null) return const TitleDetails(entries: []);
+      target = _titleOf(mapped);
+    }
+    final t = ETmdbTitle.fromUrl(target.url,
+        name: target.name, poster: target.posterUrl);
     if (t == null) {
       return const TitleDetails(entries: []);
     }
