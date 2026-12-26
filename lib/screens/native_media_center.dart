@@ -283,8 +283,6 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   // The title the player was last opened for, so its progress can be filed
   // under a card.
   _MediaTitle? _lastPlayedTitle;
-  // The entry (episode) key last played, so watch progress can name it.
-  String _lastPlayedEntryKey = '';
   // Saved episode key per title url, so details can offer "Continue watching".
   final Map<String, String> _resumeEntry = {};
 
@@ -822,6 +820,20 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             showBack: widget.showBack,
             onBack: () => Navigator.maybePop(context),
             onPickProvider: _pickProvider,
+            onClearWatchHistory: () async {
+              _clearResume();
+              setState(_episodeProgress.clear);
+              _resumeEntry.clear();
+              await _saveLibrary();
+            },
+            onClearSearchHistory: () async {
+              try {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.remove(
+                    'native_media_search_history_${widget.manifest.id}');
+              } catch (_) {}
+              setState(() => _searchSeed++);
+            },
           ),
         ],
       );
@@ -3709,6 +3721,8 @@ class _SettingsView extends StatefulWidget {
     required this.showBack,
     required this.onBack,
     required this.onPickProvider,
+    required this.onClearWatchHistory,
+    required this.onClearSearchHistory,
   });
 
   final _ProviderInfo provider;
@@ -3716,6 +3730,8 @@ class _SettingsView extends StatefulWidget {
   final bool showBack;
   final VoidCallback onBack;
   final VoidCallback onPickProvider;
+  final Future<void> Function() onClearWatchHistory;
+  final Future<void> Function() onClearSearchHistory;
 
   @override
   State<_SettingsView> createState() => _SettingsViewState();
@@ -3930,6 +3946,76 @@ class _SettingsViewState extends State<_SettingsView> {
                 ? 'None'
                 : '${MediaSettings.subtitleDelayMs > 0 ? '+' : ''}${MediaSettings.subtitleDelayMs} ms',
             onTap: _pickSubtitleDelay,
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 10, 20, 6),
+            child: Text('Data',
+                style: TextStyle(
+                    color: _grayText,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold)),
+          ),
+          _SettingsRow(
+            title: 'Clear watch history',
+            onTap: () async {
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  backgroundColor: _boxItem,
+                  title: const Text('Clear watch history',
+                      style: _titleStyle),
+                  content: const Text(
+                      'This will permanently delete Continue Watching and episode progress.\nAre you sure?',
+                      style: _bodyStyle),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel',
+                          style: TextStyle(color: _grayText)),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Clear',
+                          style: TextStyle(
+                              color: _primary,
+                              fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
+              );
+              if (ok == true) await widget.onClearWatchHistory();
+            },
+          ),
+          _SettingsRow(
+            title: 'Clear search history',
+            onTap: () async {
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  backgroundColor: _boxItem,
+                  title: const Text('Clear search history',
+                      style: _titleStyle),
+                  content: const Text(
+                      'This will permanently delete search history.\nAre you sure?',
+                      style: _bodyStyle),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Cancel',
+                          style: TextStyle(color: _grayText)),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Clear',
+                          style: TextStyle(
+                              color: _primary,
+                              fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
+              );
+              if (ok == true) await widget.onClearSearchHistory();
+            },
           ),
           const Padding(
             padding: EdgeInsets.fromLTRB(20, 10, 20, 6),
