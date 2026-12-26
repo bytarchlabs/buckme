@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:buckme_savings/extensions/manifest.dart';
+import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
@@ -272,6 +273,10 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   String? _providerError;
   bool _initialRequestHandled = false;
 
+  /// The extension bundle sources, refreshed from the installed extension so
+  /// an auto-update is used as soon as this screen opens.
+  late Map<String, String> _sources = widget.sources;
+
   // Which providers are enabled for search, and which one is active: one
   // saved state shown by both the provider picker and the search filter.
   final List<bool> _providersOn = [];
@@ -401,7 +406,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     if (widget.callOverride != null) return widget.callOverride!(request);
     final raw = await ExtensionRuntime.instance.invokeMedia(
       manifest: widget.manifest,
-      sources: widget.sources,
+      sources: _sources,
       grants: widget.grants,
       requestJson: jsonEncode(request),
     );
@@ -462,6 +467,12 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   @override
   void initState() {
     super.initState();
+    // Use the newest installed bundle (an auto-update may have replaced the
+    // one this screen was opened with).
+    final installed = ExtensionManager.instance.byId(widget.manifest.id);
+    if (installed != null && installed.sources.isNotEmpty) {
+      _sources = installed.sources;
+    }
     _loadLibrary();
     _loadProviders();
     unawaited(_loadTypes());

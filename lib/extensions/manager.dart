@@ -184,12 +184,18 @@ class ExtensionManager {
     if (sources[manifest.entrypoint] == null) {
       return 'The entrypoint ${manifest.entrypoint} is missing';
     }
-    // Replace an existing install (an update), else add.
+    // Replace an existing install (an update), else add. An update keeps the
+    // user's enabled/disabled choice.
+    final previous = [
+      for (final e in _installed)
+        if (e.manifest.id == manifest.id) e,
+    ];
+    final wasEnabled = previous.isEmpty ? true : previous.first.enabled;
     _installed.removeWhere((e) => e.manifest.id == manifest.id);
     _installed.add(InstalledExtension(
       manifest: manifest,
       sources: sources,
-      enabled: true,
+      enabled: wasEnabled,
       installedAt: DateTime.now().millisecondsSinceEpoch,
     ));
     await _save();
