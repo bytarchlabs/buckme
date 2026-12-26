@@ -1567,6 +1567,15 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         primaryVelocity: details.velocity.pixelsPerSecond.dx));
   }
 
+  Future<void> _restart() async {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized) return;
+    _completedHandled = false;
+    await c.seekTo(Duration.zero);
+    await c.play();
+    _poke();
+  }
+
   Future<void> _enterPip() async {
     final size = _controller?.value.size ?? Size.zero;
     final width = size.width > 0 ? size.width.round() : 16;
@@ -2971,6 +2980,11 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                                           onTap: () => unawaited(_playEpisode(
                                               _episodeIndex + 1)),
                                         ),
+                                      _ControlButton(
+                                        icon: Icons.replay,
+                                        label: 'Restart',
+                                        onTap: () => unawaited(_restart()),
+                                      ),
                                     ],
                                   ),
                                 ),
