@@ -2190,6 +2190,21 @@ Future<String> _runMediaInIsolate(
   }
 }
 
+/// Forwards one host call from the media isolate to the main isolate and
+/// returns its answer (the async half of `buckmeHostCall`).
+Future<Object?> _proxyHostCall(
+    SendPort hostCalls, List<Object?> positional) async {
+  final reply = ReceivePort();
+  hostCalls.send(<Object?>[reply.sendPort, positional]);
+  final answer = await reply.first;
+  reply.close();
+  if (answer is List && answer.isNotEmpty) {
+    if (answer[0] == 'error') throw StateError(answer[1].toString());
+    return answer[1];
+  }
+  return null;
+}
+
 /// The background isolate: a headless interpreter whose `buckmeHostCall`
 /// dispatcher forwards every host call to the main isolate and waits for the
 /// answer.
@@ -2207,11 +2222,12 @@ Future<void> _mediaIsolateEntry(List<Object?> message) async {
     if (interpreter.providePackage(_hostDispatcherPackage) == false) {
       interpreter.registertopLevelFunction(
         'buckmeHostCall',
-        (visitor, positional, named, typeArgs) async {
+        (visitor, positional, named, typeArgs) {
           final op = positional.length > 1 ? positional[1].toString() : '';
           // Pure helpers run right here: their results are ordinary Dart
           // values the interpreter understands, unlike a Map copied through
-          // a port, and the sync-typed wrapper functions cannot await.
+          // a port, and the sync-typed wrapper functions cannot await a
+          // Future.
           if (_localMediaOps.contains(op)) {
             final id = positional.isNotEmpty ? positional[0].toString() : '';
             localApi ??= ExtensionHostApi(
@@ -2220,15 +2236,8 @@ Future<void> _mediaIsolateEntry(List<Object?> message) async {
             );
             return _dispatchApiCall(localApi!, positional);
           }
-          final reply = ReceivePort();
-          hostCalls.send(<Object?>[reply.sendPort, positional]);
-          final answer = await reply.first;
-          reply.close();
-          if (answer is List && answer.isNotEmpty) {
-            if (answer[0] == 'error') throw StateError(answer[1].toString());
-            return answer[1];
-          }
-          return null;
+          // Plugin-backed calls go through the main isolate.
+          return _proxyHostCall(hostCalls, positional);
         },
         kHostDispatcherLibrary,
       );
