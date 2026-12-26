@@ -84,16 +84,23 @@ object YoutubeNewPipe {
         }
         val hls = info.hlsUrl
         if (!hls.isNullOrEmpty()) add(hls, "YouTube HLS", 0, true)
+        // The DASH manifest carries the video and audio tracks together, so
+        // ExoPlayer can play them in sync.
+        val dash = info.dashMpdUrl
+        if (!dash.isNullOrEmpty()) add(dash, "YouTube DASH", 0, false)
+        // Separate renditions last: no engine here can mux them, so they are
+        // only a manual fallback.
         info.videoOnlyStreams.forEach { stream ->
             val height = heightOf(stream.resolution)
             add(stream.content,
                 if (height > 0) "YouTube ${height}p (video only)"
                 else "YouTube (video only)",
-                height, false)
+                -1, false)
         }
         info.audioStreams.forEach { stream ->
-            add(stream.content, "YouTube audio", 0, false)
+            add(stream.content, "YouTube audio", -1, false)
         }
+        android.util.Log.d("YoutubeNewPipe", "resolved ${out.size} links")
         return out
     }
 }

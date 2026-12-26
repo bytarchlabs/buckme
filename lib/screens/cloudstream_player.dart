@@ -886,9 +886,19 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     });
     VideoPlayerController? controller;
     try {
+      final lowerUrl = source.url.toLowerCase();
+      // Tell ExoPlayer what the URL is: a DASH manifest (YouTube), an HLS
+      // playlist, or let it infer.
+      final isDash = lowerUrl.contains('/dash') ||
+          lowerUrl.contains('manifest/dash') ||
+          lowerUrl.split('?').first.endsWith('.mpd');
+      final isHls =
+          lowerUrl.contains('.m3u8') || lowerUrl.contains('master.txt');
       controller = VideoPlayerController.networkUrl(
         Uri.parse(source.url),
         httpHeaders: source.headers,
+        formatHint:
+            isDash ? VideoFormat.dash : isHls ? VideoFormat.hls : null,
       );
       _controller = controller;
       await controller.initialize();

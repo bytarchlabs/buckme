@@ -4310,12 +4310,16 @@ class YoutubeExtractor extends ExtractorApi {
     final videoId = group1(
         url, r'(?:v=|youtu\.be/|/shorts/|/embed/|/live/)([a-zA-Z0-9_-]{6,})');
     if (videoId == null) return const [];
+    var adaptiveFallback = const <ExtractorLink>[];
     for (final client in _clients) {
       final player = await _player(videoId, client);
       if (player == null) continue;
       final links = _linksOf(player);
       if (links.isNotEmpty) return links;
+      if (adaptiveFallback.isEmpty) adaptiveFallback = _adaptiveOf(player);
     }
+    // NewPipe (Android) deciphers everything, including a DASH manifest that
+    // carries audio and video together.
     final native = youtubeNativeResolver;
     if (native != null) {
       try {
@@ -4323,7 +4327,7 @@ class YoutubeExtractor extends ExtractorApi {
         if (links.isNotEmpty) return links;
       } catch (_) {}
     }
-    return const [];
+    return adaptiveFallback;
   }
 
   Future<Map<String, dynamic>?> _player(
@@ -4404,10 +4408,13 @@ class YoutubeExtractor extends ExtractorApi {
       links.add(
           ExtractorLink(source: name, name: '$name HLS', url: hls, isM3u8: true));
     }
-    if (links.isNotEmpty) return links;
-    // Only separate video and audio renditions exist: return the video ones
-    // (best per height) so something still plays.
-    final adaptive = _at(streaming, ['adaptiveFormats']);
+    return links;
+  }
+
+  /// The separate video renditions (no audio), best per height.
+  List<ExtractorLink> _adaptiveOf(Map<String, dynamic> player) {
+    final adaptive = _at(player, ['streamingData', 'adaptiveFormats']);
+    final links = <ExtractorLink>[];
     final seen = <int>{};
     if (adaptive is List) {
       for (final item in adaptive) {

@@ -32,7 +32,7 @@ class YoutubeNative {
         source: 'YouTube',
         name: (item['label'] ?? 'YouTube').toString(),
         url: link,
-        quality: quality is num && quality > 0 ? quality.toInt() : null,
+        quality: quality is num && quality != 0 ? quality.toInt() : null,
         isM3u8: item['isM3u8'] == true || link.contains('.m3u8'),
       ));
     }
