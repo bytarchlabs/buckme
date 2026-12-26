@@ -830,14 +830,19 @@ class ExtensionRuntime {
   /// wrapper passes `[extensionId, op, ...positional]`, flattening its named
   /// arguments into positional slots for the dispatcher.
   Object? _dispatchHostCall(List<Object?> positional) {
-    final extensionId = D4.getRequiredArg<String>(
-        positional, 0, 'extensionId', 'buckmeHostCall');
-    final op =
-        D4.getRequiredArg<String>(positional, 1, 'op', 'buckmeHostCall');
+    final extensionId =
+        D4.getRequiredArg<String>(positional, 0, 'extensionId', 'buckmeHostCall');
     final api = ExtensionApiRegistry.instance.lookup(extensionId);
     if (api == null) {
       throw StateError('Extension "$extensionId" is not loaded');
     }
+    return _dispatchApiCall(api, positional);
+  }
+}
+
+Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
+    final op =
+        D4.getRequiredArg<String>(positional, 1, 'op', 'buckmeHostCall');
     switch (op) {
       case 'storageSet':
         final key = D4.getRequiredArg<String>(
@@ -2045,7 +2050,6 @@ class ExtensionRuntime {
       default:
         throw StateError('Unknown host API operation "$op"');
     }
-  }
 }
 
 // ---- isolated media calls ----
@@ -2057,6 +2061,46 @@ class ExtensionRuntime {
 // ExtensionHostApi live) over ports.
 
 Future<bool>? _isolateSupport;
+
+/// Host calls that are pure Dart and synchronous: the media isolate runs them
+/// itself (a proxied call would return a Future the sync wrapper cannot use).
+const Set<String> _localMediaOps = <String>{
+  'jsonEncode',
+  'jsonDecode',
+  'htmlParse',
+  'htmlSelect',
+  'htmlAttr',
+  'htmlText',
+  'htmlOwnText',
+  'htmlInnerHtml',
+  'htmlOuterHtml',
+  'htmlTag',
+  'htmlParent',
+  'htmlClear',
+  'formFields',
+  'formQuery',
+  'embeddedUrls',
+  'unpackJs',
+  'getPacked',
+  'unpackPacker',
+  'md5',
+  'base64Encode',
+  'base64Decode',
+  'hexEncode',
+  'hexDecode',
+  'urlEncode',
+  'urlDecode',
+  'fixUrl',
+  'qualityFromName',
+  'qualityLabel',
+  'normalizeLanguage',
+  'languageName',
+  'parseHls',
+  'manifestLinks',
+  'extractJson',
+  'log',
+  'distanceMeters',
+};
 
 /// Whether a headless interpreter can run in a background isolate. Probed
 /// once; false keeps media calls inline (the old behaviour).
@@ -2159,18 +2203,22 @@ Future<void> _mediaIsolateEntry(List<Object?> message) async {
     final runner =
         SourceFlutterD4rt.withInterpreter(D4rt(reuseAcrossRuns: false));
     final interpreter = runner.interpreter;
+    ExtensionHostApi? localApi;
     if (interpreter.providePackage(_hostDispatcherPackage) == false) {
       interpreter.registertopLevelFunction(
         'buckmeHostCall',
         (visitor, positional, named, typeArgs) async {
-          // Pure JSON helpers run right here: their results are ordinary
-          // Dart values the interpreter understands, unlike a Map copied
-          // through a port.
-          if (positional.length >= 3 && positional[1] == 'jsonDecode') {
-            return jsonDecode(positional[2].toString());
-          }
-          if (positional.length >= 3 && positional[1] == 'jsonEncode') {
-            return jsonEncode(positional[2]);
+          final op = positional.length > 1 ? positional[1].toString() : '';
+          // Pure helpers run right here: their results are ordinary Dart
+          // values the interpreter understands, unlike a Map copied through
+          // a port, and the sync-typed wrapper functions cannot await.
+          if (_localMediaOps.contains(op)) {
+            final id = positional.isNotEmpty ? positional[0].toString() : '';
+            localApi ??= ExtensionHostApi(
+              extensionId: id,
+              grants: const ExtensionGrants(<ExtensionPermission>{}),
+            );
+            return _dispatchApiCall(localApi!, positional);
           }
           final reply = ReceivePort();
           hostCalls.send(<Object?>[reply.sendPort, positional]);
