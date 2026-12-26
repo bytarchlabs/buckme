@@ -4472,7 +4472,8 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     }
   }
 
-  Future<Map<String, dynamic>> _requestLinks(_Entry entry) {
+  Future<Map<String, dynamic>> _requestLinks(_Entry entry,
+      {bool firstSource = false}) {
     return widget.call({
       'op': 'links',
       'provider': widget.title.providerId,
@@ -4482,6 +4483,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
       'entryName': entry.name,
       'entryData': entry.data,
       'entryUrl': entry.url,
+      if (firstSource) 'firstSource': true,
     });
   }
 
@@ -4611,7 +4613,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
       }
     });
     try {
-      final res = await _requestLinks(entry);
+      final res = await _requestLinks(entry, firstSource: true);
       if (!enqueued) {
         final link = PlayerLink.fromMap(res);
         for (final source in link.sources) {

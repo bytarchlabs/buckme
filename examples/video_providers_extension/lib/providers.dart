@@ -1774,7 +1774,15 @@ class EclipsiaProvider extends Provider {
   }
 
   @override
-  Future<StreamLinks?> loadLinks(MediaTitle title, Entry entry) async {
+  Future<StreamLinks?> loadLinks(MediaTitle title, Entry entry) =>
+      _resolveLinks(title, entry, firstOnly: false);
+
+  @override
+  Future<StreamLinks?> loadFirstLink(MediaTitle title, Entry entry) =>
+      _resolveLinks(title, entry, firstOnly: true);
+
+  Future<StreamLinks?> _resolveLinks(MediaTitle title, Entry entry,
+      {required bool firstOnly}) async {
     final parts = entry.data.split('|');
     if (parts.length < 4) return null;
     final type = parts[0] == 'tv' ? 'tv' : 'movie';
@@ -1801,12 +1809,22 @@ class EclipsiaProvider extends Provider {
     var completed = 0;
     const concurrency = 3;
     var next = 0;
+    // Set once a source resolved: a download does not need the rest.
+    var stop = false;
     Future<void> worker() async {
       while (true) {
+        if (stop) return;
         final index = next++;
         if (index >= sources.length) return;
+        var found = const <EStream>[];
         try {
-          final found = await sources[index].streams(query);
+          // Bound each source: a hanging site must not hold the shared
+          // interpreter (and the app's UI isolate) hostage.
+          found = await Future.any<List<EStream>>(<Future<List<EStream>>>[
+            sources[index].streams(query),
+            Future<List<EStream>>.delayed(
+                const Duration(seconds: 25), () => const <EStream>[]),
+          ]);
           completed++;
           if (found.isNotEmpty) {
             // A stream without a label is named after its source, so the
@@ -1832,6 +1850,10 @@ class EclipsiaProvider extends Provider {
                 tag: entry.data,
                 done: completed,
                 total: total);
+            if (firstOnly) {
+              stop = true;
+              return;
+            }
             for (final stream in labeled) {
               final page = stream.url;
               if (!page.startsWith('https://')) continue;
@@ -1858,8 +1880,8 @@ class EclipsiaProvider extends Provider {
     // Then the host pages are resolved by the native extractors in one host
     // call (the host runs them a few at a time), still pushing as they
     // arrive: the player is already playing by now and keeps getting the
-    // rest of the list.
-    if (pages.isNotEmpty) {
+    // rest of the list. A download already has its first stream.
+    if (!firstOnly && pages.isNotEmpty) {
       try {
         final resolved = await hostExtractMediaAll(pages);
         for (final media in resolved) {

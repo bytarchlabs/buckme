@@ -1653,7 +1653,10 @@ Future<String> mediaOp(String requestJson) async {
       url: _reqStr(req, 'entryUrl'),
     );
     try {
-      final links = await provider.loadLinks(title, entry);
+      final firstSource = req['firstSource'] == true;
+      final links = firstSource
+          ? await provider.loadFirstLink(title, entry)
+          : await provider.loadLinks(title, entry);
       if (links != null && links.videoUrl.isNotEmpty) {
         final subUrl = links.subtitleUrl ?? '';
         final extraSources = links.sources;

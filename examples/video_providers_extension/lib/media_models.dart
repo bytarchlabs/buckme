@@ -132,5 +132,11 @@ abstract class Provider {
   Future<List<MediaTitle>> search(String query);
   Future<TitleDetails> load(MediaTitle title);
   Future<StreamLinks?> loadLinks(MediaTitle title, Entry entry);
+
+  /// Resolves just the first playable stream. Downloads use it so the
+  /// interpreter is not kept busy resolving every source after one is
+  /// already downloading; providers that cannot stop early just resolve all.
+  Future<StreamLinks?> loadFirstLink(MediaTitle title, Entry entry) =>
+      loadLinks(title, entry);
 }
 
