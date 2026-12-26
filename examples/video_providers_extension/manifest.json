@@ -1,7 +1,7 @@
 {
   "id": "com.example.video_providers",
   "name": "Video Providers",
-  "version": "1.24.0",
+  "version": "1.25.0",
   "description": "Video sources for the media center: Dailymotion, Internet Archive, Invidious, Twitch, YouTube, LiveSports and BytArch (every Eclipsia source plus Kitsu/AniList anime, TMDB and NetMirror in one provider).",
   "publisher": "BytArch Officials",
   "entrypoint": "lib/main.dart",

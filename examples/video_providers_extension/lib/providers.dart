@@ -1090,13 +1090,12 @@ class YouTubeProvider extends Provider {
       final body = <String, dynamic>{
         'context': <String, dynamic>{
           'client': <String, dynamic>{
-            'clientName': 'ANDROID_VR',
-            'clientVersion': '1.60.19',
-            'androidSdkVersion': 32,
-            'deviceMake': 'Oculus',
-            'deviceModel': 'Quest 3',
-            'osName': 'Android',
-            'osVersion': '12',
+            'clientName': 'IOS',
+            'clientVersion': '20.10.4',
+            'deviceMake': 'Apple',
+            'deviceModel': 'iPhone16,2',
+            'osName': 'iPhone',
+            'osVersion': '18.3.2.22D82',
             'hl': 'en',
             'gl': 'US',
           },
@@ -1108,17 +1107,20 @@ class YouTubeProvider extends Provider {
       final response = await hostPostJson(
           '$_base/youtubei/v1/player?prettyPrint=false', body,
           headers: <String, String>{
-            'User-Agent':
-                'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12; en_US; Quest 3 Build/SQ3A.220605.009.A1) gzip',
-            'X-YouTube-Client-Name': '28',
-            'X-YouTube-Client-Version': '1.60.19',
+            'User-Agent': 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; '
+                'CPU iOS 18_3_2 like Mac OS X; en_US)',
+            'X-YouTube-Client-Name': '5',
+            'X-YouTube-Client-Version': '20.10.4',
             'Origin': 'https://www.youtube.com',
             'Referer': 'https://www.youtube.com/',
           });
       final rawBody = _s(response['body']);
       if (rawBody.isEmpty) return '';
       final player = _mapOf(hostJsonDecode(rawBody));
-      final formats = _mapOf(player['streamingData'])['formats'];
+      final streaming = _mapOf(player['streamingData']);
+      final hls = _s(streaming['hlsManifestUrl']);
+      if (hls.isNotEmpty) return hls;
+      final formats = streaming['formats'];
       if (formats is List) {
         var best = '';
         var bestHeight = -1;

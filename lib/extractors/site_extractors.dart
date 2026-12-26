@@ -4265,6 +4265,153 @@ class GDMirrorbotExtractor extends ExtractorApi {
 /// resolve nested links without importing the registry.
 ExtractorApi? Function(String url, ExtractorFetch fetch)? nestedExtractorLookup;
 
+/// YouTube: the innertube player API. The iOS and Android clients still
+/// answer without a login; their muxed formats or HLS manifest are used
+/// first, and separate video-only renditions are returned (clearly labeled)
+/// when that is all YouTube serves.
+class YoutubeExtractor extends ExtractorApi {
+  YoutubeExtractor({super.fetch, super.decode});
+
+  @override
+  String get name => 'YouTube';
+  @override
+  String get mainUrl => 'https://www.youtube.com';
+  @override
+  List<String> get aliases => const [
+        'https://youtu.be',
+        'https://youtube-nocookie.com',
+      ];
+
+  static const List<List<String>> _clients = <List<String>>[
+    <String>[
+      'IOS',
+      '20.10.4',
+      'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 '
+          'like Mac OS X; en_US)',
+    ],
+    <String>[
+      'ANDROID',
+      '20.10.38',
+      'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
+    ],
+  ];
+
+  @override
+  Future<List<ExtractorLink>> getUrl(String url, {String? referer}) async {
+    final videoId = group1(
+        url, r'(?:v=|youtu\.be/|/shorts/|/embed/|/live/)([a-zA-Z0-9_-]{6,})');
+    if (videoId == null) return const [];
+    for (final client in _clients) {
+      final player = await _player(videoId, client);
+      if (player == null) continue;
+      final links = _linksOf(player);
+      if (links.isNotEmpty) return links;
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>?> _player(
+      String videoId, List<String> client) async {
+    final extra = client[0] == 'IOS'
+        ? <String, dynamic>{
+            'deviceMake': 'Apple',
+            'deviceModel': 'iPhone16,2',
+            'osName': 'iPhone',
+            'osVersion': '18.3.2.22D82',
+          }
+        : <String, dynamic>{
+            'androidSdkVersion': 34,
+            'osName': 'Android',
+            'osVersion': '14',
+          };
+    try {
+      final response = await postJson(
+        '$mainUrl/youtubei/v1/player?prettyPrint=false',
+        <String, dynamic>{
+          'context': <String, dynamic>{
+            'client': <String, dynamic>{
+              'clientName': client[0],
+              'clientVersion': client[1],
+              'hl': 'en',
+              'gl': 'US',
+              ...extra,
+            },
+          },
+          'videoId': videoId,
+          'contentCheckOk': true,
+          'racyCheckOk': true,
+        },
+        headers: <String, String>{
+          'User-Agent': client[2],
+          'X-YouTube-Client-Name': client[0] == 'IOS' ? '5' : '3',
+          'X-YouTube-Client-Version': client[1],
+          'Origin': mainUrl,
+          'Referer': '$mainUrl/',
+        },
+      );
+      final player = _tryDecode(response.body);
+      if (player is! Map) return null;
+      final status = _textAt(player, ['playabilityStatus', 'status']);
+      if (status.isNotEmpty &&
+          status != 'OK' &&
+          status != 'CONTENT_CHECK_REQUIRED') {
+        return null;
+      }
+      return Map<String, dynamic>.from(player);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<ExtractorLink> _linksOf(Map<String, dynamic> player) {
+    final streaming = _at(player, ['streamingData']);
+    final links = <ExtractorLink>[];
+    void addFormats(Object? formats) {
+      if (formats is! List) return;
+      for (final item in formats) {
+        final file = _textAt(item, ['url']);
+        if (!file.startsWith('http')) continue;
+        if (_textAt(item, ['mimeType']).startsWith('audio/')) continue;
+        final height = int.tryParse(_textAt(item, ['height'])) ?? 0;
+        links.add(ExtractorLink(
+          source: name,
+          name: height > 0 ? '$name ${height}p' : name,
+          url: file,
+          quality: height > 0 ? height : null,
+        ));
+      }
+    }
+
+    addFormats(_at(streaming, ['formats']));
+    final hls = _textAt(streaming, ['hlsManifestUrl']);
+    if (hls.isNotEmpty) {
+      links.add(
+          ExtractorLink(source: name, name: '$name HLS', url: hls, isM3u8: true));
+    }
+    if (links.isNotEmpty) return links;
+    // Only separate video and audio renditions exist: return the video ones
+    // (best per height) so something still plays.
+    final adaptive = _at(streaming, ['adaptiveFormats']);
+    final seen = <int>{};
+    if (adaptive is List) {
+      for (final item in adaptive) {
+        if (!_textAt(item, ['mimeType']).startsWith('video/')) continue;
+        final file = _textAt(item, ['url']);
+        if (!file.startsWith('http')) continue;
+        final height = int.tryParse(_textAt(item, ['height'])) ?? 0;
+        if (!seen.add(height)) continue;
+        links.add(ExtractorLink(
+          source: name,
+          name: height > 0 ? '$name ${height}p (video only)' : '$name (video only)',
+          url: file,
+          quality: height > 0 ? height : null,
+        ));
+      }
+    }
+    return links;
+  }
+}
+
 /// Whether [script] looks like a jwplayer setup the parser can read.
 bool _canParseJwScript(String script) =>
     script.contains('sources:') ||
@@ -4493,4 +4640,6 @@ final List<SiteExtractorBuilder> siteExtractors = [
       ZplayerExtractor(fetch: fetch, decode: decode),
   ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
       GDMirrorbotExtractor(fetch: fetch, decode: decode),
+  ({ExtractorFetch? fetch, ExtractorDecode? decode}) =>
+      YoutubeExtractor(fetch: fetch, decode: decode),
 ];

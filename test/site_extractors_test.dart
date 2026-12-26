@@ -2225,6 +2225,68 @@ jwplayer("v").setup({ sources: [{ file: "https://cdn.test/master.m3u8", label: "
       );
     });
   });
+  group('YouTube extractor', () {
+    test('returns the muxed formats and the HLS manifest', () async {
+      final ex = YoutubeExtractor(fetch: (request) async {
+        expect(request.url,
+            'https://www.youtube.com/youtubei/v1/player?prettyPrint=false');
+        expect(request.method, 'POST');
+        expect(request.headers['X-YouTube-Client-Name'], '5');
+        expect(request.body, contains('"videoId":"jNQXAC9IVRw"'));
+        expect(request.body, contains('"clientName":"IOS"'));
+        return ExtractorResponse.ok(
+            '{"playabilityStatus":{"status":"OK"},"streamingData":{'
+            '"formats":[{"url":"https://cdn.test/360.mp4","height":360,'
+            '"mimeType":"video/mp4"},{"url":"https://cdn.test/720.mp4",'
+            '"height":720,"mimeType":"video/mp4"}],'
+            '"hlsManifestUrl":"https://cdn.test/hls/master.m3u8"}}',
+            url: request.url);
+      });
+      final links =
+          await ex.getUrl('https://www.youtube.com/watch?v=jNQXAC9IVRw');
+      expect(links.map((l) => l.url).toList(),
+          ['https://cdn.test/360.mp4', 'https://cdn.test/720.mp4',
+           'https://cdn.test/hls/master.m3u8']);
+      expect(links.map((l) => l.quality).toList(), [360, 720, null]);
+      expect(links.last.isM3u8, isTrue);
+    });
+
+    test('falls back to the video-only renditions', () async {
+      final ex = YoutubeExtractor(
+          fetch: (request) async => ExtractorResponse.ok(
+              '{"playabilityStatus":{"status":"OK"},"streamingData":{'
+              '"adaptiveFormats":['
+              '{"url":"https://cdn.test/v720.mp4","height":720,'
+              '"mimeType":"video/mp4"},'
+              '{"url":"https://cdn.test/v720b.mp4","height":720,'
+              '"mimeType":"video/mp4"},'
+              '{"url":"https://cdn.test/a.m4a",'
+              '"mimeType":"audio/mp4"}]}}',
+              url: request.url));
+      final links = await ex.getUrl('https://youtu.be/jNQXAC9IVRw');
+      expect(links.single.url, 'https://cdn.test/v720.mp4');
+      expect(links.single.name, 'YouTube 720p (video only)');
+    });
+
+    test('skips a login-required client answer', () async {
+      final ex = YoutubeExtractor(
+          fetch: (request) async => ExtractorResponse.ok(
+              '{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}',
+              url: request.url));
+      expect(await ex.getUrl('https://www.youtube.com/watch?v=jNQXAC9IVRw'),
+          isEmpty);
+    });
+
+    test('the registry routes YouTube hosts', () {
+      expect(extractorFor('https://www.youtube.com/watch?v=x'),
+          isA<YoutubeExtractor>());
+      expect(extractorFor('https://youtu.be/x'), isA<YoutubeExtractor>());
+      expect(extractorFor('https://m.youtube.com/watch?v=x'),
+          isA<YoutubeExtractor>());
+      expect(extractorFor('https://www.youtube-nocookie.com/embed/x'),
+          isA<YoutubeExtractor>());
+    });
+  });
 }
 
 /// The inverse of Voe's decoder, to build a fixture payload.
