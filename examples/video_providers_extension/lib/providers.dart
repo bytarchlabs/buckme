@@ -1368,16 +1368,21 @@ class EclipsiaProvider extends Provider {
     try {
       final hits = await catalog.list();
       final mapped = await Future.wait(<Future<MediaTitle?>>[
-        for (final hit in hits.take(10))
+        for (final hit in hits.take(20))
           () async {
             final found = await _mapToTmdb(es(hit['title']), eInt(hit['year']));
             return found == null ? null : _titleOf(found, type: 'Anime');
           }(),
       ]);
-      final items = <MediaTitle>[
-        for (final item in mapped)
-          if (item != null) item
-      ];
+      // Several catalog entries (seasons, movies, spin-offs) map to the same
+      // TMDB title: keep each one once.
+      final items = <MediaTitle>[];
+      final seen = <String>{};
+      for (final item in mapped) {
+        if (item == null || !seen.add(item.url)) continue;
+        items.add(item);
+        if (items.length >= 12) break;
+      }
       if (items.isNotEmpty) {
         rows.add(MediaRow(title: title, type: 'Anime', items: items));
       }
@@ -1423,9 +1428,11 @@ class EclipsiaProvider extends Provider {
     final infos = await soryn.titleInfos(ids);
     for (final row in limited) {
       final items = <MediaTitle>[];
+      final seenNames = <String>{};
       for (final card in row.items) {
         final info = infos[card.id];
         if (info == null || info.title.isEmpty) continue;
+        if (!seenNames.add(info.title.toLowerCase())) continue;
         items.add(MediaTitle(
           name: info.year > 0 ? '${info.title} (${info.year})' : info.title,
           url: 'nm://${card.ott}/${card.id}',
@@ -1517,9 +1524,13 @@ class EclipsiaProvider extends Provider {
   /// so one page of anime does not turn into a hundred lookups.
   Future<List<MediaTitle>> _fromCatalog(List<Map<String, dynamic>> hits) async {
     final out = <MediaTitle>[];
+    final seen = <String>{};
     for (final hit in hits.take(12)) {
       final title = await _mapToTmdb(es(hit['title']), eInt(hit['year']));
-      if (title != null) out.add(_titleOf(title));
+      if (title == null) continue;
+      final item = _titleOf(title);
+      if (!seen.add(item.url)) continue;
+      out.add(item);
     }
     return out;
   }
