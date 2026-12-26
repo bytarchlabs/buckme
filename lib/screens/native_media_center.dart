@@ -425,7 +425,12 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         _providers
           ..clear()
           ..addAll(list.map(_ProviderInfo.fromMap));
-        final saved = _providers.indexWhere((p) => p.id == _savedProviderId);
+        var saved = _providers.indexWhere((p) => p.id == _savedProviderId);
+        // The old bundled BytArch entry is now split by type: keep the user
+        // on the movies entry instead of falling back to the first provider.
+        if (saved < 0 && _savedProviderId == 'eclipsia') {
+          saved = _providers.indexWhere((p) => p.id == 'eclipsia_movies');
+        }
         _provider = saved < 0 ? 0 : saved;
         _providersOn
           ..clear()
