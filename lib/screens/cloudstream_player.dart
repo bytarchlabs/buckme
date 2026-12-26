@@ -987,6 +987,10 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
       } else {
         _endTicks = 0;
       }
+      // The controls read the position and playback state from the
+      // controller: without a rebuild the timer, seek bar and play icon stay
+      // frozen until the overlay is toggled. Rebuild only while it is shown.
+      if (_isShowing || _lockedUiVisible) setState(() {});
     });
   }
 
