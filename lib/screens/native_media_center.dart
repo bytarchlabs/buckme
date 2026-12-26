@@ -86,6 +86,10 @@ class _MediaTitle {
         providerId: (e['providerId'] ?? '').toString(),
         providerName: (e['provider'] ?? '').toString(),
         posterUrl: (e['poster'] ?? '').toString(),
+        score: (e['score'] ?? '').toString(),
+        episode: (e['episode'] ?? '').toString(),
+        quality: (e['quality'] ?? '').toString(),
+        type: (e['type'] ?? '').toString(),
       );
 
   factory _MediaTitle.fromMap(Map<String, dynamic> m) => _MediaTitle(
@@ -502,6 +506,28 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   }
 
   void _openTitle(_MediaTitle title, {bool autoPlay = false}) {
+    // A saved library card can carry a provider id from an older extension
+    // (for example the bundled BytArch before it was split): fall back to the
+    // selected provider so the card still opens.
+    var resolved = title;
+    if (_providers.isNotEmpty &&
+        !_providers.any((p) => p.id == title.providerId)) {
+      final provider = _providers[_provider];
+      resolved = _MediaTitle(
+        name: title.name,
+        url: title.url,
+        providerId: provider.id,
+        providerName: provider.name,
+        posterUrl: title.posterUrl,
+        score: title.score,
+        episode: title.episode,
+        quality: title.quality,
+        isDub: title.isDub,
+        isSub: title.isSub,
+        type: title.type,
+      );
+    }
+    title = resolved;
     _lastPlayedTitle = title;
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => _NativeTitleScreen(
@@ -976,6 +1002,8 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
           _LibraryView(
             favorites: _favorites,
             status: _status,
+            resume: _resume,
+            resumeDuration: _resumeDuration,
             showBack: widget.showBack,
             onBack: () => Navigator.maybePop(context),
             onOpenTitle: (t) => _openTitle(t),
@@ -2150,6 +2178,7 @@ class _SearchBox extends StatelessWidget {
     required this.controller,
     required this.onSubmit,
     required this.onFilter,
+    this.onChanged,
     this.busy = false,
     this.hint = 'Search.',
   });
@@ -2157,6 +2186,7 @@ class _SearchBox extends StatelessWidget {
   final TextEditingController controller;
   final void Function(String) onSubmit;
   final VoidCallback onFilter;
+  final void Function(String)? onChanged;
   final bool busy;
   final String hint;
 
@@ -2177,6 +2207,7 @@ class _SearchBox extends StatelessWidget {
           Expanded(
             child: TextField(
               controller: controller,
+              onChanged: onChanged,
               onSubmitted: onSubmit,
               textInputAction: TextInputAction.search,
               style: const TextStyle(color: _text, fontSize: 15),
@@ -3552,7 +3583,7 @@ class _SearchViewState extends State<_SearchView> {
               isSub: t.isSub,
               titleBelow: true,
               width: double.infinity,
-              height: double.infinity,
+              height: 194,
               ringProgress: _ringFor(t.url),
               onTap: () => widget.onOpenTitle(t),
               onLongPress: () => widget.onMetadata(t),
@@ -3605,6 +3636,8 @@ class _LibraryView extends StatefulWidget {
   const _LibraryView({
     required this.favorites,
     required this.status,
+    required this.resume,
+    required this.resumeDuration,
     required this.showBack,
     required this.onBack,
     required this.onOpenTitle,
@@ -3613,6 +3646,8 @@ class _LibraryView extends StatefulWidget {
 
   final List<Map<String, dynamic>> favorites;
   final Map<String, String> status;
+  final Map<String, int> resume;
+  final Map<String, int> resumeDuration;
   final bool showBack;
   final VoidCallback onBack;
   final void Function(_MediaTitle) onOpenTitle;
@@ -3728,6 +3763,7 @@ class _LibraryViewState extends State<_LibraryView>
                     child: _SearchBox(
                       controller: _controller,
                       onSubmit: (_) => setState(() {}),
+                      onChanged: (_) => setState(() {}),
                       onFilter: () => setState(() {}),
                       hint: 'Search.',
                     ),
@@ -3822,10 +3858,17 @@ class _LibraryViewState extends State<_LibraryView>
       itemBuilder: (context, i) {
         final e = entries[i];
         final title = _MediaTitle.fromLibrary(e);
+        final seconds = widget.resume[title.url] ?? 0;
+        final duration = widget.resumeDuration[title.url] ?? 0;
         return _PosterCard(
           title: title.name,
           posterUrl: title.posterUrl,
+          rating: title.score,
+          episode: title.episode,
           titleBelow: true,
+          ringProgress: seconds > 0 && duration > 0
+              ? (seconds / duration).clamp(0.0, 1.0).toDouble()
+              : null,
           onTap: () => widget.onOpenTitle(title),
           onLongPress: () => widget.onMetadata(title),
         );
@@ -4064,6 +4107,12 @@ class _DownloadsViewState extends State<_DownloadsView> {
                     item.paused ? Icons.play_arrow : Icons.pause,
                     color: _grayText,
                     size: 21),
+              ),
+            if (item.state == 'failed')
+              IconButton(
+                tooltip: 'Retry',
+                onPressed: () => unawaited(MediaDownloads.instance.retry(item)),
+                icon: const Icon(Icons.refresh, color: _grayText, size: 21),
               ),
             IconButton(
               onPressed: () => unawaited(MediaDownloads.instance.remove(item)),

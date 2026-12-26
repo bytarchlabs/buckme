@@ -462,6 +462,23 @@ class MediaDownloads extends ChangeNotifier {
         .hlsAction(item.id, item.paused ? 'pause' : 'resume');
   }
 
+  /// Re-queues a failed (or cancelled) download from the start.
+  Future<void> retry(MediaDownload item) async {
+    if (item.isActive) return;
+    item.state = 'queued';
+    item.error = '';
+    item.received = 0;
+    item.total = 0;
+    item.bytes = 0;
+    item.speed = 0;
+    item.sampleAt = 0;
+    item.sampleBytes = 0;
+    item.localPath = '';
+    notifyListeners();
+    await _start(item);
+    await _save();
+  }
+
   /// Cancels and deletes one download (file included).
   Future<void> remove(MediaDownload item) async {
     _items.remove(item);
