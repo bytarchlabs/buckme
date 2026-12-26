@@ -181,7 +181,7 @@ class SorynSource extends ESiteSource {
       if (id.isNotEmpty && seen.add(id)) unique.add(id);
     }
     final out = <String, SorynTitleInfo>{};
-    const batch = 8;
+    const batch = 4;
     for (var start = 0; start < unique.length; start += batch) {
       final chunk = unique.skip(start).take(batch).toList();
       final results = await Future.wait(chunk.map((id) async {

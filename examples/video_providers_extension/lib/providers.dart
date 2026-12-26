@@ -1543,49 +1543,63 @@ class EclipsiaProvider extends Provider {
       title: title.name,
     );
     final all = <EStream>[];
-    // Every source runs at once: the interpreter orchestrates, but the network
-    // I/O of all of them runs natively in the host at the same time, the way
-    // CloudStream's coroutines fetch every extractor concurrently. Each hit is
-    // pushed to the player the moment it arrives, so playback starts on the
-    // first one while the rest keep loading - and loading never stops early,
-    // so the source list is complete.
+    // Every source is pulled - nothing stops early - but only a few at a
+    // time: the interpreter shares the UI isolate with the app, so
+    // unbounded concurrency freezes it. Each hit is pushed to the player as
+    // soon as it arrives, so playback starts on the first one.
     final attempted = <String>{};
-    final tasks = <Future<void>>[];
-    for (final source in sources) {
-      tasks.add(() async {
+    final pages = <String>[];
+    const concurrency = 5;
+    var next = 0;
+    Future<void> worker() async {
+      while (true) {
+        final index = next++;
+        if (index >= sources.length) return;
         List<EStream> found;
         try {
-          found = await source.streams(query);
+          found = await sources[index].streams(query);
         } catch (_) {
-          return;
+          continue;
         }
-        if (found.isEmpty) return;
+        if (found.isEmpty) continue;
         all.addAll(found);
-        final subtitles = <ESubtitle>[
-          for (final stream in found) ...stream.subtitles,
-        ];
-        ePushSources(found, subtitles: subtitles, tag: entry.data);
-        // Host pages are resolved by the native extractors, in parallel too.
-        final pages = <String>[];
+        ePushSources(found,
+            subtitles: <ESubtitle>[
+              for (final stream in found) ...stream.subtitles,
+            ],
+            tag: entry.data);
         for (final stream in found) {
           final page = stream.url;
           if (!page.startsWith('https://')) continue;
           if (_directMediaUrl.hasMatch(page.split('?').first)) continue;
-          if (!attempted.add(page)) continue;
-          pages.add(page);
+          if (pages.length >= 40) break;
+          if (attempted.add(page)) pages.add(page);
         }
-        if (pages.isEmpty) return;
-        final resolved = await Future.wait(<Future<List<EStream>>>[
-          for (final page in pages) _extractPage(page),
-        ]);
-        for (final extra in resolved) {
-          if (extra.isEmpty) continue;
-          all.addAll(extra);
-          ePushSources(extra, tag: entry.data);
-        }
-      }());
+      }
     }
-    await Future.wait(tasks);
+
+    await Future.wait(<Future<void>>[
+      for (var i = 0; i < concurrency; i++) worker(),
+    ]);
+    // Then the host pages are resolved by the native extractors, a few at a
+    // time, still pushing as they arrive: the player is already playing by
+    // now and keeps getting the rest of the list.
+    const pageConcurrency = 3;
+    var nextPage = 0;
+    Future<void> pageWorker() async {
+      while (true) {
+        final index = nextPage++;
+        if (index >= pages.length) return;
+        final extra = await _extractPage(pages[index]);
+        if (extra.isEmpty) continue;
+        all.addAll(extra);
+        ePushSources(extra, tag: entry.data);
+      }
+    }
+
+    await Future.wait(<Future<void>>[
+      for (var i = 0; i < pageConcurrency; i++) pageWorker(),
+    ]);
     final ordered = eSortStreams(eDedupe(all));
     if (ordered.isEmpty) return null;
     final best = ordered.first;
