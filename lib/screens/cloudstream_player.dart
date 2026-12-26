@@ -13,6 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 
+import 'package:buckme_savings/services/pip_service.dart';
+
 const Color _primary = Color(0xFF3D50FA);
 const Color _text = Color(0xFFE9EAEE);
 const Color _grayText = Color(0xFF9BA0A4);
@@ -1565,6 +1567,13 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         primaryVelocity: details.velocity.pixelsPerSecond.dx));
   }
 
+  Future<void> _enterPip() async {
+    final size = _controller?.value.size ?? Size.zero;
+    final width = size.width > 0 ? size.width.round() : 16;
+    final height = size.height > 0 ? size.height.round() : 9;
+    await PipService.enter(width: width, height: height);
+  }
+
   void _handlePanStart(DragStartDetails details) {
     if (_locked || _loading || _error != null || _episodesOpen) return;
     _gestureAction = _GestureAction.none;
@@ -2923,6 +2932,11 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                                         icon: Icons.aspect_ratio,
                                         label: 'Resize',
                                         onTap: _cycleResize,
+                                      ),
+                                      _ControlButton(
+                                        icon: Icons.picture_in_picture_alt,
+                                        label: 'PiP',
+                                        onTap: () => unawaited(_enterPip()),
                                       ),
                                       _ControlButton(
                                         icon: Icons.speed,
