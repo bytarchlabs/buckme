@@ -2685,6 +2685,26 @@ class _HomeViewState extends State<_HomeView> {
                 style: const TextStyle(color: _text, fontWeight: FontWeight.bold)),
           ),
         ),
+        if (_items.isNotEmpty)
+          Positioned(
+            left: 16,
+            bottom: 16,
+            child: FloatingActionButton.extended(
+              heroTag: 'home-random-fab',
+              onPressed: () {
+                final pick = _items[
+                    DateTime.now().microsecondsSinceEpoch % _items.length];
+                widget.onOpenTitle(pick);
+              },
+              backgroundColor: _grayBg,
+              foregroundColor: _text,
+              elevation: 0,
+              icon: const Icon(Icons.play_arrow, color: _text, size: 20),
+              label: const Text('Random',
+                  style: TextStyle(
+                      color: _text, fontWeight: FontWeight.bold)),
+            ),
+          ),
       ],
     );
   }
