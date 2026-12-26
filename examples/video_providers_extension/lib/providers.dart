@@ -1562,15 +1562,30 @@ class EclipsiaProvider extends Provider {
           final found = await sources[index].streams(query);
           completed++;
           if (found.isNotEmpty) {
-            all.addAll(found);
-            ePushSources(found,
+            // A stream without a label is named after its source, so the
+            // Sources dialog reads like "AniZone • Varyg" for every entry.
+            final sourceName = sources[index].name;
+            final labeled = <EStream>[
+              for (final stream in found)
+                stream.label.isEmpty
+                    ? EStream(
+                        url: stream.url,
+                        label: sourceName,
+                        quality: stream.quality,
+                        height: stream.height,
+                        headers: stream.headers,
+                        subtitles: stream.subtitles)
+                    : stream,
+            ];
+            all.addAll(labeled);
+            ePushSources(labeled,
                 subtitles: <ESubtitle>[
-                  for (final stream in found) ...stream.subtitles,
+                  for (final stream in labeled) ...stream.subtitles,
                 ],
                 tag: entry.data,
                 done: completed,
                 total: total);
-            for (final stream in found) {
+            for (final stream in labeled) {
               final page = stream.url;
               if (!page.startsWith('https://')) continue;
               if (_directMediaUrl.hasMatch(page.split('?').first)) continue;

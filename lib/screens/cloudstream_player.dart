@@ -48,9 +48,11 @@ class PlayerSource {
   }
 
   String get displayLabel {
-    if (label.trim().isNotEmpty) return label.trim();
-    if (quality > 0) return '${quality}p';
-    return 'Default';
+    final text = label.trim();
+    final qualityText = quality > 0 ? '${quality}p' : '';
+    if (text.isEmpty) return qualityText.isEmpty ? 'Default' : qualityText;
+    if (qualityText.isEmpty || text.contains(qualityText)) return text;
+    return '$text $qualityText';
   }
 }
 
@@ -1140,6 +1142,9 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   final List<PlayerSubtitle> _pendingSubtitles = <PlayerSubtitle>[];
   Timer? _pushFlushTimer;
 
+  /// Rebuilds the Sources dialog while it is open (null when it is closed).
+  VoidCallback? _dialogRefresh;
+
   void _onLiveSources(Map<String, dynamic> event) {
     if (!mounted) return;
     if ((event['type'] ?? '').toString() != 'sources') return;
@@ -1172,7 +1177,10 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     final total = event['total'];
     if (done is num) _liveDone = done.toInt();
     if (total is num) _liveTotal = total.toInt();
-    if (_pendingSources.isEmpty && _pendingSubtitles.isEmpty) return;
+    if (_pendingSources.isEmpty && _pendingSubtitles.isEmpty) {
+      _dialogRefresh?.call();
+      return;
+    }
     if (_sources.isEmpty) {
       // Nothing is playing yet: show the first source right away.
       _flushPendingSources();
@@ -1195,6 +1203,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
       _sources.addAll(sources);
       _subtitles.addAll(subtitles);
     });
+    _dialogRefresh?.call();
     _startIfNeeded();
   }
 
@@ -1715,7 +1724,13 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
       context: context,
       barrierColor: Colors.black54,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => Dialog(
+        builder: (ctx, setDialogState) {
+          // Pushes keep arriving while the dialog is open: refresh it so the
+          // source count is live.
+          _dialogRefresh = () {
+            if (ctx.mounted) setDialogState(() {});
+          };
+          return Dialog(
           backgroundColor: _iconGray,
           insetPadding: const EdgeInsets.all(16),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -1730,7 +1745,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _dialogListHeader('Sources'),
+                  _dialogListHeader(_sourcesHeader()),
                   Flexible(
                     child: Container(
                       constraints: const BoxConstraints(maxHeight: 230),
@@ -1800,9 +1815,11 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
               ),
             ),
           ),
-        ),
+          );
+        },
       ),
     );
+    _dialogRefresh = null;
     if (!mounted) return;
     if (picked != null) {
       final (source, subtitle) = picked;
@@ -2969,6 +2986,14 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         ),
       ),
     );
+  }
+
+  /// The Sources dialog header: the ready count and the fetch progress.
+  String _sourcesHeader() {
+    final progress = _liveLoading && _liveTotal > 0
+        ? ' · ${_liveDone.clamp(0, _liveTotal)}/$_liveTotal loading'
+        : '';
+    return 'Sources (${_sources.length}$progress)';
   }
 
   /// The loading chip text: sources ready, fetch progress, and the skip hint.
