@@ -88,6 +88,8 @@ Future<Map<String, dynamic>> hostPostJson(String url, Object? value,
     buckmeHostCall($id, 'postJson', url, value, headers);
 Future<Map<String, dynamic>> hostExtractMedia(String url) =>
     buckmeHostCall($id, 'extractMedia', url);
+Future<List<Map<String, dynamic>>> hostExtractMediaAll(List<String> urls) =>
+    buckmeHostCall($id, 'extractMediaAll', urls);
 
 // ---- html / js / crypto / url helpers ----
 
@@ -856,6 +858,11 @@ class ExtensionRuntime {
       case 'extractMedia':
         return api.extractMedia(D4.getRequiredArg<String>(
             positional, 2, 'url', 'hostExtractMedia'));
+      case 'extractMediaAll':
+        final rawUrls = positional.length > 2 && positional[2] is List
+            ? (positional[2] as List).whereType<String>().toList()
+            : <String>[];
+        return api.extractMediaAll(rawUrls);
       case 'htmlParse':
         return api.htmlParse(D4.getRequiredArg<String>(
             positional, 2, 'html', 'hostHtmlParse'));

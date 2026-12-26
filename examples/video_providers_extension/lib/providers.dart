@@ -1546,10 +1546,13 @@ class EclipsiaProvider extends Provider {
     // Every source is pulled - nothing stops early - but only a few at a
     // time: the interpreter shares the UI isolate with the app, so
     // unbounded concurrency freezes it. Each hit is pushed to the player as
-    // soon as it arrives, so playback starts on the first one.
+    // soon as it arrives, with the progress count, so it can start playing on
+    // the first one and show how much is left.
     final attempted = <String>{};
     final pages = <String>[];
-    const concurrency = 5;
+    final total = sources.length;
+    var completed = 0;
+    const concurrency = 4;
     var next = 0;
     Future<void> worker() async {
       while (true) {
@@ -1559,15 +1562,19 @@ class EclipsiaProvider extends Provider {
         try {
           found = await sources[index].streams(query);
         } catch (_) {
+          completed++;
           continue;
         }
+        completed++;
         if (found.isEmpty) continue;
         all.addAll(found);
         ePushSources(found,
             subtitles: <ESubtitle>[
               for (final stream in found) ...stream.subtitles,
             ],
-            tag: entry.data);
+            tag: entry.data,
+            done: completed,
+            total: total);
         for (final stream in found) {
           final page = stream.url;
           if (!page.startsWith('https://')) continue;
@@ -1581,25 +1588,45 @@ class EclipsiaProvider extends Provider {
     await Future.wait(<Future<void>>[
       for (var i = 0; i < concurrency; i++) worker(),
     ]);
-    // Then the host pages are resolved by the native extractors, a few at a
-    // time, still pushing as they arrive: the player is already playing by
-    // now and keeps getting the rest of the list.
-    const pageConcurrency = 3;
-    var nextPage = 0;
-    Future<void> pageWorker() async {
-      while (true) {
-        final index = nextPage++;
-        if (index >= pages.length) return;
-        final extra = await _extractPage(pages[index]);
-        if (extra.isEmpty) continue;
-        all.addAll(extra);
-        ePushSources(extra, tag: entry.data);
-      }
+    // Then the host pages are resolved by the native extractors in one host
+    // call (the host runs them a few at a time), still pushing as they
+    // arrive: the player is already playing by now and keeps getting the
+    // rest of the list.
+    if (pages.isNotEmpty) {
+      try {
+        final resolved = await hostExtractMediaAll(pages);
+        for (final media in resolved) {
+          final links = media['links'];
+          if (links is! List) continue;
+          final extra = <EStream>[];
+          for (final link in links) {
+            if (link is! Map) continue;
+            final linkUrl = (link['url'] ?? '').toString();
+            if (linkUrl.isEmpty) continue;
+            final headers = <String, String>{};
+            final rawHeaders = link['headers'];
+            if (rawHeaders is Map) {
+              for (final header in rawHeaders.entries) {
+                headers['${header.key}'] = '${header.value}';
+              }
+            }
+            final rawQuality = link['quality'];
+            final quality = rawQuality is num ? rawQuality.toInt() : 0;
+            final label = (link['name'] ?? link['source'] ?? '').toString();
+            extra.add(EStream(
+              url: linkUrl,
+              label: label.isEmpty ? 'Extractor' : label,
+              quality: quality > 0 ? '${quality}p' : '',
+              height: quality,
+              headers: headers,
+            ));
+          }
+          if (extra.isEmpty) continue;
+          all.addAll(extra);
+          ePushSources(extra, tag: entry.data, done: completed, total: total);
+        }
+      } catch (_) {}
     }
-
-    await Future.wait(<Future<void>>[
-      for (var i = 0; i < pageConcurrency; i++) pageWorker(),
-    ]);
     final ordered = eSortStreams(eDedupe(all));
     if (ordered.isEmpty) return null;
     final best = ordered.first;
@@ -1632,42 +1659,6 @@ class EclipsiaProvider extends Provider {
 final RegExp _directMediaUrl = RegExp(
     r'\.(?:mp4|mkv|webm|m3u8|mpd|avi|mov|ts|m4v|flv|wmv|mp3|m4a|aac|ogg|zip|txt)$',
     caseSensitive: false);
-
-/// Resolves a host page through the native extractors and returns its links
-/// as streams (empty when there is nothing).
-Future<List<EStream>> _extractPage(String page) async {
-  try {
-    final media = await hostExtractMedia(page);
-    final links = media['links'];
-    if (links is! List) return const <EStream>[];
-    final out = <EStream>[];
-    for (final link in links) {
-      if (link is! Map) continue;
-      final linkUrl = (link['url'] ?? '').toString();
-      if (linkUrl.isEmpty || linkUrl == page) continue;
-      final headers = <String, String>{};
-      final rawHeaders = link['headers'];
-      if (rawHeaders is Map) {
-        for (final header in rawHeaders.entries) {
-          headers['${header.key}'] = '${header.value}';
-        }
-      }
-      final rawQuality = link['quality'];
-      final quality = rawQuality is num ? rawQuality.toInt() : 0;
-      final label = (link['name'] ?? link['source'] ?? '').toString();
-      out.add(EStream(
-        url: linkUrl,
-        label: label.isEmpty ? 'Extractor' : label,
-        quality: quality > 0 ? '${quality}p' : '',
-        height: quality,
-        headers: headers,
-      ));
-    }
-    return out;
-  } catch (_) {
-    return const <EStream>[];
-  }
-}
 
 /// The NetMirror source: the Netflix / Prime Video / Disney+ catalogs and
 /// streams behind the `soryn` Eclipsia source.

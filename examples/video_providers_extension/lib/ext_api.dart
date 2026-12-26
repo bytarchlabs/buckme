@@ -68,6 +68,12 @@ dynamic hostJsonDecode(String source) => throw UnimplementedError();
 Future<Map<String, dynamic>> hostExtractMedia(String url) =>
     throw UnimplementedError();
 
+// Runs the host's extractor for every URL of urls, a few at a time, and
+// returns the same maps as hostExtractMedia in order (empty results for the
+// URLs that fail).
+Future<List<Map<String, dynamic>>> hostExtractMediaAll(List<String> urls) =>
+    throw UnimplementedError();
+
 // Sends source updates to the media player that is showing this extension's
 // media call, before that call returns: json is
 // {"type":"sources","sources":[{"url","label","quality","headers"}],

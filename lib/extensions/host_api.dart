@@ -246,8 +246,7 @@ class ExtensionHostApi {
   /// `url`, `label`, `language`, `kind`, `referer` and `headers`. Only https,
   /// only with the `network` permission, and every request has the same
   /// limits as [fetch].
-  Future<Map<String, dynamic>> extractMedia(String url) async {
-    grants.require(ExtensionPermission.network);
+  Future<Map<String, dynamic>> extractMedia(String url) async {    grants.require(ExtensionPermission.network);
     final uri = Uri.tryParse(url);
     if (uri == null ||
         uri.scheme != 'https' ||
@@ -286,6 +285,42 @@ class ExtensionHostApi {
     } finally {
       client.close();
     }
+  }
+
+  /// Runs the native extractor for every URL of [urls], a few at a time, and
+  /// returns their results in order (an empty result for a URL that fails).
+  Future<List<Map<String, dynamic>>> extractMediaAll(List<String> urls,
+      {int concurrency = 3}) async {
+    if (urls.isEmpty) return <Map<String, dynamic>>[];
+    final results = List<Map<String, dynamic>?>.filled(urls.length, null);
+    var next = 0;
+    Future<void> worker() async {
+      while (true) {
+        final index = next++;
+        if (index >= urls.length) return;
+        try {
+          results[index] = await extractMedia(urls[index]);
+        } catch (_) {
+          results[index] = <String, dynamic>{
+            'links': <dynamic>[],
+            'subtitles': <dynamic>[],
+          };
+        }
+      }
+    }
+
+    final workers = concurrency < 1 ? 1 : concurrency;
+    await Future.wait(<Future<void>>[
+      for (var i = 0; i < workers; i++) worker(),
+    ]);
+    return <Map<String, dynamic>>[
+      for (final result in results)
+        result ??
+            <String, dynamic>{
+              'links': <dynamic>[],
+              'subtitles': <dynamic>[],
+            }
+    ];
   }
 
   // ---- html DOM ----

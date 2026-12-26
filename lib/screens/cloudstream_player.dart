@@ -764,6 +764,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   final Set<String> _seenSourceUrls = {};
   bool _bootStarted = false;
   bool _liveLoading = false;
+  int _liveDone = 0;
+  int _liveTotal = 0;
 
   Offset _doubleTapPos = Offset.zero;
   bool _manualOrientation = false;
@@ -908,6 +910,12 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
       }
     } catch (e) {
       if (!mounted) return;
+      if (_sourceIndex + 1 < _sources.length) {
+        // This source cannot play: try the next one that has arrived.
+        _sourceIndex++;
+        await _loadVideo(startAt: startAt);
+        return;
+      }
       setState(() {
         _loading = false;
         _error = e.toString().replaceFirst('Exception: ', '');
@@ -1152,9 +1160,13 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
       }
     }
     if (fresh.isEmpty && freshSubs.isEmpty) return;
+    final done = event['done'];
+    final total = event['total'];
     setState(() {
       _sources.addAll(fresh);
       _subtitles.addAll(freshSubs);
+      if (done is num) _liveDone = done.toInt();
+      if (total is num) _liveTotal = total.toInt();
     });
     _startIfNeeded();
   }
@@ -2913,9 +2925,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                       ),
                       const SizedBox(width: 8),
                       Text(
-                        _sources.isEmpty
-                            ? 'Skip loading'
-                            : 'Skip loading (${_sources.length})',
+                        _chipLabel(),
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 13,
@@ -2931,6 +2941,20 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         ),
       ),
     );
+  }
+
+  /// The loading chip text: sources ready, fetch progress, and the skip hint.
+  String _chipLabel() {
+    final ready =
+        _sources.isEmpty ? 'Loading sources' : '${_sources.length} ready';
+    final progress = _liveTotal > 0
+        ? '${_liveDone.clamp(0, _liveTotal)}/$_liveTotal'
+        : '';
+    return <String>[
+      ready,
+      if (progress.isNotEmpty) progress,
+      'skip',
+    ].join(' · ');
   }
 
   Widget _buildLoadingOrError() {

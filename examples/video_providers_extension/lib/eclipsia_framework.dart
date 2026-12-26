@@ -620,12 +620,17 @@ List<EStream> eGather(List<List<EStream>?> replies) {
 /// Best-effort: a host without the push channel ignores it, and the call's
 /// return value still carries the complete result.
 void ePushSources(List<EStream> streams,
-    {List<ESubtitle> subtitles = const <ESubtitle>[], String tag = ''}) {
+    {List<ESubtitle> subtitles = const <ESubtitle>[],
+    String tag = '',
+    int done = 0,
+    int total = 0}) {
   if (streams.isEmpty && subtitles.isEmpty) return;
   try {
     hostMediaPush(hostJsonEncode(<String, dynamic>{
       'type': 'sources',
       'tag': tag,
+      'done': done,
+      'total': total,
       'sources': <Map<String, dynamic>>[
         for (final stream in streams)
           <String, dynamic>{
