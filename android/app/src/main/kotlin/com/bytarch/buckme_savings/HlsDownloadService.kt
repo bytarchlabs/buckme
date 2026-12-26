@@ -161,12 +161,14 @@ class HlsDownloadService : Service() {
         if (playlist.contains("#EXT-X-STREAM-INF")) {
             var bestUri: String? = null
             var bestBandwidth = -1L
+            var bestHasResolution = false
             val lines = playlist.lines()
             for (i in lines.indices) {
                 val line = lines[i].trim()
                 if (!line.startsWith("#EXT-X-STREAM-INF")) continue
                 val bandwidth = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues
                     ?.getOrNull(1)?.toLongOrNull() ?: 0L
+                val hasResolution = line.contains("RESOLUTION=")
                 var uri: String? = null
                 for (j in i + 1 until lines.size) {
                     val next = lines[j].trim()
@@ -174,8 +176,17 @@ class HlsDownloadService : Service() {
                     uri = next
                     break
                 }
-                if (uri != null && bandwidth >= bestBandwidth) {
+                if (uri == null) continue
+                // Prefer a variant with a resolution (not an audio-only one).
+                val better = when {
+                    bestUri == null -> true
+                    hasResolution && !bestHasResolution -> true
+                    hasResolution == bestHasResolution && bandwidth >= bestBandwidth -> true
+                    else -> false
+                }
+                if (better) {
                     bestBandwidth = bandwidth
+                    bestHasResolution = hasResolution
                     bestUri = uri
                 }
             }
@@ -195,6 +206,7 @@ class HlsDownloadService : Service() {
         var keyIv: ByteArray? = null
         var mediaSequence = 0L
         var pendingRange: Pair<Long, Long>? = null
+        var rangeEnd = 0L
         for (raw in playlist.lines()) {
             val line = raw.trim()
             when {
@@ -226,8 +238,9 @@ class HlsDownloadService : Service() {
                 line.startsWith("#EXT-X-BYTERANGE:") -> {
                     val parts = line.substringAfter(":").split("@")
                     val length = parts[0].toLongOrNull() ?: -1L
-                    val offset = parts.getOrNull(1)?.toLongOrNull()
-                    pendingRange = Pair(offset ?: -1L, length)
+                    val offset = parts.getOrNull(1)?.toLongOrNull() ?: rangeEnd
+                    pendingRange = Pair(offset, length)
+                    rangeEnd = offset + length
                 }
                 line.isEmpty() || line.startsWith("#") -> {}
                 else -> {

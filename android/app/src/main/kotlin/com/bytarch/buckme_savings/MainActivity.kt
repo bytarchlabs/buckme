@@ -210,7 +210,8 @@ class MainActivity : FlutterActivity() {
                 "hlsDelete" -> {
                     val id = call.argument<String>("id") ?: ""
                     val path = call.argument<String>("path")
-                    HlsDownloadService.tasks[id]?.cancelled = true
+                    val task = HlsDownloadService.tasks[id]
+                    if (task != null) task.cancelled = true
                     if (!path.isNullOrEmpty()) {
                         try {
                             File(path).delete()
