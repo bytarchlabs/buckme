@@ -414,7 +414,9 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       grants: widget.grants,
       requestJson: jsonEncode(request),
     );
-    if (raw.trim().isEmpty) return <String, dynamic>{};
+    if (raw.trim().isEmpty) {
+      return <String, dynamic>{'error': 'the extension returned nothing'};
+    }
     final decoded = jsonDecode(raw);
     return decoded is Map
         ? Map<String, dynamic>.from(decoded)
@@ -432,9 +434,13 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       final res = await _call({'op': 'providers'});
       final list = _mapList(res['providers']);
       if (list.isEmpty) {
+        final rawError = res['error']?.toString() ?? '';
+        final detail = rawError.isEmpty
+            ? ''
+            : ': ${rawError.length > 240 ? rawError.substring(0, 240) : rawError}';
         setState(() {
           _loadingProviders = false;
-          _providerError = 'No providers available';
+          _providerError = 'No providers available$detail';
         });
         return;
       }

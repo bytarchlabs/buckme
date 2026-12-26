@@ -2128,7 +2128,11 @@ Future<String> _runMediaInIsolate(
       onTimeout: () => <Object?>['error', 'media call timed out'],
     );
     if (message.isNotEmpty && message[0] == 'ok') {
-      return (message[1] ?? '').toString();
+      final value = (message[1] ?? '').toString();
+      // An empty answer is not a valid media response: let the caller fall
+      // back to the inline interpreter instead of showing an empty screen.
+      if (value.trim().isEmpty) throw StateError('empty media result');
+      return value;
     }
     throw StateError(
         message.length > 1 ? message[1].toString() : 'media call failed');
