@@ -1270,11 +1270,11 @@ class EclipsiaProvider extends Provider {
     'Anime': {'Anime'},
   };
 
-  /// A short cache of the full home, shared by every type entry: switching
-  /// between "BytArch Movies" and "BytArch Anime" does not refetch TMDB,
-  /// NetMirror and the anime catalogs.
-  static List<MediaRow>? _homeCache;
-  static DateTime? _homeCacheAt;
+  /// A short cache of each entry's home, keyed by its type: switching back to
+  /// an entry does not refetch TMDB, NetMirror and the anime catalogs.
+  static final Map<String, List<MediaRow>> _homeCache =
+      <String, List<MediaRow>>{};
+  static final Map<String, DateTime> _homeCacheAt = <String, DateTime>{};
 
   @override
   String get category {
@@ -1369,44 +1369,80 @@ class EclipsiaProvider extends Provider {
             items: await _fromCatalog(await catalog.list())),
       ];
     }
-    final now = DateTime.now();
-    final cached = _homeCache;
-    final cachedAt = _homeCacheAt;
+    final cacheKey = '${_category ?? ''}|${_mediaType ?? ''}';
+    final cached = _homeCache[cacheKey];
+    final cachedAt = _homeCacheAt[cacheKey];
     if (cached != null &&
         cachedAt != null &&
-        now.difference(cachedAt) < const Duration(minutes: 2)) {
-      return _filterRows(cached);
+        DateTime.now().difference(cachedAt) < const Duration(minutes: 2)) {
+      return cached;
     }
     final rows = <MediaRow>[];
-    await _addShelf(rows, 'Trending', 'All', '/trending/all/week');
-    await _addShelf(rows, 'Popular Movies', 'Movies', '/movie/popular');
-    await _addShelf(rows, 'Top Rated Movies', 'Movies', '/movie/top_rated');
-    await _addShelf(rows, 'Upcoming Movies', 'Movies', '/movie/upcoming');
-    await _addShelf(rows, 'Popular TV Shows', 'TV Shows', '/tv/popular');
-    await _addShelf(rows, 'Airing Now', 'TV Shows', '/tv/on_the_air');
-    await _addShelf(
-        rows, 'This Season', 'TV Shows', '/discover/tv', <String, String>{
-      'first_air_date.gte': _seasonStart(),
-      'first_air_date.lte': _seasonEnd(),
-      'sort_by': 'popularity.desc',
-    });
-    await _addShelf(rows, 'Top Anime', 'Anime', '/discover/tv', <String, String>{
-      'with_genres': '16',
-      'sort_by': 'vote_average.desc',
-      'vote_count.gte': '200',
-    });
-    await _addShelf(
-        rows, 'Airing Anime', 'Anime', '/discover/tv', <String, String>{
-      'with_genres': '16',
-      'sort_by': 'first_air_date.desc',
-      'vote_count.gte': '100',
-    });
-    await _addShelf(
-        rows, 'Top Anime Movies', 'Anime', '/discover/movie', <String, String>{
-      'with_genres': '16',
-      'sort_by': 'vote_average.desc',
-      'vote_count.gte': '200',
-    });
+    final all = _category == null && _mediaType == null;
+    final movies = _mediaType == 'Movie';
+    final tv = _mediaType == 'TV';
+    final anime = _mediaType == 'Anime';
+    // Only the shelves this entry reads are fetched: a type entry stays fast
+    // (and one failing source cannot empty the whole home).
+    try {
+      if (_category == 'Korean Drama') {
+        await _addKoreanDrama(rows);
+      } else if (_category == 'Streaming') {
+        await _addSorynShelves(rows);
+      } else {
+        if (all || movies || tv) {
+          await _addShelf(rows, 'Trending', 'All', '/trending/all/week');
+        }
+        if (all || movies) {
+          await _addShelf(rows, 'Popular Movies', 'Movies', '/movie/popular');
+          await _addShelf(rows, 'Top Rated Movies', 'Movies', '/movie/top_rated');
+          await _addShelf(rows, 'Upcoming Movies', 'Movies', '/movie/upcoming');
+        }
+        if (all || tv) {
+          await _addShelf(rows, 'Popular TV Shows', 'TV Shows', '/tv/popular');
+          await _addShelf(rows, 'Airing Now', 'TV Shows', '/tv/on_the_air');
+          await _addShelf(rows, 'This Season', 'TV Shows', '/discover/tv',
+              <String, String>{
+            'first_air_date.gte': _seasonStart(),
+            'first_air_date.lte': _seasonEnd(),
+            'sort_by': 'popularity.desc',
+          });
+        }
+        if (all || anime) {
+          await _addShelf(
+              rows, 'Top Anime', 'Anime', '/discover/tv', <String, String>{
+            'with_genres': '16',
+            'sort_by': 'vote_average.desc',
+            'vote_count.gte': '200',
+          });
+          await _addShelf(
+              rows, 'Airing Anime', 'Anime', '/discover/tv', <String, String>{
+            'with_genres': '16',
+            'sort_by': 'first_air_date.desc',
+            'vote_count.gte': '100',
+          });
+          await _addShelf(rows, 'Top Anime Movies', 'Anime', '/discover/movie',
+              <String, String>{
+            'with_genres': '16',
+            'sort_by': 'vote_average.desc',
+            'vote_count.gte': '200',
+          });
+          await _addAnimeShelves(rows);
+        }
+        if (all) {
+          await _addKoreanDrama(rows);
+          await _addSorynShelves(rows);
+        }
+      }
+    } catch (_) {}
+    final filtered = _filterRows(rows);
+    _homeCache[cacheKey] = filtered;
+    _homeCacheAt[cacheKey] = DateTime.now();
+    return filtered;
+  }
+
+  /// The Korean drama shelves.
+  Future<void> _addKoreanDrama(List<MediaRow> rows) async {
     await _addShelf(
         rows, 'Korean Drama', 'Korean Drama', '/discover/tv', <String, String>{
       'with_origin_country': 'KR',
@@ -1418,11 +1454,6 @@ class EclipsiaProvider extends Provider {
       'sort_by': 'first_air_date.desc',
       'vote_count.gte': '50',
     });
-    await _addSorynShelves(rows);
-    await _addAnimeShelves(rows);
-    _homeCache = rows;
-    _homeCacheAt = DateTime.now();
-    return _filterRows(rows);
   }
 
   /// Anime shelves from the Kitsu and AniList catalogs, mapped to TMDB so
@@ -1495,7 +1526,12 @@ class EclipsiaProvider extends Provider {
       if (cards.isNotEmpty) limited.add(SorynRow(title: row.title, items: cards));
     }
     if (limited.isEmpty) return;
-    final infos = await soryn.titleInfos(ids);
+    Map<String, SorynTitleInfo> infos;
+    try {
+      infos = await soryn.titleInfos(ids);
+    } catch (_) {
+      return;
+    }
     for (final row in limited) {
       final items = <MediaTitle>[];
       final seenNames = <String>{};
@@ -1554,15 +1590,19 @@ class EclipsiaProvider extends Provider {
 
   Future<void> _addShelf(List<MediaRow> rows, String title, String type,
       String path, [Map<String, String> extra = const <String, String>{}]) async {
-    final data = await eTmdb(path, extra);
-    final items = <MediaTitle>[];
-    for (final raw in eList(data['results'])) {
-      final found = ETmdbTitle.fromItem(raw);
-      if (found != null) {
-        items.add(_titleOf(found, type: type == 'Anime' ? 'Anime' : null));
+    try {
+      final data = await eTmdb(path, extra);
+      final items = <MediaTitle>[];
+      for (final raw in eList(data['results'])) {
+        final found = ETmdbTitle.fromItem(raw);
+        if (found != null) {
+          items.add(_titleOf(found, type: type == 'Anime' ? 'Anime' : null));
+        }
       }
-    }
-    if (items.isNotEmpty) rows.add(MediaRow(title: title, type: type, items: items));
+      if (items.isNotEmpty) {
+        rows.add(MediaRow(title: title, type: type, items: items));
+      }
+    } catch (_) {}
   }
 
   @override

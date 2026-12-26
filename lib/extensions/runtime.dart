@@ -789,10 +789,13 @@ class ExtensionRuntime {
     } on BundleImportException catch (e) {
       throw ExtensionLoadException(e.message);
     } catch (e) {
-      ExtensionLog.instance.add(
-          manifest.id, 'media call failed: ${e.toString()}');
+      final detail = e.toString();
+      ExtensionLog.instance.add(manifest.id, 'media call failed: $detail');
+      // Keep the cause in the message: the media screen shows it, so a
+      // failing provider can be diagnosed without a log viewer.
+      final short = detail.length > 240 ? detail.substring(0, 240) : detail;
       throw ExtensionLoadException(
-          'Extension "${manifest.name}" could not provide media data');
+          'Extension "${manifest.name}" could not provide media data: $short');
     }
   }
 

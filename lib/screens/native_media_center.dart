@@ -1527,6 +1527,10 @@ class _MetadataSheetState extends State<_MetadataSheet> {
         'name': widget.title.name,
         'poster': widget.title.posterUrl,
       });
+      final extensionError = res['error'];
+      if (extensionError != null && extensionError.toString().isNotEmpty) {
+        throw Exception(extensionError.toString());
+      }
       if (!mounted) return;
       setState(() {
         _details = _TitleDetails.fromMap(res);
@@ -2408,6 +2412,10 @@ class _HomeViewState extends State<_HomeView> {
     try {
       final res = await widget.call(
           {'op': 'home', 'provider': widget.provider.id});
+      final extensionError = res['error'];
+      if (extensionError != null && extensionError.toString().isNotEmpty) {
+        throw Exception(extensionError.toString());
+      }
       final items = _mapList(res['items']).map(_MediaTitle.fromMap).toList();
       final rows = <_HomeRow>[];
       for (final raw in _mapList(res['rows'])) {
@@ -4240,6 +4248,10 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
         'name': widget.title.name,
         'poster': widget.title.posterUrl,
       });
+      final extensionError = res['error'];
+      if (extensionError != null && extensionError.toString().isNotEmpty) {
+        throw Exception(extensionError.toString());
+      }
       if (!mounted) return;
       final details = _TitleDetails.fromMap(res);
       setState(() {
