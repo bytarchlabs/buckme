@@ -290,7 +290,7 @@ class ExtensionHostApi {
   /// Runs the native extractor for every URL of [urls], a few at a time, and
   /// returns their results in order (an empty result for a URL that fails).
   Future<List<Map<String, dynamic>>> extractMediaAll(List<String> urls,
-      {int concurrency = 3}) async {
+      {int concurrency = 2}) async {
     if (urls.isEmpty) return <Map<String, dynamic>>[];
     final results = List<Map<String, dynamic>?>.filled(urls.length, null);
     var next = 0;
@@ -306,6 +306,8 @@ class ExtensionHostApi {
             'subtitles': <dynamic>[],
           };
         }
+        // Yield between pages so the UI keeps drawing frames.
+        await Future<void>.delayed(Duration.zero);
       }
     }
 

@@ -819,6 +819,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     WidgetsBinding.instance.removeObserver(this);
     _liveSub?.cancel();
     _liveSub = null;
+    _pushFlushTimer?.cancel();
+    _pushFlushTimer = null;
     _hideTimer?.cancel();
     _tickTimer?.cancel();
     _indicatorTimer?.cancel();
@@ -1130,43 +1132,68 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   }
 
   /// Appends sources pushed while the media call runs, and starts playback on
-  /// the first one that arrives.
+  /// the first one that arrives. Pushes are coalesced into one rebuild every
+  /// [_pushFlushDelay] so a provider streaming dozens of sources does not
+  /// rebuild the player dozens of times and make it stutter.
+  static const Duration _pushFlushDelay = Duration(milliseconds: 200);
+  final List<PlayerSource> _pendingSources = <PlayerSource>[];
+  final List<PlayerSubtitle> _pendingSubtitles = <PlayerSubtitle>[];
+  Timer? _pushFlushTimer;
+
   void _onLiveSources(Map<String, dynamic> event) {
     if (!mounted) return;
     if ((event['type'] ?? '').toString() != 'sources') return;
     final tag = (event['tag'] ?? '').toString();
     if (tag.isNotEmpty && tag != _currentEntryTag) return;
 
-    final fresh = <PlayerSource>[];
     final rawSources = event['sources'];
     if (rawSources is List) {
       for (final item in rawSources) {
         if (item is! Map) continue;
         final source = PlayerSource.fromMap(Map<String, dynamic>.from(item));
         if (source.url.isEmpty || !_seenSourceUrls.add(source.url)) continue;
-        fresh.add(source);
+        _pendingSources.add(source);
       }
     }
-    final freshSubs = <PlayerSubtitle>[];
     final rawSubs = event['subtitles'];
     if (rawSubs is List) {
       for (final item in rawSubs) {
         if (item is! Map) continue;
         final sub = PlayerSubtitle.fromMap(Map<String, dynamic>.from(item));
-        if (sub.url.isEmpty || _subtitles.any((s) => s.url == sub.url)) {
+        if (sub.url.isEmpty ||
+            _subtitles.any((s) => s.url == sub.url) ||
+            _pendingSubtitles.any((s) => s.url == sub.url)) {
           continue;
         }
-        freshSubs.add(sub);
+        _pendingSubtitles.add(sub);
       }
     }
-    if (fresh.isEmpty && freshSubs.isEmpty) return;
     final done = event['done'];
     final total = event['total'];
+    if (done is num) _liveDone = done.toInt();
+    if (total is num) _liveTotal = total.toInt();
+    if (_pendingSources.isEmpty && _pendingSubtitles.isEmpty) return;
+    if (_sources.isEmpty) {
+      // Nothing is playing yet: show the first source right away.
+      _flushPendingSources();
+      return;
+    }
+    _pushFlushTimer ??= Timer(_pushFlushDelay, _flushPendingSources);
+  }
+
+  /// Applies the coalesced pushes in one rebuild.
+  void _flushPendingSources() {
+    _pushFlushTimer?.cancel();
+    _pushFlushTimer = null;
+    if (_pendingSources.isEmpty && _pendingSubtitles.isEmpty) return;
+    final sources = List<PlayerSource>.of(_pendingSources);
+    final subtitles = List<PlayerSubtitle>.of(_pendingSubtitles);
+    _pendingSources.clear();
+    _pendingSubtitles.clear();
+    if (!mounted) return;
     setState(() {
-      _sources.addAll(fresh);
-      _subtitles.addAll(freshSubs);
-      if (done is num) _liveDone = done.toInt();
-      if (total is num) _liveTotal = total.toInt();
+      _sources.addAll(sources);
+      _subtitles.addAll(subtitles);
     });
     _startIfNeeded();
   }
@@ -1186,6 +1213,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     }
     unawaited(pending.then((link) {
       if (!mounted) return;
+      _flushPendingSources();
       if (link != null) _mergeLink(link);
       setState(() => _liveLoading = false);
       _startIfNeeded();

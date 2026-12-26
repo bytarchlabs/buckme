@@ -1552,36 +1552,41 @@ class EclipsiaProvider extends Provider {
     final pages = <String>[];
     final total = sources.length;
     var completed = 0;
-    const concurrency = 4;
+    const concurrency = 3;
     var next = 0;
     Future<void> worker() async {
       while (true) {
         final index = next++;
         if (index >= sources.length) return;
-        List<EStream> found;
         try {
-          found = await sources[index].streams(query);
+          final found = await sources[index].streams(query);
+          completed++;
+          if (found.isNotEmpty) {
+            all.addAll(found);
+            ePushSources(found,
+                subtitles: <ESubtitle>[
+                  for (final stream in found) ...stream.subtitles,
+                ],
+                tag: entry.data,
+                done: completed,
+                total: total);
+            for (final stream in found) {
+              final page = stream.url;
+              if (!page.startsWith('https://')) continue;
+              if (_directMediaUrl.hasMatch(page.split('?').first)) continue;
+              if (pages.length >= 40) break;
+              if (attempted.add(page)) pages.add(page);
+            }
+          }
         } catch (_) {
           completed++;
-          continue;
         }
-        completed++;
-        if (found.isEmpty) continue;
-        all.addAll(found);
-        ePushSources(found,
-            subtitles: <ESubtitle>[
-              for (final stream in found) ...stream.subtitles,
-            ],
-            tag: entry.data,
-            done: completed,
-            total: total);
-        for (final stream in found) {
-          final page = stream.url;
-          if (!page.startsWith('https://')) continue;
-          if (_directMediaUrl.hasMatch(page.split('?').first)) continue;
-          if (pages.length >= 40) break;
-          if (attempted.add(page)) pages.add(page);
-        }
+        // Let the app's event loop draw frames between sources: the
+        // interpreter shares the UI isolate, so a tight loop stutters. A
+        // runtime without timers just keeps going.
+        try {
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        } catch (_) {}
       }
     }
 
