@@ -1277,7 +1277,16 @@ class EclipsiaProvider extends Provider {
   static DateTime? _homeCacheAt;
 
   @override
-  String get category => _category ?? _mediaType ?? '';
+  String get category {
+    final category = _category;
+    if (category != null) return category;
+    return switch (_mediaType) {
+      'Movie' => 'Movies',
+      'TV' => 'TV Shows',
+      'Anime' => 'Anime',
+      _ => '',
+    };
+  }
 
   /// The Eclipsia sources, tried in this order.
   List<ESource> get sources => _sources;
