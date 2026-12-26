@@ -1250,14 +1250,16 @@ class EclipsiaProvider extends Provider {
           ? _sources.first.siteUrl
           : 'https://eclipsia.dpdns.org');
 
-  MediaTitle _titleOf(ETmdbTitle t) => MediaTitle(
+  MediaTitle _titleOf(ETmdbTitle t, {String? type}) => MediaTitle(
         name: t.year.isEmpty ? t.name : '${t.name} (${t.year})',
         url: t.url,
         providerId: id,
         providerName: name,
         posterUrl: t.poster,
         score: t.score,
-        type: t.type == 'tv' ? 'TV' : 'Movie',
+        type: t.adult
+            ? 'NSFW'
+            : type ?? (t.type == 'tv' ? 'TV' : 'Movie'),
       );
 
   @override
@@ -1344,7 +1346,7 @@ class EclipsiaProvider extends Provider {
         for (final hit in hits.take(10))
           () async {
             final found = await _mapToTmdb(es(hit['title']), eInt(hit['year']));
-            return found == null ? null : _titleOf(found);
+            return found == null ? null : _titleOf(found, type: 'Anime');
           }(),
       ]);
       final items = <MediaTitle>[
@@ -1454,7 +1456,9 @@ class EclipsiaProvider extends Provider {
     final items = <MediaTitle>[];
     for (final raw in eList(data['results'])) {
       final found = ETmdbTitle.fromItem(raw);
-      if (found != null) items.add(_titleOf(found));
+      if (found != null) {
+        items.add(_titleOf(found, type: type == 'Anime' ? 'Anime' : null));
+      }
     }
     if (items.isNotEmpty) rows.add(MediaRow(title: title, type: type, items: items));
   }
@@ -1473,7 +1477,7 @@ class EclipsiaProvider extends Provider {
         for (final hit in hits.take(8))
           () async {
             final found = await _mapToTmdb(es(hit['title']), eInt(hit['year']));
-            return found == null ? null : _titleOf(found);
+            return found == null ? null : _titleOf(found, type: 'Anime');
           }(),
       ]);
       for (final item in mapped) {

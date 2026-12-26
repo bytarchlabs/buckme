@@ -2709,14 +2709,27 @@ class _SearchViewState extends State<_SearchView> {
   bool _searched = false;
   String? _error;
   int _requestId = 0;
-  final List<bool> _typesOn = [true, true, true, true];
+  final List<bool> _typesOn = [true, true, true, true, true, true, true];
   static const List<String> _typeLabels = [
     'Movies',
-    'TV Series',
+    'Series',
+    'Anime',
+    'Live TV',
     'Music',
-    'Livestreams'
+    'NSFW',
+    'Other',
   ];
-  static const List<String> _typeValues = ['Movie', 'TV', 'Music', 'Live'];
+  static const List<String> _typeValues = [
+    'Movie',
+    'TV',
+    'Anime',
+    'Live',
+    'Music',
+    'NSFW',
+    'Other',
+  ];
+
+  String get _typesKey => 'native_media_types_${widget.storageKey}';
 
   String get _historyKey => 'native_media_search_history_${widget.storageKey}';
 
@@ -2725,6 +2738,7 @@ class _SearchViewState extends State<_SearchView> {
     super.initState();
     _controller.addListener(_onQueryChanged);
     unawaited(_loadHistory());
+    unawaited(_loadTypes());
     if (widget.initialQuery.isNotEmpty) {
       _controller.text = widget.initialQuery;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -2817,10 +2831,34 @@ class _SearchViewState extends State<_SearchView> {
   }
 
   bool _typeAllowed(_MediaTitle t) {
-    for (var i = 0; i < _typeValues.length; i++) {
-      if (t.type == _typeValues[i]) return _typesOn[i];
-    }
-    return true;
+    var index = _typeValues.indexOf(t.type);
+    // Anything unknown is "Other", so it can be filtered too.
+    if (index < 0) index = _typeValues.indexOf('Other');
+    if (index < 0 || index >= _typesOn.length) return true;
+    return _typesOn[index];
+  }
+
+  Future<void> _loadTypes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_typesKey);
+      if (raw == null) return;
+      final list = jsonDecode(raw);
+      if (list is! List || list.length != _typeValues.length) return;
+      if (!mounted) return;
+      setState(() {
+        for (var i = 0; i < _typesOn.length; i++) {
+          _typesOn[i] = list[i] == true;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveTypes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_typesKey, jsonEncode(_typesOn));
+    } catch (_) {}
   }
 
   Future<void> _search(String query) async {
@@ -2948,6 +2986,7 @@ class _SearchViewState extends State<_SearchView> {
           _typesOn[i] = draftTypes[i];
         }
       });
+      unawaited(_saveTypes());
     }
     if (providersChanged || typesChanged) _rerun();
   }

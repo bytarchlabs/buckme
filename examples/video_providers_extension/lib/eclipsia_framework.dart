@@ -698,6 +698,7 @@ class ETmdbTitle {
     this.year = '',
     this.genres = const <int>[],
     this.language = '',
+    this.adult = false,
   });
 
   final int id;
@@ -709,6 +710,9 @@ class ETmdbTitle {
   final String year;
   final List<int> genres;
   final String language;
+
+  /// TMDB's adult flag (NSFW).
+  final bool adult;
 
   /// Anime in TMDB's terms: animation, or Japanese original language.
   bool get isAnime => genres.contains(16) || language == 'ja';
@@ -747,6 +751,7 @@ class ETmdbTitle {
           if (genre is num) genre.toInt()
       ],
       language: es(item['original_language']),
+      adult: item['adult'] == true,
     );
   }
 
