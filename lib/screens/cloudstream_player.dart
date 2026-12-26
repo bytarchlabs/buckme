@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 
+import 'package:buckme_savings/services/media_settings.dart';
 import 'package:buckme_savings/services/pip_service.dart';
 
 const Color _primary = Color(0xFF3D50FA);
@@ -721,7 +722,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   late List<PlayerSubtitle> _subtitles;
   int _subtitleIndex = 0;
   List<_SubtitleCue> _cues = [];
-  int _subtitleDelayMs = 0;
+  int _subtitleDelayMs = MediaSettings.subtitleDelayMs;
   String _currentSubtitle = '';
   int _subtitleRequest = 0;
 
@@ -733,11 +734,11 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   bool _episodesOpen = false;
   bool _wasPlayingBeforeEpisodes = false;
 
-  int _resizeMode = 0;
+  int _resizeMode = MediaSettings.resizeMode;
   double _speed = 1.0;
   double _volume = 1.0;
   double _brightness = 1.0;
-  final int _seekSeconds = 10;
+  int get _seekSeconds => MediaSettings.seekSeconds;
 
   Timer? _hideTimer;
   Timer? _tickTimer;
@@ -1004,7 +1005,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
 
   void _onVideoEnded() {
     if (_switching || _episodesOpen) return;
-    if (_hasEpisodes &&
+    if (MediaSettings.autoplayNext &&
+        _hasEpisodes &&
         _episodeIndex + 1 < widget.episodes.length &&
         widget.resolveEpisode != null) {
       unawaited(_playEpisode(_episodeIndex + 1));

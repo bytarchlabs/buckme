@@ -36,6 +36,7 @@ import 'package:buckme_savings/screens/marketplace_screen.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
 import 'package:buckme_savings/extractors/site_extractors.dart';
 import 'package:buckme_savings/services/youtube_native.dart';
+import 'package:buckme_savings/services/media_settings.dart';
 import 'package:buckme_savings/services/extension_update_service.dart';
 import 'package:buckme_savings/services/extension_defaults_service.dart';
 import 'package:buckme_savings/screens/offline_packs_screen.dart';
@@ -145,6 +146,7 @@ Future<void> main() async {
   unawaited(ExtensionRuntime.instance.warmup());
   // YouTube resolving on Android goes through the NewPipe bridge.
   youtubeNativeResolver = YoutubeNative.resolve;
+  await MediaSettings.load();
   runApp(const BuckMeApp());
   WidgetsBinding.instance.addPostFrameCallback((_) {
     unawaited(UpdateService.instance.autoCheckAndInstall(appNavigatorKey));

@@ -14,6 +14,7 @@ import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
 import 'package:buckme_savings/screens/cloudstream_player.dart';
 import 'package:buckme_savings/services/media_push_bus.dart';
+import 'package:buckme_savings/services/media_settings.dart';
 
 // ---- CloudStream palette and measurements ----
 
@@ -3627,7 +3628,7 @@ class _DownloadsView extends StatelessWidget {
   }
 }
 
-class _SettingsView extends StatelessWidget {
+class _SettingsView extends StatefulWidget {
   const _SettingsView({
     required this.provider,
     required this.manifest,
@@ -3643,7 +3644,140 @@ class _SettingsView extends StatelessWidget {
   final VoidCallback onPickProvider;
 
   @override
+  State<_SettingsView> createState() => _SettingsViewState();
+}
+
+class _SettingsViewState extends State<_SettingsView> {
+  Future<void> _pickSeek() async {
+    const options = [5, 10, 15, 30];
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: _boxItem,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Seek step', style: _titleStyle),
+              ),
+            ),
+            for (final seconds in options)
+              _CheckRow(
+                label: '$seconds seconds',
+                selected: MediaSettings.seekSeconds == seconds,
+                onTap: () => Navigator.pop(ctx, seconds),
+              ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => MediaSettings.seekSeconds = picked);
+    await MediaSettings.save();
+  }
+
+  Future<void> _pickResize() async {
+    const labels = ['Fit to screen', 'Stretch', 'Zoom', 'Fill width'];
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: _boxItem,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Player resize mode', style: _titleStyle),
+              ),
+            ),
+            for (var i = 0; i < labels.length; i++)
+              _CheckRow(
+                label: labels[i],
+                selected: MediaSettings.resizeMode == i,
+                onTap: () => Navigator.pop(ctx, i),
+              ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => MediaSettings.resizeMode = picked);
+    await MediaSettings.save();
+  }
+
+  Future<void> _pickSubtitleDelay() async {
+    const options = [-1000, -500, 0, 500, 1000, 2000];
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: _boxItem,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 16, 20, 8),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('Subtitle delay', style: _titleStyle),
+              ),
+            ),
+            for (final ms in options)
+              _CheckRow(
+                label: ms == 0 ? 'None' : '${ms > 0 ? '+' : ''}$ms ms',
+                selected: MediaSettings.subtitleDelayMs == ms,
+                onTap: () => Navigator.pop(ctx, ms),
+              ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => MediaSettings.subtitleDelayMs = picked);
+    await MediaSettings.save();
+  }
+
+  Future<void> _showAbout() {
+    final manifest = widget.manifest;
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _boxItem,
+        title: Text(manifest.name, style: _titleStyle),
+        content: Text(manifest.description, style: _bodyStyle),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close', style: TextStyle(color: _text)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final provider = widget.provider;
+    final manifest = widget.manifest;
     return ColoredBox(
       color: _grayBg,
       child: ListView(
@@ -3652,38 +3786,89 @@ class _SettingsView extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(8, 8, 20, 10),
             child: Row(
               children: [
-                if (showBack) _BackIconButton(onTap: onBack),
+                if (widget.showBack) _BackIconButton(onTap: widget.onBack),
                 const SizedBox(width: 4),
                 const Expanded(child: Text('Settings', style: _titleStyle)),
               ],
             ),
           ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 10, 20, 6),
+            child: Text('General',
+                style: TextStyle(
+                    color: _grayText,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold)),
+          ),
           _SettingsRow(
             title: 'Provider',
             value: provider.name,
-            onTap: onPickProvider,
+            onTap: widget.onPickProvider,
           ),
-          const _SettingsRow(title: 'Player', value: 'Default'),
-          const _SettingsRow(title: 'Subtitles', value: 'Automatic'),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 10, 20, 6),
+            child: Text('Player',
+                style: TextStyle(
+                    color: _grayText,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold)),
+          ),
           _SettingsRow(
-            title: 'About',
-            value: '${manifest.name} ${manifest.version}',
-            onTap: () {
-              showDialog<void>(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  backgroundColor: _boxItem,
-                  title: Text(manifest.name, style: _titleStyle),
-                  content: Text(manifest.description, style: _bodyStyle),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Close', style: TextStyle(color: _text)),
-                    ),
-                  ],
-                ),
-              );
+            title: 'Autoplay next episode',
+            value: MediaSettings.autoplayNext ? 'On' : 'Off',
+            onTap: () async {
+              setState(() =>
+                  MediaSettings.autoplayNext = !MediaSettings.autoplayNext);
+              await MediaSettings.save();
             },
+          ),
+          _SettingsRow(
+            title: 'Seek step',
+            value: '${MediaSettings.seekSeconds} seconds',
+            onTap: _pickSeek,
+          ),
+          _SettingsRow(
+            title: 'Player resize mode',
+            value: const ['Fit to screen', 'Stretch', 'Zoom', 'Fill width'][
+                MediaSettings.resizeMode.clamp(0, 3)],
+            onTap: _pickResize,
+          ),
+          _SettingsRow(
+            title: 'Resume last episode',
+            value: MediaSettings.rememberEpisode ? 'On' : 'Off',
+            onTap: () async {
+              setState(() =>
+                  MediaSettings.rememberEpisode = !MediaSettings.rememberEpisode);
+              await MediaSettings.save();
+            },
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 10, 20, 6),
+            child: Text('Subtitles',
+                style: TextStyle(
+                    color: _grayText,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold)),
+          ),
+          _SettingsRow(
+            title: 'Subtitle delay',
+            value: MediaSettings.subtitleDelayMs == 0
+                ? 'None'
+                : '${MediaSettings.subtitleDelayMs > 0 ? '+' : ''}${MediaSettings.subtitleDelayMs} ms',
+            onTap: _pickSubtitleDelay,
+          ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(20, 10, 20, 6),
+            child: Text('About',
+                style: TextStyle(
+                    color: _grayText,
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold)),
+          ),
+          _SettingsRow(
+            title: 'Extension',
+            value: '${manifest.name} ${manifest.version}',
+            onTap: _showAbout,
           ),
         ],
       ),
@@ -3870,7 +4055,9 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
         link: PlayerLink.fromMap(const <String, dynamic>{}),
         episodes: episodes,
         initialEpisode: initialIndex,
-        startAt: initialIndex == 0 ? widget.initialResume : 0,
+        startAt: initialIndex == 0 && MediaSettings.rememberEpisode
+            ? widget.initialResume
+            : 0,
         pendingLink: pending,
         liveSources: MediaPushBus.instance.forExtension(widget.extensionId),
         resolveEpisode: (index) async {
