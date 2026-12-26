@@ -2163,6 +2163,15 @@ Future<void> _mediaIsolateEntry(List<Object?> message) async {
       interpreter.registertopLevelFunction(
         'buckmeHostCall',
         (visitor, positional, named, typeArgs) async {
+          // Pure JSON helpers run right here: their results are ordinary
+          // Dart values the interpreter understands, unlike a Map copied
+          // through a port.
+          if (positional.length >= 3 && positional[1] == 'jsonDecode') {
+            return jsonDecode(positional[2].toString());
+          }
+          if (positional.length >= 3 && positional[1] == 'jsonEncode') {
+            return jsonEncode(positional[2]);
+          }
           final reply = ReceivePort();
           hostCalls.send(<Object?>[reply.sendPort, positional]);
           final answer = await reply.first;
