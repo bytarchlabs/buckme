@@ -771,7 +771,6 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   int _lastDurationMs = 0;
   bool _isLive = false;
   bool _holdSpeed = false;
-  double _speedBeforeHold = 1.0;
   double _pinchScale = 1.0;
   double _pinchStart = 1.0;
 
@@ -1513,7 +1512,6 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   void _startHoldSpeed() {
     if (_locked || _loading || _error != null || _episodesOpen) return;
     if (_holdSpeed) return;
-    _speedBeforeHold = _speed;
     setState(() => _holdSpeed = true);
     unawaited(_controller?.setPlaybackSpeed(2.0));
   }
