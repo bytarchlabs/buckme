@@ -171,6 +171,28 @@ class DailymotionProvider extends Provider {
   @override
   Future<List<MediaTitle>> homeItems() => _videos('');
 
+  /// One row per Dailymotion channel, so the home is more than one rail.
+  @override
+  Future<List<MediaRow>> homeRows() async {
+    final rows = <MediaRow>[];
+    const shelves = <List<String>>[
+      <String>['Trending', ''],
+      <String>['Music', 'music'],
+      <String>['Movies', 'movies'],
+      <String>['TV Shows', 'tv'],
+      <String>['Sports', 'sport'],
+      <String>['Gaming', 'videogames'],
+    ];
+    for (final shelf in shelves) {
+      final channel = shelf[1];
+      final items =
+          await _videos(channel.isEmpty ? '' : '&channel=$channel');
+      if (items.isNotEmpty) rows.add(MediaRow(title: shelf[0], items: items));
+    }
+    if (rows.isEmpty) return <MediaRow>[MediaRow(title: name, items: await homeItems())];
+    return rows;
+  }
+
   @override
   Future<List<MediaTitle>> search(String query) =>
       _videos('&search=${hostUrlEncode(query)}');
@@ -289,6 +311,32 @@ class InternetArchiveProvider extends Provider {
         '&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype'
         '&fl%5B%5D=avg_rating&rows=26&page=1&output=json');
     return _titles(raw);
+  }
+
+  /// One row per Internet Archive collection.
+  @override
+  Future<List<MediaRow>> homeRows() async {
+    final rows = <MediaRow>[];
+    const shelves = <List<String>>[
+      <String>['Movies', 'mediatype:(movies)'],
+      <String>['TV Classics', 'mediatype:(movies) AND collection:(classic_tv)'],
+      <String>['Feature Films', 'mediatype:(movies) AND collection:(feature_films)'],
+      <String>['Old Time Radio', 'mediatype:(audio) AND collection:(oldtimeradio)'],
+      <String>['Music', 'mediatype:(audio)'],
+    ];
+    for (final shelf in shelves) {
+      try {
+        final query = hostUrlEncode(shelf[1]);
+        final raw = await hostFetch('$_base/advancedsearch.php'
+            '?q=$query'
+            '&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=mediatype'
+            '&fl%5B%5D=avg_rating&rows=20&page=1&output=json');
+        final items = _titles(raw);
+        if (items.isNotEmpty) rows.add(MediaRow(title: shelf[0], items: items));
+      } catch (_) {}
+    }
+    if (rows.isEmpty) return <MediaRow>[MediaRow(title: name, items: await homeItems())];
+    return rows;
   }
 
   @override
@@ -471,22 +519,45 @@ class InvidiousProvider extends Provider {
   @override
   Future<List<MediaTitle>> homeItems() async {
     final out = <MediaTitle>[];
-    const paths = <String>[
+    for (final path in const <String>[
       '/api/v1/popular?fields=videoId,title',
       '/api/v1/trending?fields=videoId,title',
-    ];
-    for (final path in paths) {
-      try {
-        final raw = await hostFetch('$_base$path');
-        final decoded = hostJsonDecode(raw);
-        if (decoded is! List) continue;
-        for (final item in decoded) {
-          if (item is! Map) continue;
-          final title = _fromItem(item);
-          if (title != null) out.add(title);
-        }
-      } catch (_) {}
+    ]) {
+      out.addAll(await _list(path));
     }
+    return out;
+  }
+
+  /// One row per Invidious feed.
+  @override
+  Future<List<MediaRow>> homeRows() async {
+    final rows = <MediaRow>[];
+    const shelves = <List<String>>[
+      <String>['Popular', '/api/v1/popular?fields=videoId,title'],
+      <String>['Trending', '/api/v1/trending?fields=videoId,title'],
+      <String>['Music', '/api/v1/trending?type=Music&fields=videoId,title'],
+      <String>['Gaming', '/api/v1/trending?type=Gaming&fields=videoId,title'],
+    ];
+    for (final shelf in shelves) {
+      final items = await _list(shelf[1]);
+      if (items.isNotEmpty) rows.add(MediaRow(title: shelf[0], items: items));
+    }
+    if (rows.isEmpty) return <MediaRow>[MediaRow(title: name, items: await homeItems())];
+    return rows;
+  }
+
+  Future<List<MediaTitle>> _list(String path) async {
+    final out = <MediaTitle>[];
+    try {
+      final raw = await hostFetch('$_base$path');
+      final decoded = hostJsonDecode(raw);
+      if (decoded is! List) return out;
+      for (final item in decoded) {
+        if (item is! Map) continue;
+        final title = _fromItem(item);
+        if (title != null) out.add(title);
+      }
+    } catch (_) {}
     return out;
   }
 
@@ -584,6 +655,44 @@ class TwitchProvider extends Provider {
       if (title != null) out.add(title);
     }
     return out;
+  }
+
+  /// One row per streamed game, biggest first, so the home is more than one
+  /// rail.
+  @override
+  Future<List<MediaRow>> homeRows() async {
+    final groups = <String, List<MediaTitle>>{};
+    for (var page = 1; page <= 2; page++) {
+      try {
+        final raw = await hostFetch('$_base/channels/live?page=$page');
+        final doc = hostHtmlParse(raw);
+        for (final row in hostHtmlSelect(doc, 'table#channels tr')) {
+          final title = _rowTitle(row);
+          if (title == null) continue;
+          final game = _rowGame(row);
+          groups
+              .putIfAbsent(game.isEmpty ? 'Live Channels' : game,
+                  () => <MediaTitle>[])
+              .add(title);
+        }
+      } catch (_) {}
+    }
+    final entries = groups.entries.toList()
+      ..sort((a, b) => b.value.length.compareTo(a.value.length));
+    final rows = <MediaRow>[
+      for (final entry in entries.take(10))
+        MediaRow(title: entry.key, items: entry.value),
+    ];
+    if (rows.isEmpty) return <MediaRow>[MediaRow(title: name, items: await homeItems())];
+    return rows;
+  }
+
+  /// The game a channel row streams, or ''.
+  String _rowGame(String row) {
+    final metas = hostHtmlSelect(row, 'div.meta');
+    if (metas.isEmpty) return '';
+    final text = hostHtmlText(metas.first).trim();
+    return text.toLowerCase() == 'viewers' ? '' : text;
   }
 
   @override
@@ -750,6 +859,49 @@ class YouTubeProvider extends Provider {
     } catch (_) {
       return [];
     }
+  }
+
+  /// One row per Invidious feed when the first instance answers.
+  @override
+  Future<List<MediaRow>> homeRows() async {
+    for (final apiBase in _invidiousBases) {
+      try {
+        final rows = <MediaRow>[];
+        const shelves = <List<String>>[
+          <String>['Trending', '/api/v1/trending?fields=videoId,title'],
+          <String>['Popular', '/api/v1/popular?fields=videoId,title'],
+          <String>['Music', '/api/v1/trending?type=Music&fields=videoId,title'],
+          <String>['Gaming', '/api/v1/trending?type=Gaming&fields=videoId,title'],
+          <String>['Movies', '/api/v1/trending?type=Movies&fields=videoId,title'],
+        ];
+        for (final shelf in shelves) {
+          final raw = await hostFetch('$apiBase${shelf[1]}');
+          final decoded = hostJsonDecode(raw);
+          if (decoded is! List) continue;
+          final items = <MediaTitle>[];
+          for (final item in decoded) {
+            if (item is! Map) continue;
+            final videoId = _s(item['videoId']);
+            if (videoId.isEmpty) continue;
+            final itemTitle = _s(item['title']);
+            items.add(MediaTitle(
+              name: itemTitle.isEmpty ? videoId : itemTitle,
+              url: '$_base/watch?v=$videoId',
+              providerId: id,
+              providerName: name,
+              posterUrl: 'https://i.ytimg.com/vi/$videoId/mqdefault.jpg',
+              type: 'Movie',
+            ));
+            if (items.length >= 24) break;
+          }
+          if (items.isNotEmpty) {
+            rows.add(MediaRow(title: shelf[0], items: items));
+          }
+        }
+        if (rows.isNotEmpty) return rows;
+      } catch (_) {}
+    }
+    return <MediaRow>[MediaRow(title: name, items: await homeItems())];
   }
 
   @override

@@ -400,6 +400,24 @@ class LivesportsProvider extends Provider {
     return <MediaTitle>[for (final event in events) _itemOf(event)];
   }
 
+  /// One row per sport/category so the home is grouped, not one long rail.
+  @override
+  Future<List<MediaRow>> homeRows() async {
+    final events = await _events();
+    final groups = <String, List<MediaTitle>>{};
+    for (final event in events) {
+      final category = _categoryOf(event);
+      groups
+          .putIfAbsent(category.isEmpty ? 'Live Sports' : category,
+              () => <MediaTitle>[])
+          .add(_itemOf(event));
+    }
+    return <MediaRow>[
+      for (final entry in groups.entries)
+        MediaRow(title: entry.key, items: entry.value),
+    ];
+  }
+
   @override
   Future<List<MediaTitle>> search(String query) async {
     final needle = query.trim().toLowerCase();
