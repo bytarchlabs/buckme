@@ -3844,7 +3844,11 @@ class _DownloadsViewState extends State<_DownloadsView> {
 
   String _stateText(MediaDownload item) {
     if (item.isDone) return 'Downloaded';
-    if (item.state == 'failed') return 'Failed';
+    if (item.state == 'failed') {
+      final reason = item.error.trim();
+      if (reason.isEmpty) return 'Failed';
+      return 'Failed: ${reason.length > 90 ? reason.substring(0, 90) : reason}';
+    }
     if (item.state == 'paused') return 'Paused';
     if (item.total > 0) {
       final percent = (item.progress * 100).round();
@@ -4570,73 +4574,60 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     ));
   }
 
-  /// Resolves [entry] and saves the first progressive stream for offline play.
-  /// It starts on the first source the extension pushes, so the download does
-  /// not wait for every source to be resolved.
+  /// Resolves [entry] and lets the user pick which source (server and
+  /// resolution) to save for offline play.
   Future<void> _download(_Entry entry) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final tag = entry.data;
-    StreamSubscription<Map<String, dynamic>>? sub;
-    var enqueued = false;
-
-    Future<void> enqueue(PlayerSource source) async {
-      if (enqueued) return;
-      enqueued = true;
-      await sub?.cancel();
-      final item = await MediaDownloads.instance.add(
-        titleName: widget.title.name,
-        titleUrl: widget.title.url,
-        providerId: widget.title.providerId,
-        entryName: entry.name,
-        url: source.url,
-        headers: source.headers,
-        posterUrl: widget.title.posterUrl,
-      );
-      messenger?.showSnackBar(SnackBar(
-          content: Text(item == null
-              ? 'Already downloading: ${entry.name}'
-              : 'Download started: ${entry.name}')));
+    final collected = <PlayerSource>[];
+    final seen = <String>{};
+    void collect(List<Map<String, dynamic>> rawSources) {
+      for (final raw in rawSources) {
+        final source = PlayerSource.fromMap(raw);
+        if (source.url.isEmpty || !seen.add(source.url)) continue;
+        collected.add(source);
+      }
     }
 
     messenger?.showSnackBar(const SnackBar(content: Text('Resolving sources…')));
-    sub = MediaPushBus.instance
+    final sub = MediaPushBus.instance
         .forExtension(widget.extensionId)
         .listen((event) {
-      if (enqueued) return;
       if (tag.isNotEmpty && (event['tag'] ?? '').toString() != tag) return;
       final sources = event['sources'];
       if (sources is! List) return;
-      for (final raw in sources) {
-        if (raw is! Map) continue;
-        final source = PlayerSource.fromMap(Map<String, dynamic>.from(raw));
-        if (source.url.isEmpty) continue;
-        unawaited(enqueue(source));
-        return;
-      }
+      collect(<Map<String, dynamic>>[
+        for (final raw in sources)
+          if (raw is Map) Map<String, dynamic>.from(raw),
+      ]);
     });
     try {
       final res = await _requestLinks(entry, firstSource: true);
-      if (!enqueued) {
-        final link = PlayerLink.fromMap(res);
-        for (final source in link.sources) {
-          if (source.url.isEmpty) continue;
-          await enqueue(source);
-          break;
-        }
-      }
-      if (!enqueued) {
-        messenger?.showSnackBar(const SnackBar(
-            content: Text('No downloadable source was found')));
-      }
+      collect(PlayerLink.fromMap(res).sources.map((s) => s.toMap()).toList());
     } catch (e) {
-      if (!enqueued) {
-        messenger?.showSnackBar(SnackBar(
-            content: Text(
-                'Download failed: ${e.toString().replaceFirst('Exception: ', '')}')));
-      }
+      messenger?.showSnackBar(SnackBar(
+          content: Text(
+              'Could not resolve sources: ${e.toString().replaceFirst('Exception: ', '')}')));
     } finally {
       await sub.cancel();
     }
+    if (!mounted) return;
+    final source = await showDownloadSourcePicker(context, collected,
+        title: entry.name);
+    if (source == null) return;
+    final item = await MediaDownloads.instance.add(
+      titleName: widget.title.name,
+      titleUrl: widget.title.url,
+      providerId: widget.title.providerId,
+      entryName: entry.name,
+      url: source.url,
+      headers: source.headers,
+      posterUrl: widget.title.posterUrl,
+    );
+    messenger?.showSnackBar(SnackBar(
+        content: Text(item == null
+            ? 'Already downloading: ${entry.name}'
+            : 'Download started: ${entry.name}')));
   }
 
   void _toggleFavorite() {

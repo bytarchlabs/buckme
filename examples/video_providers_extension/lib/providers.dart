@@ -1090,16 +1090,26 @@ class YouTubeProvider extends Provider {
       final rawLinks = media['links'];
       if (rawLinks is List) {
         var best = '';
-        var bestQuality = -1;
+        var bestRank = -1000000;
         for (final link in rawLinks) {
           if (link is! Map) continue;
           final url = _s(link['url']);
           if (url.isEmpty) continue;
           final quality =
               link['quality'] is num ? (link['quality'] as num).toInt() : 0;
-          if (best.isEmpty || quality > bestQuality) {
+          final label = _s(link['name']).isNotEmpty
+              ? _s(link['name'])
+              : _s(link['source']);
+          final lower = label.toLowerCase();
+          // A video-only or audio-only rendition is not a real video:
+          // rank it under every muxed stream so it is only a fallback.
+          final separate = lower.contains('video only') ||
+              lower.contains('audio only') ||
+              lower == 'youtube audio';
+          final rank = separate ? quality - 100000 : quality;
+          if (best.isEmpty || rank > bestRank) {
             best = url;
-            bestQuality = quality;
+            bestRank = rank;
           }
         }
         if (best.isNotEmpty) return StreamLinks(videoUrl: best);

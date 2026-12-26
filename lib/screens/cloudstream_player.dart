@@ -59,6 +59,13 @@ class PlayerSource {
     if (qualityText.isEmpty || text.contains(qualityText)) return text;
     return '$text $qualityText';
   }
+
+  Map<String, dynamic> toMap() => <String, dynamic>{
+        'url': url,
+        'label': label,
+        'quality': quality,
+        'headers': headers,
+      };
 }
 
 class PlayerSubtitle {
@@ -667,6 +674,119 @@ class _DialogButton extends StatelessWidget {
     return SizedBox(width: double.infinity, child: button);
   }
 }
+
+// ---- download source picker ----
+
+/// Lets the user pick which resolved source (server and resolution) to save
+/// for offline viewing. Entries that cannot be downloaded with audio (DASH,
+/// video-only or audio-only renditions) are left out.
+Future<PlayerSource?> showDownloadSourcePicker(
+  BuildContext context,
+  List<PlayerSource> sources, {
+  String title = 'Download',
+}) {
+  final seen = <String>{};
+  final list = <PlayerSource>[
+    for (final source in sources)
+      if (source.url.isNotEmpty &&
+          MediaDownloads.canDownload(source.url, source.displayLabel) &&
+          seen.add(source.url))
+        source,
+  ];
+  return showModalBottomSheet<PlayerSource>(
+    context: context,
+    backgroundColor: _black,
+    isScrollControlled: true,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+    ),
+    builder: (ctx) => SafeArea(
+      top: false,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(ctx).height * 0.7,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Download', style: _pickerTitle),
+                  const SizedBox(height: 2),
+                  Text(title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: _grayText, fontSize: 13)),
+                ],
+              ),
+            ),
+            if (list.isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                    'No downloadable source with audio was found',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: _text, fontSize: 14)),
+              )
+            else
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: list.length,
+                  itemBuilder: (context, index) {
+                    final source = list[index];
+                    final host = Uri.tryParse(source.url)?.host ?? '';
+                    final isHls = MediaDownloads.isHls(source.url);
+                    return InkWell(
+                      onTap: () => Navigator.pop(ctx, source),
+                      child: Container(
+                        height: 56,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(source.displayLabel,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          color: _text, fontSize: 15)),
+                                  if (host.isNotEmpty)
+                                    Text(
+                                        isHls ? '$host · HLS' : host,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                            color: _grayText, fontSize: 11)),
+                                ],
+                              ),
+                            ),
+                            const Icon(Icons.download_outlined,
+                                color: _grayText, size: 22),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+const TextStyle _pickerTitle = TextStyle(
+    color: _text, fontSize: 18, fontWeight: FontWeight.bold);
 
 // ---- main screen ----
 
@@ -1587,15 +1707,21 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         primaryVelocity: details.velocity.pixelsPerSecond.dx));
   }
 
-  /// Saves the stream that is playing now for offline viewing.
+  /// Saves a stream for offline viewing: the source is picked from the
+  /// resolved list, so the user chooses the server and resolution.
   Future<void> _downloadCurrent() async {
-    final source = _sources.isEmpty ? null : _sources[_sourceIndex];
     final messenger = ScaffoldMessenger.maybeOf(context);
-    if (source == null || source.url.isEmpty) {
+    if (_sources.isEmpty) {
       messenger?.showSnackBar(
           const SnackBar(content: Text('Nothing to download yet')));
       return;
     }
+    final source = await showDownloadSourcePicker(
+      context,
+      _sources,
+      title: _displayTitle,
+    );
+    if (source == null) return;
     final item = await MediaDownloads.instance.add(
       titleName: widget.title,
       titleUrl: widget.title,

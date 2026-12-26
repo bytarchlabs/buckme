@@ -34,6 +34,7 @@ class MediaDownload {
     this.createdAt = 0,
     this.playlist = false,
     this.localPath = '',
+    this.error = '',
   });
 
   final String id;
@@ -59,6 +60,9 @@ class MediaDownload {
   /// The merged file path, reported by the HLS service when done.
   String localPath;
 
+  /// Why the download failed, when known.
+  String error;
+
   bool get isDone => state == 'success';
 
   bool get isActive => !isDone && state != 'failed';
@@ -83,6 +87,7 @@ class MediaDownload {
         'createdAt': createdAt,
         'playlist': playlist,
         'localPath': localPath,
+        'error': error,
       };
 
   factory MediaDownload.fromJson(Map<String, dynamic> m) {
@@ -110,6 +115,7 @@ class MediaDownload {
       createdAt: (m['createdAt'] as num?)?.toInt() ?? 0,
       playlist: m['playlist'] == true,
       localPath: (m['localPath'] ?? '').toString(),
+      error: (m['error'] ?? '').toString(),
     );
   }
 }
@@ -138,6 +144,32 @@ class MediaDownloads extends ChangeNotifier {
         path.endsWith('.mpd') ||
         path.contains('manifest/dash') ||
         path.endsWith('master.txt');
+  }
+
+  /// True for a DASH manifest, which the HLS service cannot fetch.
+  static bool isDash(String url) {
+    final path = url.toLowerCase().split('?').first;
+    return path.endsWith('.mpd') || path.contains('manifest/dash');
+  }
+
+  /// True for HLS playlists.
+  static bool isHls(String url) {
+    final path = url.toLowerCase().split('?').first;
+    return path.endsWith('.m3u8') || path.endsWith('master.txt');
+  }
+
+  /// Whether [url] can be saved offline with its audio: DASH and the separate
+  /// video-only/audio-only renditions cannot (no muxer here).
+  static bool canDownload(String url, [String label = '']) {
+    if (url.isEmpty) return false;
+    if (isDash(url)) return false;
+    final text = label.toLowerCase();
+    if (text.contains('video only') ||
+        text.contains('audio only') ||
+        text.contains('youtube audio')) {
+      return false;
+    }
+    return true;
   }
 
   /// A file name for the entry: the title and episode, sanitized, with the
@@ -204,7 +236,7 @@ class MediaDownloads extends ChangeNotifier {
     String posterUrl = '',
   }) async {
     await load();
-    if (url.isEmpty) return null;
+    if (!canDownload(url)) return null;
     final existing = _items.where(
         (item) => item.titleUrl == titleUrl && item.entryName == entryName && item.isActive);
     if (existing.isNotEmpty) return null;
@@ -287,6 +319,7 @@ class MediaDownloads extends ChangeNotifier {
           if (status.path != null && status.path!.isNotEmpty) {
             item.localPath = status.path!;
           }
+          item.error = status.error ?? '';
         } else {
           if (item.downloadId == 0) continue;
           final status =

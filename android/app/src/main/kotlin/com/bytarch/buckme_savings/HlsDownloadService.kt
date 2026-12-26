@@ -162,6 +162,7 @@ class HlsDownloadService : Service() {
             var bestUri: String? = null
             var bestBandwidth = -1L
             var bestHasResolution = false
+            var bestHasAudioGroup = false
             val lines = playlist.lines()
             for (i in lines.indices) {
                 val line = lines[i].trim()
@@ -169,6 +170,7 @@ class HlsDownloadService : Service() {
                 val bandwidth = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues
                     ?.getOrNull(1)?.toLongOrNull() ?: 0L
                 val hasResolution = line.contains("RESOLUTION=")
+                val hasAudioGroup = line.contains("AUDIO=")
                 var uri: String? = null
                 for (j in i + 1 until lines.size) {
                     val next = lines[j].trim()
@@ -187,10 +189,18 @@ class HlsDownloadService : Service() {
                 if (better) {
                     bestBandwidth = bandwidth
                     bestHasResolution = hasResolution
+                    bestHasAudioGroup = hasAudioGroup
                     bestUri = uri
                 }
             }
             if (bestUri == null) throw IllegalStateException("Empty HLS master")
+            // A separate audio rendition would produce a silent video: this
+            // downloader cannot mux it, so refuse instead.
+            if (bestHasAudioGroup && playlist.contains("#EXT-X-MEDIA:")) {
+                throw IllegalStateException(
+                    "This stream has a separate audio track; it cannot be downloaded with audio"
+                )
+            }
             baseUrl = resolve(baseUrl, bestUri)
             mediaUrl = baseUrl
             playlist = fetchText(mediaUrl, job.headers)
