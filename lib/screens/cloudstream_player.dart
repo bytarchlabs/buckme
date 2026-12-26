@@ -906,6 +906,9 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         httpHeaders: source.headers,
         formatHint:
             isDash ? VideoFormat.dash : isHls ? VideoFormat.hls : null,
+        // Keep playing when the app goes to the background (CloudStream's
+        // background playback).
+        videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
       );
       _controller = controller;
       await controller.initialize();
@@ -1434,9 +1437,9 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   }
 
   void _cycleResize() {
-    final next = (_resizeMode + 1) % 3;
+    final next = (_resizeMode + 1) % 4;
     setState(() => _resizeMode = next);
-    final label = const ['Fit to screen', 'Stretch', 'Zoom'][next];
+    final label = const ['Fit to screen', 'Stretch', 'Zoom', 'Fill width'][next];
     final messenger = ScaffoldMessenger.maybeOf(context);
     messenger?.showSnackBar(
       SnackBar(
@@ -2551,6 +2554,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     final BoxFit fit = switch (_resizeMode) {
       1 => BoxFit.fill,
       2 => BoxFit.cover,
+      3 => BoxFit.fitWidth,
       _ => BoxFit.contain,
     };
     final width = size.width > 0 ? size.width : 16.0;
