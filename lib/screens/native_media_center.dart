@@ -234,7 +234,12 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   final List<Map<String, dynamic>> _favorites = [];
   final Map<String, int> _resume = {};
   final Map<String, int> _resumeDuration = {};
+  // The card shown for a resume entry when it is not a bookmark.
+  final Map<String, Map<String, dynamic>> _resumeTitles = {};
   final Map<String, String> _status = {};
+  // The title the player was last opened for, so its progress can be filed
+  // under a card.
+  _MediaTitle? _lastPlayedTitle;
 
   Future<void> _saveLibrary() async {
     try {
@@ -245,6 +250,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             'favorites': _favorites,
             'resume': _resume,
             'resumeDuration': _resumeDuration,
+            'resumeTitles': _resumeTitles,
             'status': _status,
             'providerId': _providers.isEmpty ? _savedProviderId : _providers[_provider].id,
             'providersOff': <String>[
@@ -265,6 +271,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       final favorites = _mapList(decoded['favorites']);
       final resume = decoded['resume'];
       final resumeDuration = decoded['resumeDuration'];
+      final resumeTitles = decoded['resumeTitles'];
       final status = decoded['status'];
       final providerId = decoded['providerId'];
       final providersOff = decoded['providersOff'];
@@ -290,6 +297,15 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
           for (final e in resumeDuration.entries) {
             if (e.value is num) {
               _resumeDuration[e.key.toString()] = (e.value as num).toInt();
+            }
+          }
+        }
+        _resumeTitles.clear();
+        if (resumeTitles is Map) {
+          for (final e in resumeTitles.entries) {
+            if (e.value is Map) {
+              _resumeTitles[e.key.toString()] =
+                  Map<String, dynamic>.from(e.value as Map);
             }
           }
         }
@@ -368,6 +384,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   }
 
   void _openTitle(_MediaTitle title, {bool autoPlay = false}) {
+    _lastPlayedTitle = title;
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => _NativeTitleScreen(
         title: title,
@@ -447,10 +464,10 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
           });
         }
       } else {
+        // Un-bookmarking keeps the watch history: Continue Watching is
+        // history, not bookmarks (remove it there).
         _favorites.removeWhere((e) => e['url'] == t.url);
         _status.remove(t.url);
-        _resume.remove(t.url);
-        _resumeDuration.remove(t.url);
       }
     });
     _saveLibrary();
@@ -477,9 +494,29 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   }
 
   void _setResume(String url, int seconds, int durationSeconds) {
+    final title = _lastPlayedTitle;
     setState(() {
+      // Nearly watched to the end: drop it from Continue Watching, like
+      // CloudStream does when an episode finishes.
+      final finished = durationSeconds > 0
+          ? seconds >= durationSeconds - 15 || seconds / durationSeconds >= 0.9
+          : false;
+      _resume.remove(url);
+      _resumeDuration.remove(url);
+      _resumeTitles.remove(url);
+      if (finished || seconds <= 5) return;
+      // Re-inserted so the map order is "most recently played last".
       _resume[url] = seconds;
       if (durationSeconds > 0) _resumeDuration[url] = durationSeconds;
+      if (title != null && title.url == url) {
+        _resumeTitles[url] = <String, dynamic>{
+          'name': title.name,
+          'poster': title.posterUrl,
+          'provider': title.providerName,
+          'providerId': title.providerId,
+          'type': title.type,
+        };
+      }
     });
     _saveLibrary();
   }
@@ -488,6 +525,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     setState(() {
       _resume.remove(url);
       _resumeDuration.remove(url);
+      _resumeTitles.remove(url);
     });
     _saveLibrary();
   }
@@ -496,6 +534,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     setState(() {
       _resume.clear();
       _resumeDuration.clear();
+      _resumeTitles.clear();
     });
     _saveLibrary();
   }
@@ -650,6 +689,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             favorites: _favorites,
             resume: _resume,
             resumeDuration: _resumeDuration,
+            resumeTitles: _resumeTitles,
             status: _status,
             onPickProvider: _pickProvider,
             onOpenTitle: (t) => _openTitle(t),
@@ -2120,6 +2160,7 @@ class _HomeView extends StatefulWidget {
     required this.favorites,
     required this.resume,
     required this.resumeDuration,
+    required this.resumeTitles,
     required this.status,
     required this.onPickProvider,
     required this.onOpenTitle,
@@ -2140,6 +2181,7 @@ class _HomeView extends StatefulWidget {
   final List<Map<String, dynamic>> favorites;
   final Map<String, int> resume;
   final Map<String, int> resumeDuration;
+  final Map<String, Map<String, dynamic>> resumeTitles;
   final Map<String, String> status;
   final VoidCallback onPickProvider;
   final void Function(_MediaTitle) onOpenTitle;
@@ -2283,10 +2325,29 @@ class _HomeViewState extends State<_HomeView> {
     }
     final heroItems = _items.take(5).toList();
     final hero = heroItems.isEmpty ? null : heroItems[_heroIndex];
-    final continueWatching = [
-      for (final e in widget.favorites)
-        if ((widget.resume[e['url']] ?? 0) > 0) e,
-    ];
+    final continueWatching = <Map<String, dynamic>>[];
+    final seenResume = <String>{};
+    // Newest first: the resume map keeps the most recent last.
+    for (final entry in widget.resume.entries.toList().reversed) {
+      if (entry.value <= 0 || !seenResume.add(entry.key)) continue;
+      final favorite =
+          widget.favorites.where((e) => e['url'] == entry.key).toList();
+      if (favorite.isNotEmpty) {
+        continueWatching.add(favorite.first);
+        continue;
+      }
+      final meta = widget.resumeTitles[entry.key];
+      if (meta == null) continue;
+      continueWatching.add(<String, dynamic>{
+        'name': meta['name'],
+        'url': entry.key,
+        'poster': meta['poster'],
+        'provider': meta['provider'],
+        'providerId': meta['providerId'],
+        'type': meta['type'],
+      });
+      if (continueWatching.length >= 20) break;
+    }
     final bookmarkStatuses = <String>[
       for (final status in _watchTypes)
         if (widget.favorites.any((e) => widget.status[e['url']] == status))
