@@ -777,6 +777,8 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             storageKey: widget.manifest.id,
             onOpenTitle: (t) => _openTitle(t),
             onMetadata: _showMetadataSheet,
+            resume: _resume,
+            resumeDuration: _resumeDuration,
             providersOn: _providersOn,
             onToggleProvider: _toggleProvider,
             onProvidersChanged: _saveLibrary,
@@ -1709,6 +1711,7 @@ Future<void> _showExpandedRailSheet(
   bool resumeMode = false,
   Map<String, int>? resumeSeconds,
   Map<String, int>? resumeDurations,
+  double? Function(String url)? progressFor,
   required void Function(_MediaTitle) onOpen,
   required void Function(_MediaTitle) onPlay,
   required void Function(_MediaTitle) onMetadata,
@@ -1728,6 +1731,7 @@ Future<void> _showExpandedRailSheet(
       resumeMode: resumeMode,
       resumeSeconds: resumeSeconds,
       resumeDurations: resumeDurations,
+      progressFor: progressFor,
       onOpen: onOpen,
       onPlay: onPlay,
       onMetadata: onMetadata,
@@ -1743,6 +1747,7 @@ class _ExpandedRailSheet extends StatelessWidget {
     required this.resumeMode,
     required this.resumeSeconds,
     required this.resumeDurations,
+    required this.progressFor,
     required this.onOpen,
     required this.onPlay,
     required this.onMetadata,
@@ -1754,6 +1759,7 @@ class _ExpandedRailSheet extends StatelessWidget {
   final bool resumeMode;
   final Map<String, int>? resumeSeconds;
   final Map<String, int>? resumeDurations;
+  final double? Function(String url)? progressFor;
   final void Function(_MediaTitle) onOpen;
   final void Function(_MediaTitle) onPlay;
   final void Function(_MediaTitle) onMetadata;
@@ -1863,6 +1869,7 @@ class _ExpandedRailSheet extends StatelessWidget {
                     width: double.infinity,
                     height: double.infinity,
                     bottomProgress: resumeMode ? progress : null,
+                    ringProgress: resumeMode ? null : progressFor?.call(item.url),
                     onTap: () {
                       Navigator.of(context).pop();
                       if (resumeMode) {
@@ -2324,6 +2331,15 @@ class _HomeViewState extends State<_HomeView> {
     }
   }
 
+  /// Watched fraction for a title from the watch history, used to draw the
+  /// progress ring on posters (null when nothing was watched).
+  double? _ringFor(String url) {
+    final seconds = widget.resume[url] ?? 0;
+    final duration = widget.resumeDuration[url] ?? 0;
+    if (seconds <= 0 || duration <= 0) return null;
+    return (seconds / duration).clamp(0.0, 1.0).toDouble();
+  }
+
   Future<void> _showResumeMenu(
       Map<String, dynamic> entry, Offset globalPosition) async {
     final title = _MediaTitle.fromLibrary(entry);
@@ -2648,6 +2664,7 @@ class _HomeViewState extends State<_HomeView> {
                   context,
                   title: row.title,
                   items: row.items,
+                  progressFor: _ringFor,
                   onOpen: widget.onOpenTitle,
                   onPlay: widget.onPlayTitle,
                   onMetadata: widget.onMetadata,
@@ -2663,6 +2680,7 @@ class _HomeViewState extends State<_HomeView> {
                     quality: item.quality,
                     isDub: item.isDub,
                     isSub: item.isSub,
+                    ringProgress: _ringFor(item.url),
                     onTap: () => widget.onOpenTitle(item),
                     onLongPress: () => widget.onMetadata(item),
                   ),
@@ -2824,6 +2842,8 @@ class _SearchView extends StatefulWidget {
     required this.storageKey,
     required this.onOpenTitle,
     required this.onMetadata,
+    this.resume = const {},
+    this.resumeDuration = const {},
     required this.providersOn,
     required this.onToggleProvider,
     required this.onProvidersChanged,
@@ -2837,6 +2857,8 @@ class _SearchView extends StatefulWidget {
   final String storageKey;
   final void Function(_MediaTitle) onOpenTitle;
   final void Function(_MediaTitle) onMetadata;
+  final Map<String, int> resume;
+  final Map<String, int> resumeDuration;
 
   /// The saved provider state, shared with the provider picker.
   final List<bool> providersOn;
@@ -3144,10 +3166,19 @@ class _SearchViewState extends State<_SearchView> {
       context,
       title: provider.name,
       items: items,
+      progressFor: _ringFor,
       onOpen: widget.onOpenTitle,
       onPlay: widget.onOpenTitle,
       onMetadata: widget.onMetadata,
     );
+  }
+
+  /// Watched fraction for a title from the watch history (null if none).
+  double? _ringFor(String url) {
+    final seconds = widget.resume[url] ?? 0;
+    final duration = widget.resumeDuration[url] ?? 0;
+    if (seconds <= 0 || duration <= 0) return null;
+    return (seconds / duration).clamp(0.0, 1.0).toDouble();
   }
 
   @override
@@ -3309,6 +3340,7 @@ class _SearchViewState extends State<_SearchView> {
               titleBelow: true,
               width: double.infinity,
               height: double.infinity,
+              ringProgress: _ringFor(t.url),
               onTap: () => widget.onOpenTitle(t),
               onLongPress: () => widget.onMetadata(t),
             );
@@ -3341,6 +3373,7 @@ class _SearchViewState extends State<_SearchView> {
                     quality: t.quality,
                     isDub: t.isDub,
                     isSub: t.isSub,
+                    ringProgress: _ringFor(t.url),
                     onTap: () => widget.onOpenTitle(t),
                     onLongPress: () => widget.onMetadata(t),
                   ),
