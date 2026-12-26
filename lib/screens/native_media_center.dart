@@ -119,6 +119,21 @@ class _Entry {
       );
 }
 
+/// Episodes of a TV title grouped by season, from the flat `S<n>E<m>` list
+/// the extension returns.
+class _SeasonGroup {
+  const _SeasonGroup({required this.episodes, required this.title});
+
+  final List<_Entry> episodes;
+  final String title;
+}
+
+int _seasonOf(_Entry entry) {
+  final m = RegExp(r'^S(\d+)E\d+', caseSensitive: false).firstMatch(entry.name);
+  if (m != null) return int.tryParse(m.group(1) ?? '') ?? 0;
+  return 0;
+}
+
 class _TitleDetails {
   const _TitleDetails({
     required this.description,
@@ -143,6 +158,30 @@ class _TitleDetails {
   final List<String> cast;
   final String trailerUrl;
   final List<_Entry> entries;
+
+  List<_SeasonGroup> get seasons {
+    if (type != 'TV' || entries.isEmpty) {
+      return [_SeasonGroup(episodes: entries, title: 'Episodes')];
+    }
+    final groups = <int, List<_Entry>>{};
+    final order = <int>[];
+    for (final entry in entries) {
+      final number = _seasonOf(entry);
+      if (groups.containsKey(number)) {
+        groups[number]!.add(entry);
+      } else {
+        groups[number] = <_Entry>[entry];
+        order.add(number);
+      }
+    }
+    return [
+      for (final number in order)
+        _SeasonGroup(
+          episodes: groups[number]!,
+          title: number <= 0 ? 'Episodes' : 'Season $number',
+        ),
+    ];
+  }
 
   factory _TitleDetails.fromMap(Map<String, dynamic> m) => _TitleDetails(
         description: (m['description'] ?? '').toString(),
@@ -236,6 +275,9 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   final Map<String, int> _resumeDuration = {};
   // The card shown for a resume entry when it is not a bookmark.
   final Map<String, Map<String, dynamic>> _resumeTitles = {};
+  // Watched fraction (0-1) per episode key (entry data, name or url), so
+  // the details screen shows per-episode progress rings like CloudStream.
+  final Map<String, double> _episodeProgress = {};
   final Map<String, String> _status = {};
   // The title the player was last opened for, so its progress can be filed
   // under a card.
@@ -251,6 +293,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             'resume': _resume,
             'resumeDuration': _resumeDuration,
             'resumeTitles': _resumeTitles,
+            'episodeProgress': _episodeProgress,
             'status': _status,
             'providerId': _providers.isEmpty ? _savedProviderId : _providers[_provider].id,
             'providersOff': <String>[
@@ -306,6 +349,16 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             if (e.value is Map) {
               _resumeTitles[e.key.toString()] =
                   Map<String, dynamic>.from(e.value as Map);
+            }
+          }
+        }
+        _episodeProgress.clear();
+        final episodeProgress = decoded['episodeProgress'];
+        if (episodeProgress is Map) {
+          for (final e in episodeProgress.entries) {
+            if (e.value is num) {
+              _episodeProgress[e.key.toString()] =
+                  (e.value as num).toDouble().clamp(0.0, 1.0);
             }
           }
         }
@@ -393,6 +446,11 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         initialSaved: _isFavorite(title.url),
         initialStatus: _status[title.url] ?? '',
         initialResume: _resume[title.url] ?? 0,
+        episodeProgress: _episodeProgress,
+        onEpisodeProgress: (key, fraction) {
+          _episodeProgress[key] = fraction;
+          _saveLibrary();
+        },
         onToggleFavorite: (t) => _setFavorite(t, !_isFavorite(t.url)),
         onStatusChanged: (url, status) {
           final existing = _favorites.where((e) => e['url'] == url);
@@ -3543,6 +3601,8 @@ class _NativeTitleScreen extends StatefulWidget {
     required this.initialSaved,
     required this.initialStatus,
     this.initialResume = 0,
+    this.episodeProgress = const {},
+    this.onEpisodeProgress,
     required this.onToggleFavorite,
     required this.onStatusChanged,
     required this.onResumeChanged,
@@ -3556,6 +3616,10 @@ class _NativeTitleScreen extends StatefulWidget {
   final bool initialSaved;
   final String initialStatus;
   final int initialResume;
+
+  /// Persisted watched fraction per episode key.
+  final Map<String, double> episodeProgress;
+  final void Function(String key, double fraction)? onEpisodeProgress;
   final void Function(_MediaTitle) onToggleFavorite;
   final void Function(String url, String status) onStatusChanged;
   final void Function(String url, int seconds, int durationSeconds)
@@ -3575,6 +3639,15 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
   bool _autoPlayed = false;
   late bool _saved;
   late String _status;
+
+  /// Which season group is open.
+  int _openSeason = 0;
+  bool _showAllEpisodes = false;
+
+  /// Watched fraction (0-1) per episode, keyed by entry data/name/url,
+  /// filled from the watch history on load and as playback reports progress.
+  Map<String, double> get _episodeProgressMap => widget.episodeProgress;
+  _Entry? _playingEntry;
 
   @override
   void initState() {
@@ -3637,6 +3710,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     var initialIndex = entries.indexWhere((e) =>
         e.name == entry.name && e.data == entry.data && e.url == entry.url);
     if (initialIndex < 0) initialIndex = 0;
+    _playingEntry = entry;
     final episodes = [
       for (final e in entries)
         PlayerEpisode(
@@ -3662,7 +3736,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
         link: PlayerLink.fromMap(const <String, dynamic>{}),
         episodes: episodes,
         initialEpisode: initialIndex,
-        startAt: widget.initialResume,
+        startAt: initialIndex == 0 ? widget.initialResume : 0,
         pendingLink: pending,
         liveSources: MediaPushBus.instance.forExtension(widget.extensionId),
         resolveEpisode: (index) async {
@@ -3675,7 +3749,26 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
           }
           return resolved;
         },
-        onProgress: (s, d) => widget.onResumeChanged(widget.title.url, s, d),
+        onProgress: (s, d) {
+          widget.onResumeChanged(widget.title.url, s, d);
+          if (mounted) {
+            final e = _playingEntry;
+            setState(() {
+              if (e != null) {
+                final key = e.data.isNotEmpty ? e.data : e.name;
+                if (d > 0) {
+                  widget.onEpisodeProgress?.call(
+                      key, (s / d).clamp(0.0, 1.0).toDouble());
+                }
+              }
+            });
+          }
+        },
+        onEpisodeChanged: (index) {
+          if (index >= 0 && index < entries.length) {
+            _playingEntry = entries[index];
+          }
+        },
       ),
     ));
   }
@@ -3904,24 +3997,106 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                 ),
                 const SizedBox(height: 12),
               ],
-              Text(
-                details.entries.length == 1
-                    ? '1 Episode'
-                    : '${details.entries.length} Episodes',
-                style: const TextStyle(color: _text, fontSize: 17),
-              ),
-              const SizedBox(height: 4),
-              for (final e in details.entries)
-                _EpisodeRow(
-                  name: e.name,
-                  subtitle: e.subtitle,
-                  onTap: () => _play(e),
-                ),
+              ..._episodesSection(details),
               const SizedBox(height: 90),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  /// The episode list, grouped by season like CloudStream's result page: a
+  /// season selector when there is more than one, the count, and per-episode
+  /// watched progress from the watch history.
+  List<Widget> _episodesSection(_TitleDetails details) {
+    if (details.entries.isEmpty) return const [];
+    final groups = details.seasons;
+    final open = _openSeason.clamp(0, groups.length - 1).toInt();
+    final group = groups[open];
+    final total = details.entries.length;
+    return [
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              total == 1 ? '1 Episode' : '$total Episodes',
+              style: const TextStyle(color: _text, fontSize: 17),
+            ),
+          ),
+          if (total > 1)
+            TextButton.icon(
+              onPressed: () => setState(
+                  () => _showAllEpisodes = !_showAllEpisodes),
+              icon: Icon(
+                _showAllEpisodes
+                    ? Icons.keyboard_arrow_up
+                    : Icons.keyboard_arrow_down,
+                color: _text,
+                size: 22,
+              ),
+              label: Text(_showAllEpisodes ? 'Collapse' : 'Expand all',
+                  style: const TextStyle(color: _text, fontSize: 14)),
+            ),
+        ],
+      ),
+      if (groups.length > 1) ...[
+        const SizedBox(height: 2),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (var i = 0; i < groups.length; i++)
+              GestureDetector(
+                onTap: () => setState(() => _openSeason = i),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: i == open ? _primary : _grayBg,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                        color: const Color(0x33FFFFFF), width: 2),
+                  ),
+                  child: Text(groups[i].title,
+                      style: TextStyle(
+                          color: i == open ? _white : _text,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600)),
+                ),
+              ),
+          ],
+        ),
+      ],
+      const SizedBox(height: 6),
+      if (_showAllEpisodes)
+        for (final g in groups) ...[
+          if (groups.length > 1)
+            Padding(
+              padding: const EdgeInsets.only(top: 5, bottom: 3),
+              child: Text(g.title,
+                  style: const TextStyle(
+                      color: _text,
+                      fontSize: 15,
+                      fontWeight: FontWeight.bold)),
+            ),
+          for (final e in g.episodes) _episodeItem(e),
+        ]
+      else
+        for (final e in group.episodes) _episodeItem(e),
+    ];
+  }
+
+  Widget _episodeItem(_Entry e) {
+    final progress = _episodeProgressMap[e.data] ??
+        _episodeProgressMap[e.name] ??
+        _episodeProgressMap[e.url] ??
+        0.0;
+    return _EpisodeRow(
+      name: e.name,
+      subtitle: e.subtitle,
+      watched: progress,
+      onTap: () => _play(e),
     );
   }
 }
@@ -3930,11 +4105,16 @@ class _EpisodeRow extends StatelessWidget {
   const _EpisodeRow({
     required this.name,
     this.subtitle = '',
+    this.watched = 0.0,
     required this.onTap,
   });
 
   final String name;
   final String subtitle;
+
+  /// Watched fraction (0-1), drawn as a ring around the play marker like
+  /// CloudStream's result_episode.xml.
+  final double watched;
   final VoidCallback onTap;
 
   @override
@@ -3944,28 +4124,44 @@ class _EpisodeRow extends StatelessWidget {
       child: Container(
         height: 50,
         margin: const EdgeInsets.only(bottom: 5),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(_radius),
+          border: Border.all(color: _grayText, width: 0.5),
+        ),
         child: Row(
           children: [
-            Container(
-              width: 25,
-              height: 25,
-              margin: const EdgeInsets.only(left: 5),
-              decoration: const BoxDecoration(
-                color: Color(0xB3000000),
-                shape: BoxShape.circle,
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 30,
+              height: 30,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  const Icon(Icons.play_arrow, color: _text, size: 26),
+                  if (watched > 0.01)
+                    SizedBox(
+                      width: 30,
+                      height: 30,
+                      child: CircularProgressIndicator(
+                        value: watched.clamp(0.0, 1.0).toDouble(),
+                        strokeWidth: 2,
+                        color: _white,
+                        backgroundColor: const Color(0x4D121212),
+                      ),
+                    ),
+                ],
               ),
-              child: const Icon(Icons.play_arrow, color: _white, size: 16),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: _text, fontSize: 16)),
+                  style: const TextStyle(color: _text, fontSize: 14)),
             ),
             if (subtitle.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(left: 8, right: 8),
+                padding: const EdgeInsets.only(left: 8, right: 10),
                 child: Text(subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
