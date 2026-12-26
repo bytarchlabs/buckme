@@ -1,9 +1,12 @@
 ﻿import 'dart:async';
 
 import 'package:app_links/app_links.dart';
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:workmanager/workmanager.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/offline_pack_service.dart';
 import 'package:buckme_savings/services/offline_router.dart';
@@ -55,6 +58,49 @@ export 'package:buckme_savings/services/navigator_key.dart'
 /// Lets deep links report a link whose content is gone.
 final GlobalKey<ScaffoldMessengerState> appMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
+
+/// Task name of the periodic extension update check.
+const String _extensionUpdateTask = 'extension-updates';
+
+/// WorkManager entrypoint, run in a headless isolate while the app is closed:
+/// checks the extension registry and installs updates, then notifies.
+@pragma('vm:entry-point')
+void callbackDispatcher() {
+  Workmanager().executeTask((task, inputData) async {
+    if (task == _extensionUpdateTask) {
+      try {
+        final updated = await ExtensionUpdateService.instance.checkNow();
+        if (updated > 0) {
+          await NotificationService.instance.show(
+            title: 'Extensions updated',
+            body: updated == 1
+                ? '1 extension was updated in the background.'
+                : '$updated extensions were updated in the background.',
+            id: 4242,
+          );
+        }
+      } catch (_) {}
+    }
+    return true;
+  });
+}
+
+/// Registers the periodic extension update task (Android only). WorkManager
+/// runs it in the background - even when the app is closed - at most every
+/// 15 minutes, and the OS may delay it further under Doze.
+Future<void> _startBackgroundWork() async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+  try {
+    await Workmanager().initialize(callbackDispatcher);
+    await Workmanager().registerPeriodicTask(
+      _extensionUpdateTask,
+      _extensionUpdateTask,
+      frequency: const Duration(minutes: 15),
+      constraints: Constraints(networkType: NetworkType.connected),
+      existingWorkPolicy: ExistingPeriodicWorkPolicy.keep,
+    );
+  } catch (_) {}
+}
 
 void _linkUnavailable(String message) {
   appMessengerKey.currentState?.showSnackBar(SnackBar(content: Text(message)));
@@ -144,6 +190,8 @@ Future<void> main() async {
   unawaited(EdgeChatService.instance.ensureDefaultModelIfNeeded());
   // Warm the extension interpreter off the first frame.
   unawaited(ExtensionRuntime.instance.warmup());
+  // Periodic extension updates while the app is closed (WorkManager).
+  unawaited(_startBackgroundWork());
   // YouTube resolving on Android goes through the NewPipe bridge.
   youtubeNativeResolver = YoutubeNative.resolve;
   await MediaSettings.load();
