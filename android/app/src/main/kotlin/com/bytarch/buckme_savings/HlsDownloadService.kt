@@ -579,8 +579,11 @@ class HlsDownloadService : Service() {
         return lastSpeedText
     }
 
-    private fun actionIntent(id: String, action: String, code: Int):
-        android.app.PendingIntent {
+    private fun actionIntent(
+        id: String,
+        action: String,
+        code: Int,
+    ): android.app.PendingIntent {
         val intent = Intent(this, HlsDownloadService::class.java).apply {
             this.action = action
             putExtra(EXTRA_ID, id)
