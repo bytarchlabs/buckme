@@ -26,6 +26,9 @@ class LivesportsProvider extends Provider {
   @override
   String get siteUrl => 'https://tourniquest.site';
 
+  @override
+  String get category => 'Live TV';
+
   static const String _urlPrefix = 'llfb:';
   static const String _defaultBase = 'https://reliablewebcenter.online';
   static const String _defaultLora =

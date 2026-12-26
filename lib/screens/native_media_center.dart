@@ -715,7 +715,6 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   Future<void> _pickProvider() async {
     if (_providers.isEmpty) return;
     final draftTypes = List<bool>.from(_typesOn);
-    final sheetRows = _providerSheetRows();
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _boxItem,
@@ -728,7 +727,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         top: false,
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(ctx).height * 0.72,
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.8,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -743,9 +742,9 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
               Flexible(
                 child: ListView.builder(
                   shrinkWrap: true,
-                  itemCount: sheetRows.length,
+                  itemCount: _providerSheetRows(draftTypes).length,
                   itemBuilder: (context, row) {
-                    final entry = sheetRows[row];
+                    final entry = _providerSheetRows(draftTypes)[row];
                     if (entry is String) {
                       return Padding(
                         padding: const EdgeInsets.fromLTRB(24, 14, 24, 4),
@@ -831,18 +830,27 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
 
   /// The provider sheet as flat rows: a type header (String) before each
   /// group, then the provider indices (int) of that group. Typed providers
-  /// come first, grouped by type; untyped ones fall under "Other".
-  List<Object> _providerSheetRows() {
+  /// come first, grouped by type; untyped ones fall under "Other". Groups
+  /// whose type chip is off in [typesOn] are hidden.
+  List<Object> _providerSheetRows(List<bool> typesOn) {
     const preferred = [
       'Movies',
       'TV Shows',
       'Anime',
       'Korean Drama',
       'Streaming',
+      'Live TV',
     ];
     int rank(String type) {
       final index = preferred.indexOf(type);
       return index < 0 ? preferred.length : index;
+    }
+
+    bool allowed(String type) {
+      final value = _providerFilterValue(type);
+      final index = _SearchViewState._typeValues.indexOf(value);
+      if (index < 0 || index >= typesOn.length) return true;
+      return typesOn[index];
     }
 
     final types = <String>[];
@@ -855,6 +863,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     final rows = <Object>[];
     final used = <int>{};
     for (final type in types) {
+      if (!allowed(type)) continue;
       final indices = [
         for (var i = 0; i < _providers.length; i++)
           if (_providers[i].type == type) i,
@@ -866,13 +875,30 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     }
     final others = [
       for (var i = 0; i < _providers.length; i++)
-        if (!used.contains(i)) i,
+        if (!used.contains(i) && allowed('')) i,
     ];
     if (others.isNotEmpty) {
       rows.add('Other');
       rows.addAll(others);
     }
     return rows;
+  }
+
+  /// The type chip a provider group belongs to.
+  static String _providerFilterValue(String type) {
+    switch (type) {
+      case 'Movies':
+        return 'Movie';
+      case 'TV Shows':
+      case 'Korean Drama':
+        return 'TV';
+      case 'Anime':
+        return 'Anime';
+      case 'Live TV':
+        return 'Live';
+      default:
+        return 'Other';
+    }
   }
 
   void _setProvider(int index) {

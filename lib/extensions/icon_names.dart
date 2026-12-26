@@ -43,6 +43,7 @@ const Map<String, IconData> kBridgedIcons = {
   'search': Icons.search,
   'task_alt': Icons.task_alt,
   'undo': Icons.undo,
+  'video_library_outlined': Icons.video_library_outlined,
   'visibility_off': Icons.visibility_off,
   'warning_amber_rounded': Icons.warning_amber_rounded,
 };
