@@ -1665,75 +1665,24 @@ final RegExp _directMediaUrl = RegExp(
     r'\.(?:mp4|mkv|webm|m3u8|mpd|avi|mov|ts|m4v|flv|wmv|mp3|m4a|aac|ogg|zip|txt)$',
     caseSensitive: false);
 
-/// The NetMirror source: the Netflix / Prime Video / Disney+ catalogs and
-/// streams behind the `soryn` Eclipsia source.
-final List<ESource> _netmirrorSources = <ESource>[
-  for (final source in kESources)
-    if (source.id == 'soryn') source,
-];
-
 /// Every provider this extension ships: the five public video sites, the
-/// Eclipsia family (the same sources under the names the CloudStream app
-/// lists) and LiveSports.
+/// BytArch aggregate (every Eclipsia source behind one entry) and LiveSports.
+///
+/// The Eclipsia family is one entry on purpose: the aggregate already carries
+/// every source, the TMDB home and the NetMirror platform rows, so listing
+/// its variants separately only clutters the selector.
 final List<Provider> kProviders = [
   YouTubeProvider(),
   DailymotionProvider(),
   InternetArchiveProvider(),
   InvidiousProvider(),
   TwitchProvider(),
-  EclipsiaProvider(),
   EclipsiaProvider(
-      id: 'eclipsia_mdb',
-      name: 'EclipsiaMDb',
-      description: 'TMDB catalog with every Eclipsia source',
-      siteUrl: 'https://www.themoviedb.org'),
-  EclipsiaProvider(
-      id: 'eclipsia_kitsu',
-      name: 'EclipsiaKitsu',
-      description: 'Kitsu catalog with every Eclipsia source',
-      siteUrl: 'https://kitsu.app',
-      catalog: const EKitsuCatalog()),
-  EclipsiaProvider(
-      id: 'eclipsia_anilist',
-      name: 'EclipsiaAnilist',
-      description: 'AniList catalog with every Eclipsia source',
-      siteUrl: 'https://anilist.co',
-      catalog: const EAniListCatalog()),
-  EclipsiaProvider(
-    id: 'eclipsia_bdix',
-    name: 'EclipsiaBDIX',
-    description: 'Bangladesh-only sources',
-    sources: <ESource>[
-      for (final source in kESources)
-        if (source.id.startsWith('bdix-')) source,
-    ],
+    name: 'BytArch',
+    description: 'Official BuckMe video provider - movies, TV, anime, '
+        'Korean drama and the streaming platforms, from every BytArch source',
+    siteUrl: 'https://github.com/bytarchlabs',
   ),
-  EclipsiaProvider(
-    id: 'eclipsia_circle',
-    name: 'EclipsiaCircle',
-    sources: <ESource>[
-      for (final source in kESources)
-        if (source.id == 'bdix-cf') source,
-    ],
-  ),
-  EclipsiaProvider(
-      id: 'netflix',
-      name: 'Netflix',
-      description: 'Netflix catalog and streams through NetMirror',
-      siteUrl: 'https://www.netflix.com',
-      sources: _netmirrorSources),
-  EclipsiaProvider(
-      id: 'prime_video',
-      name: 'Prime Video',
-      description: 'Prime Video catalog and streams through NetMirror',
-      siteUrl: 'https://www.primevideo.com',
-      sources: _netmirrorSources),
-  EclipsiaProvider(
-      id: 'disney_hotstar',
-      name: 'Disney+ Hotstar',
-      description: 'Disney+ Hotstar catalog and streams through NetMirror',
-      siteUrl: 'https://www.hotstar.com',
-      sources: _netmirrorSources),
   LivesportsProvider(),
 ];
 
