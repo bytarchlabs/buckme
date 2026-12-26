@@ -85,6 +85,20 @@
       "file_type": "gguf",
       "file_name": "granite-4.0-350m-Q8_0.gguf",
       "url": "https://huggingface.co/ibm-granite/granite-4.0-350m-GGUF/resolve/e9eb7109c8415b16669bb0a2207c151babc4d18a/granite-4.0-350m-Q8_0.gguf"
+    },
+    {
+      "id": "minico_m1_1_q8_gguf",
+      "name": "Minico M1.1 · GGUF Q8_0",
+      "size_mb": 362,
+      "quantization": "Q8_0 (GGUF)",
+      "ram_required_mb": 1200,
+      "space_required_mb": 600,
+      "requirements": "Android arm64, llama.cpp runtime. Q8_0 quantized.",
+      "description": "GGUF via llama.cpp. Minico M1.1 (LFM2) 350M on-device model with reasoning and native tool calling.",
+      "model_type": "general",
+      "file_type": "gguf",
+      "file_name": "Minico-M1.1-Q8_0.gguf",
+      "url": "https://huggingface.co/Mincofficial/Minico-M1.1-GGUF/resolve/a2e8433c49652d45cb54b3217890db33d44064c6/Minico-M1.1-Q8_0.gguf"
     }
   ]
 }

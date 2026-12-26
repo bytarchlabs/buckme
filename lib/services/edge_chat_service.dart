@@ -167,6 +167,20 @@ class EdgeChatService {
           '3ad712542eb9de349dbd28f2739b69c925cdec7d/'
           'LFM3-1.7B-Uncensored-AD-Q4_K_M.gguf',
     ),
+    ChatModelOption(
+      id: 'minico_m1_1_q8_gguf',
+      displayName: 'Minico M1.1 · GGUF Q8_0',
+      description: 'GGUF via llama.cpp. Minico M1.1 (LFM2) 350M on-device '
+          'model with reasoning and native tool calling.',
+      sizeMb: 362,
+      quantization: 'Q8_0 (GGUF)',
+      ramRequiredMb: 1200,
+      spaceRequiredMb: 600,
+      requirements: 'Android arm64, llama.cpp runtime. Q8_0 quantized.',
+      fileName: 'Minico-M1.1-Q8_0.gguf',
+      url: 'https://huggingface.co/Mincofficial/Minico-M1.1-GGUF/resolve/'
+          'a2e8433c49652d45cb54b3217890db33d44064c6/Minico-M1.1-Q8_0.gguf',
+    ),
   ];
 
   List<ChatModelOption> _models = fallbackModels;
