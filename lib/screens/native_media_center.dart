@@ -20,7 +20,9 @@ import 'package:buckme_savings/services/media_settings.dart';
 
 const Color _primary = Color(0xFF3D50FA);
 const Color _grayBg = Color(0xFF2B2C30);
-const Color _blackBg = Color(0xFF111111);
+// Pitch black: every media screen (home, details, search, library, settings)
+// sits on black, only chrome bars and boxes use the gray shades.
+const Color _blackBg = Color(0xFF000000);
 const Color _iconGray = Color(0xFF1C1C20);
 const Color _boxItem = Color(0xFF161616);
 const Color _text = Color(0xFFE9EAEE);
@@ -275,6 +277,12 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   String _savedProviderId = '';
   final Set<String> _providersOff = <String>{};
 
+  // Content-type filters (Movies, Series, Anime, ...), shared by the
+  // provider sheet, the search screen and the home rows.
+  final List<bool> _typesOn = [true, true, true, true, true, true, true];
+
+  String get _typesKey => 'native_media_types_${widget.manifest.id}';
+
   // Library, persisted under the extension's own key.
   final List<Map<String, dynamic>> _favorites = [];
   final Map<String, int> _resume = {};
@@ -455,6 +463,30 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     super.initState();
     _loadLibrary();
     _loadProviders();
+    unawaited(_loadTypes());
+  }
+
+  Future<void> _loadTypes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_typesKey);
+      if (raw == null) return;
+      final list = jsonDecode(raw);
+      if (list is! List || list.length != _typesOn.length) return;
+      if (!mounted) return;
+      setState(() {
+        for (var i = 0; i < _typesOn.length; i++) {
+          _typesOn[i] = list[i] == true;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveTypes() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_typesKey, jsonEncode(_typesOn));
+    } catch (_) {}
   }
 
   void _openTitle(_MediaTitle title, {bool autoPlay = false}) {
@@ -670,6 +702,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
 
   Future<void> _pickProvider() async {
     if (_providers.isEmpty) return;
+    final draftTypes = List<bool>.from(_typesOn);
     final sheetRows = _providerSheetRows();
     await showModalBottomSheet<void>(
       context: context,
@@ -754,13 +787,33 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
                   },
                 ),
               ),
-              const SizedBox(height: 16),
+              Container(
+                height: 60,
+                color: _blackBg,
+                alignment: Alignment.center,
+                child: _MultiChipRow(
+                  labels: _SearchViewState._typeLabels,
+                  selected: draftTypes,
+                  onToggle: (i) =>
+                      setSheetState(() => draftTypes[i] = !draftTypes[i]),
+                ),
+              ),
+              const SizedBox(height: 8),
             ],
           ),
         ),
       ),
       ),
     );
+    if (!mounted) return;
+    if (!_sameFlags(_typesOn, draftTypes)) {
+      setState(() {
+        for (var i = 0; i < draftTypes.length; i++) {
+          _typesOn[i] = draftTypes[i];
+        }
+      });
+      unawaited(_saveTypes());
+    }
     await _saveLibrary();
   }
 
@@ -859,6 +912,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             onDeleteFavorites: _deleteFavorites,
             onSearchTab: () => setState(() => _tab = 1),
             onSettingsTab: () => setState(() => _tab = 4),
+            typesOn: _typesOn,
           ),
           _SearchView(
             key: ValueKey('search-$_searchSeed-${provider.id}'),
@@ -875,6 +929,11 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             providersOn: _providersOn,
             onToggleProvider: _toggleProvider,
             onProvidersChanged: _saveLibrary,
+            typesOn: _typesOn,
+            onToggleType: (i) {
+              setState(() => _typesOn[i] = !_typesOn[i]);
+              unawaited(_saveTypes());
+            },
           ),
           _LibraryView(
             favorites: _favorites,
@@ -945,7 +1004,7 @@ class _BottomNav extends StatelessWidget {
       [Icons.settings_outlined, Icons.settings],
     ];
     return Container(
-      color: _grayBg,
+      color: _blackBg,
       child: SafeArea(
         top: false,
         child: SizedBox(
@@ -2355,6 +2414,7 @@ class _HomeView extends StatefulWidget {
     required this.onDeleteFavorites,
     required this.onSearchTab,
     required this.onSettingsTab,
+    required this.typesOn,
   });
 
   final _ProviderInfo provider;
@@ -2376,6 +2436,7 @@ class _HomeView extends StatefulWidget {
   final void Function(List<Map<String, dynamic>> entries) onDeleteFavorites;
   final VoidCallback onSearchTab;
   final VoidCallback onSettingsTab;
+  final List<bool> typesOn;
 
   @override
   State<_HomeView> createState() => _HomeViewState();
@@ -2455,6 +2516,29 @@ class _HomeViewState extends State<_HomeView> {
     return (seconds / duration).clamp(0.0, 1.0).toDouble();
   }
 
+  bool _typeAllowed(String type) {
+    var index = _SearchViewState._typeValues.indexOf(type);
+    if (index < 0) index = _SearchViewState._typeValues.indexOf('Other');
+    if (index < 0 || index >= widget.typesOn.length) return true;
+    return widget.typesOn[index];
+  }
+
+  List<_MediaTitle> _visible(List<_MediaTitle> items) => [
+        for (final item in items)
+          if (_typeAllowed(item.type)) item,
+      ];
+
+  List<_HomeRow> _visibleRows() {
+    final rows = <_HomeRow>[];
+    for (final row in _rows) {
+      final items = _visible(row.items);
+      if (items.isNotEmpty) {
+        rows.add(_HomeRow(title: row.title, type: row.type, items: items));
+      }
+    }
+    return rows;
+  }
+
   Future<void> _showResumeMenu(
       Map<String, dynamic> entry, Offset globalPosition) async {
     final title = _MediaTitle.fromLibrary(entry);
@@ -2508,18 +2592,18 @@ class _HomeViewState extends State<_HomeView> {
   @override
   Widget build(BuildContext context) {
     if (_busy) {
-      return const ColoredBox(color: _grayBg, child: _LoadingView());
+      return const ColoredBox(color: _blackBg, child: _LoadingView());
     }
     if (_error != null) {
       return ColoredBox(
-        color: _grayBg,
+        color: _blackBg,
         child: _ErrorView(
           message: _error!,
           onRetry: _load,
         ),
       );
     }
-    final heroItems = _items.take(5).toList();
+    final heroItems = _visible(_items).take(5).toList();
     final hero = heroItems.isEmpty ? null : heroItems[_heroIndex];
     final continueWatching = <Map<String, dynamic>>[];
     final seenResume = <String>{};
@@ -2771,7 +2855,7 @@ class _HomeViewState extends State<_HomeView> {
                 for (final e in bookmarkEntries) _libraryPoster(e),
               ]),
             ],
-            for (final row in _rows) ...[
+            for (final row in _visibleRows()) ...[
               _RailHeader(
                 title: row.title,
                 type: row.type,
@@ -2962,6 +3046,8 @@ class _SearchView extends StatefulWidget {
     required this.providersOn,
     required this.onToggleProvider,
     required this.onProvidersChanged,
+    required this.typesOn,
+    required this.onToggleType,
   });
 
   final List<_ProviderInfo> providers;
@@ -2980,6 +3066,10 @@ class _SearchView extends StatefulWidget {
   final void Function(int) onToggleProvider;
   final VoidCallback onProvidersChanged;
 
+  /// The content-type filters, shared with the provider sheet and home.
+  final List<bool> typesOn;
+  final void Function(int) onToggleType;
+
   @override
   State<_SearchView> createState() => _SearchViewState();
 }
@@ -2993,7 +3083,6 @@ class _SearchViewState extends State<_SearchView> {
   String? _error;
   int _requestId = 0;
   bool _grid = false;
-  final List<bool> _typesOn = [true, true, true, true, true, true, true];
   static const List<String> _typeLabels = [
     'Movies',
     'Series',
@@ -3013,8 +3102,6 @@ class _SearchViewState extends State<_SearchView> {
     'Other',
   ];
 
-  String get _typesKey => 'native_media_types_${widget.storageKey}';
-
   String get _historyKey => 'native_media_search_history_${widget.storageKey}';
 
   @override
@@ -3022,7 +3109,6 @@ class _SearchViewState extends State<_SearchView> {
     super.initState();
     _controller.addListener(_onQueryChanged);
     unawaited(_loadHistory());
-    unawaited(_loadTypes());
     if (widget.initialQuery.isNotEmpty) {
       _controller.text = widget.initialQuery;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -3118,31 +3204,8 @@ class _SearchViewState extends State<_SearchView> {
     var index = _typeValues.indexOf(t.type);
     // Anything unknown is "Other", so it can be filtered too.
     if (index < 0) index = _typeValues.indexOf('Other');
-    if (index < 0 || index >= _typesOn.length) return true;
-    return _typesOn[index];
-  }
-
-  Future<void> _loadTypes() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_typesKey);
-      if (raw == null) return;
-      final list = jsonDecode(raw);
-      if (list is! List || list.length != _typeValues.length) return;
-      if (!mounted) return;
-      setState(() {
-        for (var i = 0; i < _typesOn.length; i++) {
-          _typesOn[i] = list[i] == true;
-        }
-      });
-    } catch (_) {}
-  }
-
-  Future<void> _saveTypes() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_typesKey, jsonEncode(_typesOn));
-    } catch (_) {}
+    if (index < 0 || index >= widget.typesOn.length) return true;
+    return widget.typesOn[index];
   }
 
   Future<void> _search(String query) async {
@@ -3204,7 +3267,7 @@ class _SearchViewState extends State<_SearchView> {
 
   Future<void> _filterProviders() async {
     final draftProviders = List<bool>.from(widget.providersOn);
-    final draftTypes = List<bool>.from(_typesOn);
+    final draftTypes = List<bool>.from(widget.typesOn);
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: _boxItem,
@@ -3254,7 +3317,7 @@ class _SearchViewState extends State<_SearchView> {
     );
     if (!mounted) return;
     final providersChanged = !_sameFlags(widget.providersOn, draftProviders);
-    final typesChanged = !_sameFlags(_typesOn, draftTypes);
+    final typesChanged = !_sameFlags(widget.typesOn, draftTypes);
     if (providersChanged) {
       for (var i = 0; i < draftProviders.length; i++) {
         if (i < widget.providersOn.length &&
@@ -3265,12 +3328,9 @@ class _SearchViewState extends State<_SearchView> {
       widget.onProvidersChanged();
     }
     if (typesChanged) {
-      setState(() {
-        for (var i = 0; i < draftTypes.length; i++) {
-          _typesOn[i] = draftTypes[i];
-        }
-      });
-      unawaited(_saveTypes());
+      for (var i = 0; i < draftTypes.length; i++) {
+        if (draftTypes[i] != widget.typesOn[i]) widget.onToggleType(i);
+      }
     }
     if (providersChanged || typesChanged) _rerun();
   }
@@ -3299,7 +3359,7 @@ class _SearchViewState extends State<_SearchView> {
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: _grayBg,
+      color: _blackBg,
       child: Column(
         children: [
           Row(
@@ -3332,9 +3392,9 @@ class _SearchViewState extends State<_SearchView> {
           ),
           _MultiChipRow(
             labels: _typeLabels,
-            selected: _typesOn,
+            selected: widget.typesOn,
             onToggle: (i) {
-              setState(() => _typesOn[i] = !_typesOn[i]);
+              widget.onToggleType(i);
               _rerun();
             },
           ),
@@ -3615,7 +3675,7 @@ class _LibraryViewState extends State<_LibraryView>
     return Stack(
       children: [
         ColoredBox(
-          color: _grayBg,
+          color: _blackBg,
           child: Column(
             children: [
               Row(
@@ -3650,7 +3710,7 @@ class _LibraryViewState extends State<_LibraryView>
               ),
               Container(
                 height: 40,
-                color: _grayBg,
+                color: _blackBg,
                 child: TabBar(
                   controller: _tabs,
                   isScrollable: true,
@@ -3747,7 +3807,7 @@ class _DownloadsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: _grayBg,
+      color: _blackBg,
       child: Column(
         children: [
           Container(
@@ -3781,7 +3841,7 @@ class _DownloadsView extends StatelessWidget {
           ),
           Container(
             height: 50,
-            color: _grayBg,
+            color: _blackBg,
             child: const Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
@@ -3951,7 +4011,7 @@ class _SettingsViewState extends State<_SettingsView> {
     final provider = widget.provider;
     final manifest = widget.manifest;
     return ColoredBox(
-      color: _grayBg,
+      color: _blackBg,
       child: ListView(
         children: [
           Padding(
@@ -4378,7 +4438,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
       body: Column(
         children: [
           Container(
-            color: _grayBg,
+            color: _blackBg,
             child: SafeArea(
               bottom: false,
               child: SizedBox(

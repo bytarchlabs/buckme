@@ -1270,6 +1270,32 @@ class EclipsiaProvider extends Provider {
     'Anime': {'Anime'},
   };
 
+  /// Languages treated as Indian content, kept off the home screen.
+  static const Set<String> _indianLanguages = {
+    'hi', 'ta', 'te', 'ml', 'kn', 'bn', 'mr', 'gu', 'pa', 'or', 'as',
+    'sa', 'kok', 'mai', 'sat', 'ks',
+  };
+
+  static bool _isIndianTitle(ETmdbTitle title) =>
+      _indianLanguages.contains(title.language.toLowerCase());
+
+  static bool _isIndianRow(String name) {
+    final lower = name.toLowerCase();
+    return const <String>[
+      'indian',
+      'india',
+      'bollywood',
+      'hindi',
+      'tamil',
+      'telugu',
+      'malayalam',
+      'kannada',
+      'marathi',
+      'punjabi',
+      'bengali',
+    ].any(lower.contains);
+  }
+
   /// A short cache of each entry's home, keyed by its type: switching back to
   /// an entry does not refetch TMDB, NetMirror and the anime catalogs.
   static final Map<String, List<MediaRow>> _homeCache =
@@ -1472,7 +1498,9 @@ class EclipsiaProvider extends Provider {
         for (final hit in hits.take(20))
           () async {
             final found = await _mapToTmdb(es(hit['title']), eInt(hit['year']));
-            return found == null ? null : _titleOf(found, type: 'Anime');
+            return found == null || _isIndianTitle(found)
+                ? null
+                : _titleOf(found, type: 'Anime');
           }(),
       ]);
       // Several catalog entries (seasons, movies, spin-offs) map to the same
@@ -1505,6 +1533,7 @@ class EclipsiaProvider extends Provider {
     final selected = <SorynRow>[];
     for (final row in home) {
       if (row.items.isEmpty) continue;
+      if (_isIndianRow(row.title)) continue;
       if (!existing.add(row.title.toLowerCase())) continue;
       selected.add(row);
     }
@@ -1595,9 +1624,8 @@ class EclipsiaProvider extends Provider {
       final items = <MediaTitle>[];
       for (final raw in eList(data['results'])) {
         final found = ETmdbTitle.fromItem(raw);
-        if (found != null) {
-          items.add(_titleOf(found, type: type == 'Anime' ? 'Anime' : null));
-        }
+        if (found == null || _isIndianTitle(found)) continue;
+        items.add(_titleOf(found, type: type == 'Anime' ? 'Anime' : null));
       }
       if (items.isNotEmpty) {
         rows.add(MediaRow(title: title, type: type, items: items));
@@ -1900,10 +1928,10 @@ final RegExp _directMediaUrl = RegExp(
     caseSensitive: false);
 
 /// Every provider this extension ships: the five public video sites, the
-/// BytArch aggregate split by type (each entry reads its own shelves and
+/// NewGen aggregate split by type (each entry reads its own shelves and
 /// search hits, all sharing the same Eclipsia sources) and LiveSports.
 ///
-/// BytArch is split like Eclipsia's own extension registers a provider per
+/// NewGen is split like Eclipsia's own extension registers a provider per
 /// catalog: the provider sheet lists Movies, TV Shows, Anime, Korean Drama and
 /// Streaming platforms separately instead of one bundled entry.
 final List<Provider> kProviders = [
@@ -1914,35 +1942,35 @@ final List<Provider> kProviders = [
   TwitchProvider(),
   EclipsiaProvider(
     id: 'eclipsia_movies',
-    name: 'BytArch Movies',
+    name: 'NewGen Movies',
     mediaType: 'Movie',
-    description: 'Movies from every BytArch source',
+    description: 'Movies from every NewGen source',
     siteUrl: 'https://github.com/bytarchlabs',
   ),
   EclipsiaProvider(
     id: 'eclipsia_tv',
-    name: 'BytArch TV Shows',
+    name: 'NewGen TV Shows',
     mediaType: 'TV',
-    description: 'TV shows from every BytArch source',
+    description: 'TV shows from every NewGen source',
     siteUrl: 'https://github.com/bytarchlabs',
   ),
   EclipsiaProvider(
     id: 'eclipsia_anime',
-    name: 'BytArch Anime',
+    name: 'NewGen Anime',
     mediaType: 'Anime',
-    description: 'Anime from the BytArch sources, Kitsu and AniList',
+    description: 'Anime from the NewGen sources, Kitsu and AniList',
     siteUrl: 'https://github.com/bytarchlabs',
   ),
   EclipsiaProvider(
     id: 'eclipsia_kdrama',
-    name: 'BytArch Korean Drama',
+    name: 'NewGen Korean Drama',
     category: 'Korean Drama',
-    description: 'Korean drama from the BytArch sources',
+    description: 'Korean drama from the NewGen sources',
     siteUrl: 'https://github.com/bytarchlabs',
   ),
   EclipsiaProvider(
     id: 'eclipsia_streaming',
-    name: 'BytArch Streaming',
+    name: 'NewGen Streaming',
     category: 'Streaming',
     description: 'Netflix, Disney+ Hotstar and the other streaming platforms',
     siteUrl: 'https://github.com/bytarchlabs',
