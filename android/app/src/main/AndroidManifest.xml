@@ -83,6 +83,13 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+        <!-- HLS media downloads: segments are fetched and merged by a
+             foreground service (the system DownloadManager cannot save a
+             playlist). -->
+        <service
+            android:name=".HlsDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

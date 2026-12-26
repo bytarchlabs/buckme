@@ -3848,6 +3848,9 @@ class _DownloadsViewState extends State<_DownloadsView> {
     if (item.state == 'paused') return 'Paused';
     if (item.total > 0) {
       final percent = (item.progress * 100).round();
+      if (item.playlist) {
+        return '$percent% · ${item.received}/${item.total} segments';
+      }
       return '$percent% · ${_size(item.received)} / ${_size(item.total)}';
     }
     return item.state == 'running' ? 'Downloading…' : 'Queued';
@@ -3888,8 +3891,7 @@ class _DownloadsViewState extends State<_DownloadsView> {
                           Text(
                             items.isEmpty
                                 ? 'No downloads'
-                                : '${items.length} items · '
-                                    '${_size([for (final i in items) if (i.isDone) i.total].fold<int>(0, (a, b) => a + b))}',
+                                : '${items.length} items',
                             style: const TextStyle(
                                 color: _grayText, fontSize: 12),
                           ),
@@ -4607,7 +4609,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
       for (final raw in sources) {
         if (raw is! Map) continue;
         final source = PlayerSource.fromMap(Map<String, dynamic>.from(raw));
-        if (source.url.isEmpty || MediaDownloads.isPlaylist(source.url)) continue;
+        if (source.url.isEmpty) continue;
         unawaited(enqueue(source));
         return;
       }
@@ -4617,17 +4619,14 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
       if (!enqueued) {
         final link = PlayerLink.fromMap(res);
         for (final source in link.sources) {
-          if (source.url.isEmpty || MediaDownloads.isPlaylist(source.url)) {
-            continue;
-          }
+          if (source.url.isEmpty) continue;
           await enqueue(source);
           break;
         }
       }
       if (!enqueued) {
         messenger?.showSnackBar(const SnackBar(
-            content: Text(
-                'No downloadable source: only HLS/DASH playlists were found')));
+            content: Text('No downloadable source was found')));
       }
     } catch (e) {
       if (!enqueued) {

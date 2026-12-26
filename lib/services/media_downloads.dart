@@ -32,6 +32,8 @@ class MediaDownload {
     this.received = 0,
     this.total = 0,
     this.createdAt = 0,
+    this.playlist = false,
+    this.localPath = '',
   });
 
   final String id;
@@ -45,9 +47,17 @@ class MediaDownload {
   final Map<String, String> headers;
   int downloadId;
   String state;
+
+  /// For HLS downloads: segments done / segments total (bytes otherwise).
   int received;
   int total;
   final int createdAt;
+
+  /// True when this is an HLS download handled by the foreground service.
+  final bool playlist;
+
+  /// The merged file path, reported by the HLS service when done.
+  String localPath;
 
   bool get isDone => state == 'success';
 
@@ -71,6 +81,8 @@ class MediaDownload {
         'received': received,
         'total': total,
         'createdAt': createdAt,
+        'playlist': playlist,
+        'localPath': localPath,
       };
 
   factory MediaDownload.fromJson(Map<String, dynamic> m) {
@@ -96,6 +108,8 @@ class MediaDownload {
       received: (m['received'] as num?)?.toInt() ?? 0,
       total: (m['total'] as num?)?.toInt() ?? 0,
       createdAt: (m['createdAt'] as num?)?.toInt() ?? 0,
+      playlist: m['playlist'] == true,
+      localPath: (m['localPath'] ?? '').toString(),
     );
   }
 }
@@ -116,8 +130,8 @@ class MediaDownloads extends ChangeNotifier {
 
   bool get hasActive => _items.any((item) => item.isActive);
 
-  /// True for HLS/DASH playlists: DownloadManager saves the playlist text,
-  /// not the video, so they cannot be downloaded this way.
+  /// True for HLS/DASH playlists. HLS is downloaded segment by segment by the
+  /// foreground service; DASH is not downloadable yet.
   static bool isPlaylist(String url) {
     final path = url.toLowerCase().split('?').first;
     return path.endsWith('.m3u8') ||
@@ -142,7 +156,10 @@ class MediaDownloads extends ChangeNotifier {
         .replaceAll(RegExp(r'\s+'), '_');
     final stamp = DateTime.now().millisecondsSinceEpoch;
     final short = base.length > 60 ? base.substring(0, 60) : base;
-    return '${short.isEmpty ? 'media' : short}_$stamp.$ext';
+    final stem = short.isEmpty ? 'media' : short;
+    // An HLS file's extension is decided by the service (.ts or .mp4).
+    if (isPlaylist(url)) return '${stem}_$stamp';
+    return '${stem}_$stamp.$ext';
   }
 
   Future<void> load() async {
@@ -187,7 +204,7 @@ class MediaDownloads extends ChangeNotifier {
     String posterUrl = '',
   }) async {
     await load();
-    if (isPlaylist(url) || url.isEmpty) return null;
+    if (url.isEmpty) return null;
     final existing = _items.where(
         (item) => item.titleUrl == titleUrl && item.entryName == entryName && item.isActive);
     if (existing.isNotEmpty) return null;
@@ -202,6 +219,7 @@ class MediaDownloads extends ChangeNotifier {
       posterUrl: posterUrl,
       headers: headers,
       createdAt: DateTime.now().millisecondsSinceEpoch,
+      playlist: isPlaylist(url),
     );
     _items.insert(0, item);
     notifyListeners();
@@ -211,18 +229,30 @@ class MediaDownloads extends ChangeNotifier {
   }
 
   Future<void> _start(MediaDownload item) async {
-    final id = await BackgroundDownloader.instance.enqueue(
-      url: item.url,
-      fileName: item.fileName,
-      title: 'BuckMe: ${item.titleName}',
-      folder: folder,
-      headers: item.headers,
-    );
-    if (id == null) {
-      item.state = 'failed';
+    if (item.playlist) {
+      final id = await BackgroundDownloader.instance.enqueueHls(
+        id: item.id,
+        url: item.url,
+        fileName: item.fileName,
+        title: 'BuckMe: ${item.titleName}',
+        folder: folder,
+        headers: item.headers,
+      );
+      item.state = id == null ? 'failed' : 'queued';
     } else {
-      item.downloadId = id;
-      item.state = 'queued';
+      final id = await BackgroundDownloader.instance.enqueue(
+        url: item.url,
+        fileName: item.fileName,
+        title: 'BuckMe: ${item.titleName}',
+        folder: folder,
+        headers: item.headers,
+      );
+      if (id == null) {
+        item.state = 'failed';
+      } else {
+        item.downloadId = id;
+        item.state = 'queued';
+      }
     }
     _ensurePoll();
     notifyListeners();
@@ -243,16 +273,34 @@ class MediaDownloads extends ChangeNotifier {
   Future<void> refresh() async {
     var changed = false;
     for (final item in _items) {
-      if (!item.isActive || item.downloadId == 0) continue;
+      if (!item.isActive) continue;
       try {
-        final status =
-            await BackgroundDownloader.instance.status(item.downloadId);
-        if (item.state != status.state ||
-            item.received != status.received ||
-            item.total != status.total) {
-          item.state = status.state;
-          item.received = status.received;
-          item.total = status.total;
+        int received;
+        int total;
+        String state;
+        if (item.playlist) {
+          final status =
+              await BackgroundDownloader.instance.hlsStatus(item.id);
+          state = status.state == 'cancelled' ? 'failed' : status.state;
+          received = status.received;
+          total = status.total;
+          if (status.path != null && status.path!.isNotEmpty) {
+            item.localPath = status.path!;
+          }
+        } else {
+          if (item.downloadId == 0) continue;
+          final status =
+              await BackgroundDownloader.instance.status(item.downloadId);
+          state = status.state;
+          received = status.received;
+          total = status.total;
+        }
+        if (item.state != state ||
+            item.received != received ||
+            item.total != total) {
+          item.state = state;
+          item.received = received;
+          item.total = total;
           changed = true;
         }
       } catch (_) {}
@@ -266,6 +314,9 @@ class MediaDownloads extends ChangeNotifier {
 
   /// The local file path of a finished download, or null.
   Future<String?> pathFor(MediaDownload item) async {
+    if (item.playlist) {
+      return item.localPath.isEmpty ? null : item.localPath;
+    }
     if (item.downloadId == 0) return null;
     try {
       return await BackgroundDownloader.instance
@@ -280,11 +331,17 @@ class MediaDownloads extends ChangeNotifier {
     _items.remove(item);
     notifyListeners();
     await _save();
-    await BackgroundDownloader.instance.delete(
-      id: item.downloadId == 0 ? null : item.downloadId,
-      fileName: item.fileName,
-      folder: folder,
-    );
+    if (item.playlist) {
+      await BackgroundDownloader.instance.hlsDelete(
+          id: item.id,
+          path: item.localPath.isEmpty ? null : item.localPath);
+    } else {
+      await BackgroundDownloader.instance.delete(
+        id: item.downloadId == 0 ? null : item.downloadId,
+        fileName: item.fileName,
+        folder: folder,
+      );
+    }
     _ensurePoll();
   }
 

@@ -158,6 +158,68 @@ class MainActivity : FlutterActivity() {
                     }
                 }
 
+                "enqueueHls" -> {
+                    val id = call.argument<String>("id")
+                    val url = call.argument<String>("url")
+                    val fileName = call.argument<String>("fileName")
+                    val folder = call.argument<String>("folder") ?: "media"
+                    val title = call.argument<String>("title") ?: "BuckMe download"
+                    if (id.isNullOrEmpty() || url.isNullOrEmpty() || fileName.isNullOrEmpty()) {
+                        result.error("BAD_ARGS", "id, url and fileName are required", null)
+                        return@setMethodCallHandler
+                    }
+                    val headers = HashMap<String, String>()
+                    ((call.arguments as? Map<*, *>)?.get("headers") as? Map<*, *>)
+                        ?.forEach { key, value ->
+                            headers[key.toString()] = value.toString()
+                        }
+                    try {
+                        val intent = Intent(this, HlsDownloadService::class.java).apply {
+                            putExtra(HlsDownloadService.EXTRA_ID, id)
+                            putExtra(HlsDownloadService.EXTRA_URL, url)
+                            putExtra(HlsDownloadService.EXTRA_FILE_NAME, fileName)
+                            putExtra(HlsDownloadService.EXTRA_FOLDER, folder)
+                            putExtra(HlsDownloadService.EXTRA_TITLE, title)
+                            putExtra(HlsDownloadService.EXTRA_HEADERS, headers)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                        result.success(id)
+                    } catch (e: Exception) {
+                        result.error("ENQUEUE_FAILED", e.message, null)
+                    }
+                }
+
+                "hlsStatus" -> {
+                    val id = call.argument<String>("id") ?: ""
+                    val task = HlsDownloadService.tasks[id]
+                    result.success(
+                        mapOf(
+                            "state" to (task?.state ?: "missing"),
+                            "received" to (task?.received ?: 0),
+                            "total" to (task?.total ?: 0),
+                            "path" to task?.path,
+                            "error" to task?.error
+                        )
+                    )
+                }
+
+                "hlsDelete" -> {
+                    val id = call.argument<String>("id") ?: ""
+                    val path = call.argument<String>("path")
+                    HlsDownloadService.tasks[id]?.cancelled = true
+                    if (!path.isNullOrEmpty()) {
+                        try {
+                            File(path).delete()
+                        } catch (_: Exception) {
+                        }
+                    }
+                    result.success(true)
+                }
+
                 "cancel" -> {
                     val id = (call.argument<Number>("id"))?.toLong()
                     if (id != null) {

@@ -1596,12 +1596,6 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
           const SnackBar(content: Text('Nothing to download yet')));
       return;
     }
-    if (MediaDownloads.isPlaylist(source.url)) {
-      messenger?.showSnackBar(const SnackBar(
-          content: Text(
-              'This source is an HLS/DASH playlist and cannot be downloaded yet')));
-      return;
-    }
     final item = await MediaDownloads.instance.add(
       titleName: widget.title,
       titleUrl: widget.title,
