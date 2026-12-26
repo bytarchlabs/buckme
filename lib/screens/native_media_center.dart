@@ -4352,6 +4352,9 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
   /// watched progress from the watch history.
   List<Widget> _episodesSection(_TitleDetails details) {
     if (details.entries.isEmpty) return const [];
+    // A movie has just the "Play Movie" button above; CloudStream only lists
+    // episodes for shows (or multi-entry results).
+    if (details.type != 'TV' && details.entries.length <= 1) return const [];
     final groups = details.seasons;
     final open = _openSeason.clamp(0, groups.length - 1).toInt();
     final group = groups[open];
