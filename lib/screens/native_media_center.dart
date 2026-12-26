@@ -598,6 +598,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       _resume.remove(url);
       _resumeDuration.remove(url);
       _resumeTitles.remove(url);
+      if (finished) _resumeEntry.remove(url);
       if (finished || seconds <= 5) return;
       // Re-inserted so the map order is "most recently played last".
       _resume[url] = seconds;
@@ -641,6 +642,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         _status.remove(url);
         _resume.remove(url);
         _resumeDuration.remove(url);
+        _resumeEntry.remove(url);
       }
     });
     _saveLibrary();
