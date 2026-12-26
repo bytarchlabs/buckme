@@ -782,10 +782,13 @@ class ExtensionRuntime {
       // isolate so browsing and the player stay smooth. Host calls are
       // proxied back to this isolate, where the plugins live. Falls back to
       // running inline when the interpreter cannot run off the UI isolate.
+      debugPrint('media call ${manifest.id}: ${requestJson.length > 120 ? requestJson.substring(0, 120) : requestJson}');
       if (await _supportsIsolatedMedia()) {
         try {
-          return await _runMediaInIsolate(
+          final result = await _runMediaInIsolate(
               prepared, manifest.entrypoint, requestJson);
+          debugPrint('media isolate result: ${result.length} chars');
+          return result;
         } catch (e) {
           // Any isolate failure retries inline: the call must still work,
           // even if it means the old (blocking) path.

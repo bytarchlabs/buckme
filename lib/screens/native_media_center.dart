@@ -434,6 +434,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       final res = await _call({'op': 'providers'});
       final list = _mapList(res['providers']);
       if (list.isEmpty) {
+        debugPrint('providers empty: $res');
         final rawError = res['error']?.toString() ?? '';
         final detail = rawError.isEmpty
             ? ''
