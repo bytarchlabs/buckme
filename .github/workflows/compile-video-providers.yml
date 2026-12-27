@@ -1,0 +1,71 @@
+name: Compile Video Providers Extension
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - 'examples/video_providers_extension/**'
+      - 'lib/extensions/ast_bundle_codec.dart'
+      - 'lib/extensions/bundle_paths.dart'
+      - 'lib/extensions/bundle_prepare.dart'
+      - 'lib/extensions/host_api_wrapper.dart'
+      - 'lib/extensions/icon_names_data.dart'
+      - 'lib/extensions/manifest.dart'
+      - 'tool/extension_cli.dart'
+      - 'pubspec.yaml'
+      - 'pubspec.lock'
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Compile Video Providers
+        run: >-
+          dart run tool/extension_cli.dart compile
+          examples/video_providers_extension
+          --out build/compiled-extensions
+
+      - name: Verify compiled release
+        shell: bash
+        run: |
+          set -euo pipefail
+          release_dir='build/compiled-extensions/com.example.video_providers@1.30.14-ast'
+          test -f "$release_dir/manifest.json"
+          test -f "$release_dir/bundle.ast"
+          test "$(find "$release_dir" -maxdepth 1 -type f | wc -l)" -eq 2
+          test -z "$(find "$release_dir" -type f -name '*.dart' -print -quit)"
+          python3 - "$release_dir/manifest.json" <<'PY'
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding='utf-8') as source:
+              manifest = json.load(source)
+
+          assert manifest['id'] == 'com.example.video_providers'
+          assert manifest['version'] == '1.30.14'
+          assert manifest['runtime'] == 'ast'
+          PY
+
+      - name: Upload compiled release
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-providers-ast-release
+          path: build/compiled-extensions/com.example.video_providers@1.30.14-ast
+          if-no-files-found: error
+          retention-days: 7

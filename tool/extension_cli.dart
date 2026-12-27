@@ -285,7 +285,22 @@ Future<void> _compile(List<String> args) async {
     stderr.writeln('AST compilation failed: $e');
     exit(1);
   }
-  final astBytes = gzip.encode(bundle.toBytes());
+  // AstBundle.toBytes already produces gzip-compressed JSON. A second gzip
+  // layer would leave the runtime with compressed bytes after decoding once.
+  final astBytes = bundle.toBytes();
+  try {
+    final decoded = AstBundle.fromBytes(astBytes);
+    if (decoded.entryPointUri != bundle.entryPointUri ||
+        decoded.modules.length != bundle.modules.length) {
+      throw StateError('The serialized bundle did not round-trip');
+    }
+    if (decoded.sources?.isNotEmpty ?? false) {
+      throw StateError('The serialized bundle contains Dart source');
+    }
+  } catch (e) {
+    stderr.writeln('AST serialization failed: $e');
+    exit(1);
+  }
   if (astBytes.length > 32 * 1024 * 1024) {
     stderr.writeln('Compiled bundle too large: ${astBytes.length} bytes');
     exit(1);
