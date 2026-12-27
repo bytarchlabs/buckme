@@ -823,7 +823,8 @@ Widget build(BuildContext context) {
           ['https://player.test/e/1']);
       expect(() => api.htmlSelect('missing', 'a'), throwsArgumentError);
       expect(() => api.htmlSelect(doc, ''), throwsArgumentError);
-      expect(() => api.htmlParse('x' * 500001), throwsArgumentError);
+      // Large pages are allowed: a drama site's listing is ~800k chars.
+      expect(api.htmlParse('x' * 500001), isNotNull);
       api.htmlClear();
       expect(() => api.htmlText(link), throwsArgumentError);
     });
