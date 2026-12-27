@@ -1,11 +1,12 @@
 // Automatic extension updates.
 //
 // While the app is open the registry index is polled continuously (every
-// 30 seconds, with conditional GETs so an unchanged index costs a 304), and
-// the moment it changes the full listing is fetched and the newest release of
-// every installed extension is installed. A slower full check stays as a
-// fallback for repos without an index. In the background WorkManager runs
-// the same check on its own schedule, since Android caps background work.
+// 30 seconds, each url stamped with ?v=<timestamp> so no CDN cache can serve
+// an old index), and the moment its version fingerprint changes the full
+// listing is fetched and the newest release of every installed extension is
+// installed. A slower full check stays as a fallback for repos without an
+// index. In the background WorkManager runs the same check on its own
+// schedule, since Android caps background work.
 //
 // Failures are silent: a marketplace check that cannot run right now must
 // never disturb the user, and the next check picks it up.
@@ -42,8 +43,7 @@ class ExtensionUpdateService with WidgetsBindingObserver {
   bool _polling = false;
   bool _observing = false;
 
-  /// The last ETag and version fingerprint per repo index.
-  final Map<String, String> _etags = <String, String>{};
+  /// The last version fingerprint per repo index.
   final Map<String, String> _fingerprints = <String, String>{};
 
   /// Called once at app start. Checks immediately when the last check is
@@ -103,28 +103,28 @@ class ExtensionUpdateService with WidgetsBindingObserver {
     }
   }
 
-  /// Polls every registry index with a conditional GET. When one changed
-  /// (a new release was published) the full check runs immediately.
+  /// Polls every registry index. The url carries a `?v=<timestamp>` so the
+  /// CDN cache in front of raw.githubusercontent never answers with an old
+  /// copy: every poll sees the published index as it is now. When the
+  /// version fingerprint changed (a new release was published) the full
+  /// check runs immediately.
   Future<void> pollNow() async {
     if (_polling || _checking) return;
     _polling = true;
     try {
       final repos = await ExtensionRegistry.instance.repos();
+      final stamp = DateTime.now().millisecondsSinceEpoch;
       var changed = false;
       final client = http.Client();
       try {
         for (final repo in repos) {
           final url = Uri.parse(
-              'https://raw.githubusercontent.com/$repo/main/index.json');
-          final etag = _etags[repo];
+              'https://raw.githubusercontent.com/$repo/main/index.json?v=$stamp');
           final response = await client.get(url, headers: <String, String>{
             'Accept': 'application/json',
-            if (etag != null) 'If-None-Match': etag,
+            'Cache-Control': 'no-cache',
           }).timeout(const Duration(seconds: 10));
-          if (response.statusCode == 304) continue;
           if (response.statusCode != 200) continue;
-          final newEtag = response.headers['etag'];
-          if (newEtag != null && newEtag.isNotEmpty) _etags[repo] = newEtag;
           final fingerprint = _fingerprint(response.body);
           final previous = _fingerprints[repo];
           _fingerprints[repo] = fingerprint;
