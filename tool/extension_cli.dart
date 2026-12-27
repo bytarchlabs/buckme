@@ -345,7 +345,6 @@ Future<AstBundle> _compileWithWrapper(
         'package:flutter/material.dart',
         'package:ext_api/ext_api.dart',
       },
-      onWarning: (message) => stderr.writeln('warning: $message'),
     );
     final entry = File(
       '${temp.path}/${manifest.entrypoint.replaceAll('/', Platform.pathSeparator)}',

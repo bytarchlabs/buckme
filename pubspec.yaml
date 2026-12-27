@@ -4,15 +4,16 @@ publish_to: "none"
 version: 1.0.4+6
 
 environment:
-  sdk: ">=3.14.0 <4.0.0"
+  sdk: ">=3.13.0 <4.0.0"
 
 dependencies:
   flutter:
     sdk: flutter
   # Host-side tooling for compiling extensions to precompiled AST bundles
   # (tool/extension_cli.dart compile). Pure Dart, never imported by the app.
-  # 0.2.21 is the first line with the AstBundler onWarning hook.
-  tom_ast_generator: ^0.2.21
+  # 0.2.17 is the newest line whose SDK constraint (>=3.10.4) matches the
+  # CI Flutter (3.47.9 ships Dart 3.13). 0.2.20+ needs Dart 3.14.
+  tom_ast_generator: 0.2.17
   llamadart: ^0.33.0
   flutter_peer: ^0.0.3
   image: ^4.11.1
