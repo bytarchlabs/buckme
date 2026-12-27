@@ -18,8 +18,6 @@ const String kHostApiStubMarker = 'Host API for BuckMe extensions';
 /// The bridged library URI holding the single native host-API dispatcher.
 const String kHostDispatcherLibrary = 'package:buckme_host/host.dart';
 
-const String _hostDispatcherPackage = 'buckme_host';
-
 /// Generates the Dart source that implements the documented host API for
 /// [extensionId]. Each function forwards to the native `buckmeHostCall`
 /// dispatcher with the extension id embedded, so the dispatcher can find the

@@ -18,7 +18,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:buckme_savings/extensions/ast_bundle_codec.dart'
     show kAstBundleSourceKey;
-import 'package:buckme_savings/extensions/bundle_paths.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 
 /// One extension release found in a registry repo.
