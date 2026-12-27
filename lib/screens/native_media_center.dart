@@ -1014,6 +1014,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             status: _status,
             resume: _resume,
             resumeDuration: _resumeDuration,
+            resumeTitles: _resumeTitles,
             showBack: widget.showBack,
             onBack: () => Navigator.maybePop(context),
             onOpenTitle: (t) => _openTitle(t),
@@ -3737,6 +3738,7 @@ class _LibraryView extends StatefulWidget {
     required this.status,
     required this.resume,
     required this.resumeDuration,
+    required this.resumeTitles,
     required this.showBack,
     required this.onBack,
     required this.onOpenTitle,
@@ -3747,6 +3749,9 @@ class _LibraryView extends StatefulWidget {
   final Map<String, String> status;
   final Map<String, int> resume;
   final Map<String, int> resumeDuration;
+
+  /// What is known about each title that has watch progress, keyed by url.
+  final Map<String, Map<String, dynamic>> resumeTitles;
   final bool showBack;
   final VoidCallback onBack;
   final void Function(_MediaTitle) onOpenTitle;
@@ -3775,7 +3780,7 @@ class _LibraryViewState extends State<_LibraryView>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: _watchTypes.length + 1, vsync: this);
+    _tabs = TabController(length: _watchTypes.length + 2, vsync: this);
     _tabs.addListener(() {
       if (mounted) setState(() {});
     });
@@ -3875,6 +3880,7 @@ class _LibraryViewState extends State<_LibraryView>
                   child: TabBarView(
                     controller: _tabs,
                     children: [
+                      _continuePage(),
                       for (final status in _watchTypes) _page(status),
                       _page(''),
                     ],
@@ -3900,7 +3906,11 @@ class _LibraryViewState extends State<_LibraryView>
                       const EdgeInsets.symmetric(vertical: 5, horizontal: 2),
                   dividerColor: Colors.transparent,
                   tabs: [
-                    for (final label in [..._watchTypes, 'Favorites'])
+                    for (final label in [
+                      'Continue',
+                      ..._watchTypes,
+                      'Favorites'
+                    ])
                       Tab(text: label),
                   ],
                 ),
@@ -3945,6 +3955,34 @@ class _LibraryViewState extends State<_LibraryView>
         ),
       );
     }
+    return _titleGrid(entries);
+  }
+
+  /// Continue watching: everything with watch progress, most recent first,
+  /// whether or not it is in the favorites.
+  Widget _continuePage() {
+    final query = _controller.text.trim().toLowerCase();
+    final entries = <Map<String, dynamic>>[];
+    for (final url in widget.resumeTitles.keys.toList().reversed) {
+      final info = widget.resumeTitles[url];
+      if (info == null || (widget.resume[url] ?? 0) <= 0) continue;
+      final name = (info['name'] ?? '').toString();
+      if (query.isNotEmpty && !name.toLowerCase().contains(query)) continue;
+      entries.add(<String, dynamic>{...info, 'url': url});
+    }
+    _sortEntries(entries);
+    if (entries.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.all(30),
+          child: Text('Nothing to continue yet', style: _mutedStyle),
+        ),
+      );
+    }
+    return _titleGrid(entries);
+  }
+
+  Widget _titleGrid(List<Map<String, dynamic>> entries) {
     return GridView.builder(
       padding: const EdgeInsets.fromLTRB(6, 6, 6, 70),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
