@@ -334,6 +334,10 @@ class AniKotoProvider extends Provider {
       if (enc.isNotEmpty) file = await _decryptStream(enc);
     }
     if (file.isEmpty) return null;
+    final headers = <String, String>{
+      'User-Agent': _embedUa,
+      'Referer': '$base/',
+    };
     final subtitles = <Map<String, dynamic>>[];
     final tracks = data['tracks'];
     if (tracks is List) {
@@ -343,16 +347,14 @@ class AniKotoProvider extends Provider {
         if (kind != 'captions' && kind != 'subtitles') continue;
         final subUrl = eTrim(map['file']);
         if (subUrl.isEmpty) continue;
+        // The subtitle CDN rejects requests without the embed referer.
         subtitles.add(<String, dynamic>{
           'url': subUrl,
           'label': eTrim(map['label']),
+          'headers': headers,
         });
       }
     }
-    final headers = <String, String>{
-      'User-Agent': _embedUa,
-      'Referer': '$base/',
-    };
     return StreamLinks(
       videoUrl: file,
       headers: headers,

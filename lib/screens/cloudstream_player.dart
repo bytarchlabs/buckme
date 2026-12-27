@@ -1229,6 +1229,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     if (index <= 0 || index > _subtitles.length) return;
     final request = ++_subtitleRequest;
     final sub = _subtitles[index - 1];
+    final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       String text;
       if (sub.url.startsWith('file://') || sub.url.startsWith('/')) {
@@ -1237,9 +1238,19 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
             : sub.url;
         text = utf8.decode(await File(path).readAsBytes(), allowMalformed: true);
       } else {
-        final res = await http.get(Uri.parse(sub.url), headers: sub.headers);
+        // Subtitle CDNs often sit behind the same checks as the video: send
+        // the current source's headers (Referer, User-Agent, cookies) as a
+        // fallback, with the subtitle's own headers winning.
+        final sourceHeaders = _sourceIndex >= 0 && _sourceIndex < _sources.length
+            ? _sources[_sourceIndex].headers
+            : const <String, String>{};
+        final headers = <String, String>{...sourceHeaders, ...sub.headers};
+        final res = await http.get(Uri.parse(sub.url), headers: headers);
         if (!mounted || request != _subtitleRequest) return;
         if (res.statusCode != 200 || res.bodyBytes.length > 4 * 1024 * 1024) {
+          messenger?.showSnackBar(SnackBar(
+              content: Text(
+                  'Subtitle failed to load (HTTP ${res.statusCode})')));
           return;
         }
         text = utf8.decode(res.bodyBytes, allowMalformed: true);
@@ -1251,7 +1262,15 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         _cues = cues;
         _currentSubtitle = _subtitleAt(pos);
       });
-    } catch (_) {}
+      if (cues.isEmpty) {
+        messenger?.showSnackBar(
+            const SnackBar(content: Text('Subtitle has no readable cues')));
+      }
+    } catch (e) {
+      if (!mounted || request != _subtitleRequest) return;
+      messenger?.showSnackBar(SnackBar(
+          content: Text('Subtitle failed to load: $e')));
+    }
   }
 
   Future<void> _playEpisode(int index) async {
