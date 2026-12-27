@@ -385,8 +385,9 @@ class ExtensionHostApi {
   }
 
   String htmlParse(String html) {
-    if (html.length > 500000) {
-      throw ArgumentError('html too large (max 500000 chars)');
+    // Big listing pages are normal (a drama site's home is ~800k chars).
+    if (html.length > 4000000) {
+      throw ArgumentError('html too large (max 4000000 chars)');
     }
     return _storeHtmlNode(html_parser.parse(html));
   }
