@@ -16,7 +16,9 @@ import 'eclipsia_framework.dart';
 import 'eclipsia_soryn.dart';
 import 'eclipsia_sources.dart';
 import 'ext_api.dart';
+import 'onshort_provider.dart';
 import 'ppv_provider.dart';
+import 'tvgarden_provider.dart';
 import 'watchdrama_provider.dart';
 import 'livesports_provider.dart';
 import 'media_models.dart';
@@ -2099,6 +2101,8 @@ final List<Provider> kProviders = [
   AniKotoProvider(),
   PpvProvider(),
   WatchDramaProvider(),
+  OnShortProvider(),
+  TvGardenProvider(),
   CineStreamProvider(),
 ];
 
