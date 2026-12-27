@@ -1,5 +1,6 @@
-// Sniffs a stream url out of a JS player page: the native side loads the
-// page in a headless WebView and reports the first .m3u8 request it makes.
+// Runs pages in a headless WebView: either sniffs the stream url out of a JS
+// player (the first .m3u8 request) or returns the finished page, which reads
+// through a Cloudflare challenge.
 
 import 'dart:io';
 
@@ -10,6 +11,27 @@ class StreamSniffer {
 
   static const MethodChannel _channel =
       MethodChannel('com.bytarch.buckme_savings/stream_sniffer');
+
+  /// Loads [url] with [referer] and returns the page's final HTML once it
+  /// settles, or null on timeout. The WebView runs the page's JavaScript, so
+  /// a Cloudflare challenge is solved before the page is read.
+  static Future<Map<String, dynamic>?> fetchPage(
+    String url, {
+    String? referer,
+    int timeoutMs = 30000,
+  }) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final result = await _channel.invokeMethod<Map>('fetch', <String, Object?>{
+        'url': url,
+        'referer': referer,
+        'timeoutMs': timeoutMs,
+      });
+      return result == null ? null : Map<String, dynamic>.from(result);
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Loads [url] with [referer] and waits up to [timeoutMs] for a .m3u8
   /// request. Returns `{url, headers}` (the request's own headers) or null

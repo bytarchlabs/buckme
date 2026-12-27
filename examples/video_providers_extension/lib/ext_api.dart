@@ -41,6 +41,12 @@ Future<Map<String, dynamic>> hostPostJson(String url, Object? value,
 Future<Map<String, dynamic>?> hostSniffStream(String url,
         {String? referer, int timeoutMs = 20000}) =>
     throw UnimplementedError();
+// Loads a page in a headless WebView, running its JavaScript (so a Cloudflare
+// challenge is solved), and returns {url, body} with the final HTML, or null
+// on timeout. Requires the network permission.
+Future<Map<String, dynamic>?> hostWebFetch(String url,
+        {String? referer, int timeoutMs = 30000}) =>
+    throw UnimplementedError();
 Future<void> hostNotify({required String title, required String body}) =>
     throw UnimplementedError();
 String get hostUserName => throw UnimplementedError();

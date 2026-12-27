@@ -10,6 +10,7 @@
 // file touches the network or a file directly.
 
 import 'anikoto_provider.dart';
+import 'cinestream_provider.dart';
 import 'eclipsia_anime_catalogs.dart';
 import 'eclipsia_framework.dart';
 import 'eclipsia_soryn.dart';
@@ -2098,6 +2099,7 @@ final List<Provider> kProviders = [
   AniKotoProvider(),
   PpvProvider(),
   WatchDramaProvider(),
+  CineStreamProvider(),
 ];
 
 /// Provider names for the provider selector.

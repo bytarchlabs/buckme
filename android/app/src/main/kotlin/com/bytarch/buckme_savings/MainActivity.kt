@@ -35,6 +35,12 @@ class MainActivity : FlutterActivity() {
     private val snifferHandler = Handler(Looper.getMainLooper())
     private var snifferTimeout: Runnable? = null
 
+    // A second headless WebView that returns the finished page (used to read
+    // through a Cloudflare challenge).
+    private var fetcherWebView: WebView? = null
+    private var fetcherResult: MethodChannel.Result? = null
+    private var fetcherTimeout: Runnable? = null
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(
@@ -399,6 +405,23 @@ class MainActivity : FlutterActivity() {
                     runOnUiThread { startSniff(url, referer, timeoutMs) }
                 }
 
+                "fetch" -> {
+                    val url = call.argument<String>("url")
+                    val referer = call.argument<String>("referer")
+                    val timeoutMs =
+                        (call.argument<Number>("timeoutMs") ?: 30000).toLong()
+                    if (url.isNullOrEmpty()) {
+                        result.error("BAD_ARGS", "url is required", null)
+                        return@setMethodCallHandler
+                    }
+                    if (fetcherResult != null) {
+                        result.error("BUSY", "a fetch is already running", null)
+                        return@setMethodCallHandler
+                    }
+                    fetcherResult = result
+                    runOnUiThread { startWebFetch(url, referer, timeoutMs) }
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -472,8 +495,93 @@ class MainActivity : FlutterActivity() {
         result.success(found)
     }
 
+    // ---- web fetch ----
+    //
+    // Returns a page's final HTML once it settles. Cloudflare challenges run
+    // and resolve inside the WebView, so a page behind one reads normally
+    // after the challenge page is replaced.
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun startWebFetch(url: String, referer: String?, timeoutMs: Long) {
+        releaseFetcher()
+        val web = WebView(this)
+        fetcherWebView = web
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.settings.userAgentString =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        var done = false
+        web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, finishedUrl: String?) {
+                view?.evaluateJavascript(
+                    "document.documentElement.outerHTML"
+                ) { encoded ->
+                    val html = decodeJsString(encoded)
+                    if (html.isEmpty()) return@evaluateJavascript
+                    // Still the challenge page: wait for its reload.
+                    if (html.contains("Just a moment") ||
+                        html.contains("challenge-platform") ||
+                        html.contains("cf-challenge")
+                    ) {
+                        return@evaluateJavascript
+                    }
+                    if (done) return@evaluateJavascript
+                    done = true
+                    finishFetch(
+                        mapOf("url" to (finishedUrl ?: url), "body" to html)
+                    )
+                }
+            }
+        }
+        val headers = HashMap<String, String>()
+        if (!referer.isNullOrEmpty()) headers["Referer"] = referer
+        web.loadUrl(url, headers)
+        val timeout = Runnable { finishFetch(null) }
+        fetcherTimeout = timeout
+        snifferHandler.postDelayed(timeout, timeoutMs)
+    }
+
+    /// evaluateJavascript hands back a JSON-encoded string.
+    private fun decodeJsString(encoded: String?): String {
+        if (encoded.isNullOrEmpty() || encoded == "null") return ""
+        return try {
+            val value = org.json.JSONTokener(encoded).nextValue()
+            value as? String ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun releaseFetcher() {
+        fetcherTimeout?.let { snifferHandler.removeCallbacks(it) }
+        fetcherTimeout = null
+        val web = fetcherWebView
+        fetcherWebView = null
+        if (web != null) {
+            try {
+                web.stopLoading()
+                web.loadUrl("about:blank")
+                web.destroy()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun finishFetch(found: Map<String, Any?>?) {
+        val result = fetcherResult
+        if (result == null) {
+            releaseFetcher()
+            return
+        }
+        fetcherResult = null
+        releaseFetcher()
+        result.success(found)
+    }
+
     override fun onDestroy() {
         releaseSniffer()
+        releaseFetcher()
         super.onDestroy()
     }
 }

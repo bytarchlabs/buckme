@@ -212,6 +212,30 @@ class ExtensionHostApi {
     );
   }
 
+  /// Loads [url] in a headless WebView and returns `{url, body}` with the
+  /// final page HTML, or null on timeout. Unlike [fetch] this runs the page's
+  /// JavaScript, so Cloudflare challenges are solved first.
+  Future<Map<String, dynamic>?> webFetch(
+    String url, {
+    String referer = '',
+    int timeoutMs = 30000,
+  }) async {
+    grants.require(ExtensionPermission.network);
+    final target = url.trim();
+    if (!target.startsWith('https://') && !target.startsWith('http://')) {
+      throw ArgumentError('url must be http(s)');
+    }
+    if (timeoutMs < 1000 || timeoutMs > 60000) {
+      throw ArgumentError('timeoutMs must be 1000-60000');
+    }
+    final ref = referer.trim();
+    return StreamSniffer.fetchPage(
+      target,
+      referer: ref.isEmpty ? null : ref,
+      timeoutMs: timeoutMs,
+    );
+  }
+
   /// HTTPS GET/POST returning the response body as a string.
   Future<String> fetch(
     String url, {

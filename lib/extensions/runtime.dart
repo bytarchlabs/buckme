@@ -91,6 +91,9 @@ Future<Map<String, dynamic>> hostPostJson(String url, Object? value,
 Future<Map<String, dynamic>?> hostSniffStream(String url,
         {String? referer, int timeoutMs = 20000}) =>
     buckmeHostCall($id, 'sniffStream', url, referer, timeoutMs);
+Future<Map<String, dynamic>?> hostWebFetch(String url,
+        {String? referer, int timeoutMs = 30000}) =>
+    buckmeHostCall($id, 'webFetch', url, referer, timeoutMs);
 Future<Map<String, dynamic>> hostExtractMedia(String url) =>
     buckmeHostCall($id, 'extractMedia', url);
 Future<List<Map<String, dynamic>>> hostExtractMediaAll(List<String> urls) =>
@@ -906,6 +909,12 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
               positional, 2, 'url', 'hostSniffStream'),
           referer: _optStringArg(positional, 3, ''),
           timeoutMs: _optIntArg(positional, 4, 20000),
+        );
+      case 'webFetch':
+        return api.webFetch(
+          D4.getRequiredArg<String>(positional, 2, 'url', 'hostWebFetch'),
+          referer: _optStringArg(positional, 3, ''),
+          timeoutMs: _optIntArg(positional, 4, 30000),
         );
       case 'extractMedia':
         return api.extractMedia(D4.getRequiredArg<String>(
