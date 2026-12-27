@@ -5640,9 +5640,16 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
             for (final track in audios)
               GestureDetector(
                 onTap: () => setState(() {
+                  final previousTitle = groups.isEmpty ? '' : groups[open].title;
                   _openAudio = track;
-                  _openSeason = 0;
                   _episodesPage = 0;
+                  final nextGroups = _seasonGroupsOf(
+                    _entriesForAudio(details.entries, track),
+                    details.type == 'TV',
+                  );
+                  final matching = nextGroups
+                      .indexWhere((group) => group.title == previousTitle);
+                  _openSeason = matching >= 0 ? matching : 0;
                 }),
                 child: _filterChip(
                   label: track,
