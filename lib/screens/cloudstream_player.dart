@@ -869,6 +869,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   // and its url marks that the sheet's pick was used).
   String? _similarActiveUrl;
   String? _similarTitle;
+  List<PlayerEpisode>? _similarCache;
 
   // True while the app is in picture-in-picture, so the lifecycle callback
   // doesn't try to enter it again.
@@ -1174,20 +1175,40 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
 
   void _onVideoEnded() {
     if (_switching || _episodesOpen) return;
-    // A similar video isn't part of the episode list: never auto-advance
-    // into the original title's next episode from it.
-    if (_similarActiveUrl == null &&
-        MediaSettings.autoplayNext &&
-        _hasEpisodes &&
-        _episodeIndex + 1 < widget.episodes.length &&
-        widget.resolveEpisode != null) {
-      unawaited(_playEpisode(_episodeIndex + 1));
-    } else {
-      if (!mounted) return;
-      setState(() {
-        _isShowing = true;
-      });
+    if (MediaSettings.autoplayNext) {
+      // A similar video isn't part of the episode list: never auto-advance
+      // into the original title's next episode from it.
+      if (_similarActiveUrl == null &&
+          _hasEpisodes &&
+          _episodeIndex + 1 < widget.episodes.length &&
+          widget.resolveEpisode != null) {
+        unawaited(_playEpisode(_episodeIndex + 1));
+        return;
+      }
+      // YouTube keeps playing a related video when one ends.
+      if (widget.loadSimilar != null && widget.resolveSimilar != null) {
+        unawaited(_autoplaySimilar());
+        return;
+      }
     }
+    if (!mounted) return;
+    setState(() {
+      _isShowing = true;
+    });
+  }
+
+  /// Plays the next similar video (wrapping around), like YouTube's autoplay.
+  Future<void> _autoplaySimilar() async {
+    final items = await _similarVideos();
+    if (!mounted) return;
+    if (items.isEmpty) {
+      setState(() => _isShowing = true);
+      return;
+    }
+    var index = items.indexWhere((item) =>
+        (item.url.isNotEmpty ? item.url : item.name) == _similarActiveUrl);
+    index = index < 0 ? 0 : (index + 1) % items.length;
+    await _playSimilar(items[index]);
   }
 
   void _applyAutoOrientation(Size size) {
@@ -1333,6 +1354,18 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     await _loadVideo();
   }
 
+  /// The similar list, loaded once per player (the drawer and autoplay share
+  /// it).
+  Future<List<PlayerEpisode>> _similarVideos() async {
+    final cached = _similarCache;
+    if (cached != null) return cached;
+    final loader = widget.loadSimilar;
+    if (loader == null) return const <PlayerEpisode>[];
+    final items = await loader();
+    _similarCache = items;
+    return items;
+  }
+
   /// The "similar" drawer: related videos from [CloudStreamPlayerScreen.loadSimilar]
   /// (YouTube: matched from the title and uploader/artist). Picking one
   /// resolves it and replaces playback in this player.
@@ -1343,7 +1376,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     final c = _controller;
     final wasPlaying = c?.value.isPlaying ?? false;
     if (wasPlaying) unawaited(c!.pause());
-    final itemsFuture = loader();
+    final itemsFuture = _similarVideos();
     if (!mounted) return;
     PlayerEpisode? picked;
     await showModalBottomSheet<void>(
