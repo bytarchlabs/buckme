@@ -4,8 +4,9 @@
 // https://easyapi.sh/live-tv/api/v1/acquire with `{"takeover":true}` and an
 // installation identity (token + device id) returns a playlist url like
 // `http://panel:port/get.php?username=...&password=...&output=...`. The panel
-// is then read through its player_api.php (live categories and streams) and
-// played from `panel/live/<user>/<pass>/<stream>.<ext>`.
+// is read through its player_api.php (live categories and streams), falling
+// back to the M3U playlist when that is unavailable, and played from
+// `panel/live/<user>/<pass>/<stream>.<ext>`.
 //
 // Reverse engineered from EasyPlayProvider.cs3 (classes.dex).
 
@@ -14,6 +15,145 @@ import 'dart:math' as math;
 import 'eclipsia_framework.dart';
 import 'ext_api.dart';
 import 'media_models.dart';
+
+/// Country/category prefixes of a panel's category names, longest first so
+/// the most specific one wins (`EXYU CROATIA` before `EXYU`). Ported from the
+/// original's COUNTRY_PREFIXES.
+const Map<String, String> _countryRows = <String, String>{
+  'EXYU MACEDONIA': 'North Macedonia',
+  'EXYU SLOVENIA': 'Slovenia',
+  'EXYU CROATIA': 'Croatia',
+  'SAUDI ARABIA': 'Saudi Arabia',
+  'NEW ZEALAND': 'New Zealand',
+  'NETHERLANDS': 'Netherlands',
+  'SWITZERLAND': 'Switzerland',
+  'EXYU BOSNIA': 'Bosnia & Herzegovina',
+  'EXYU SRBIJA': 'Serbia',
+  'AFGHANISTAN': 'Afghanistan',
+  'EL SALVADOR': 'El Salvador',
+  'BANGLADESH': 'Bangladesh',
+  'SCANDINAVE': 'Scandinavia',
+  'AZERBAIJAN': 'Azerbaijan',
+  'KAZAKHSTAN': 'Kazakhstan',
+  'PHILIPPINE': 'Philippines',
+  'COSTA RICA': 'Costa Rica',
+  'MAURITANIA': 'Mauritania',
+  'SRI LANKA': 'Sri Lanka',
+  'AUSTRALIA': 'Australia',
+  'LITHUANIA': 'Lithuania',
+  'EXYU PINK': 'Serbia',
+  'INDONESIA': 'Indonesia',
+  'SINGAPORE': 'Singapore',
+  'THAILLAND': 'Thailand',
+  'CARIBBEAN': 'Caribbean',
+  'ARGENTINA': 'Argentina',
+  'VENEZUELA': 'Venezuela',
+  'DOMINICAN': 'Dominican Republic',
+  'PALESTINE': 'Palestine',
+  'STARZPLAY': 'Arabic Networks',
+  'PAKISTAN': 'Pakistan',
+  'PORTUGAL': 'Portugal',
+  'BULGARIA': 'Bulgaria',
+  'SLOVAKIA': 'Slovakia',
+  'MALAYSIA': 'Malaysia',
+  'THAILAND': 'Thailand',
+  'CAMBODIA': 'Cambodia',
+  'COLOMBIA': 'Colombia',
+  'HONDURAS': 'Honduras',
+  'PARAGUAY': 'Paraguay',
+  'SURINAME': 'Suriname',
+  'EMIRATES': 'UAE',
+  'ETHIOPIA': 'Ethiopia',
+  'CAMEROON': 'Cameroon',
+  'IRELAND': 'Ireland',
+  'GERMANY': 'Germany',
+  'BELGIUM': 'Belgium',
+  'AUSTRIA': 'Austria',
+  'DENMARK': 'Denmark',
+  'FINLAND': 'Finland',
+  'ICELAND': 'Iceland',
+  'ROMANIA': 'Romania',
+  'HUNGARY': 'Hungary',
+  'UKRAINE': 'Ukraine',
+  'ESTONIA': 'Estonia',
+  'GEORGIA': 'Georgia',
+  'ALBANIA': 'Albania',
+  'KURDISH': 'Kurdish',
+  'EZIDXAN': 'Kurdish',
+  'ARMENIA': 'Armenia',
+  'VIETNAM': 'Vietnam',
+  'BOLIVIA': 'Bolivia',
+  'ECUADOR': 'Ecuador',
+  'URUGUAY': 'Uruguay',
+  'BAHRAIN': 'Bahrain',
+  'LEBANON': 'Lebanon',
+  'TUNISIA': 'Tunisia',
+  'ALGERIA': 'Algeria',
+  'MOROCCO': 'Morocco',
+  'NIGERIA': 'Nigeria',
+  'SOMALIA': 'Somalia',
+  'SENEGAL': 'Senegal',
+  'ISLAMIC': 'Arabic Networks',
+  'CANADA': 'Canada',
+  'FRANCE': 'France',
+  'SWEDEN': 'Sweden',
+  'NORWAY': 'Norway',
+  'POLAND': 'Poland',
+  'GREECE': 'Greece',
+  'CYPRUS': 'Cyprus',
+  'RUSSIA': 'Russia',
+  'LATVIA': 'Latvia',
+  'ISRAA<L': 'Israel',
+  'ISRAEL': 'Israel',
+  'TAIWAN': 'Taiwan',
+  'MEXICO': 'Mexico',
+  'LATINO': 'Latino',
+  'PANAMA': 'Panama',
+  'BRAZIL': 'Brazil',
+  'KUWAIT': 'Kuwait',
+  'JORDAN': 'Jordan',
+  'UGANDA': 'Uganda',
+  'AFRICA': 'Africa',
+  'ROTANA': 'Arabic Networks',
+  'INDIA': 'India',
+  'SPAIN': 'Spain',
+  'ITALY': 'Italy',
+  'MALTA': 'Malta',
+  'CZECH': 'Czechia',
+  'JAPAN': 'Japan',
+  'KOREA': 'Korea',
+  'CHINA': 'China',
+  'CHILE': 'Chile',
+  'HAITI': 'Haiti',
+  'QATAR': 'Qatar',
+  'YEMEN': 'Yemen',
+  'SYRIA': 'Syria',
+  'EGYPT': 'Egypt',
+  'LIBYA': 'Libya',
+  'SUDAN': 'Sudan',
+  'GHANA': 'Ghana',
+  'KENYA': 'Kenya',
+  'CONGO': 'Congo',
+  'ALWAN': 'Arabic Networks',
+  'LOCAL': 'Arabic Networks',
+  'EXYU': 'Ex-Yugoslavia',
+  'TURK': 'Turkey',
+  'IRAN': 'Iran',
+  'PERU': 'Peru',
+  'OMAN': 'Oman',
+  'IRAQ': 'Iraq',
+  'DSTV': 'Africa',
+  'ARAB': 'Arabic Networks',
+  'BEIN': 'Arabic Networks',
+  '24/7': '24/7 Channels',
+  'USA': 'United States',
+  'OSN': 'Arabic Networks',
+  'ART': 'Arabic Networks',
+  'MBC': 'Arabic Networks',
+  'VIP': 'VIP & Events',
+  'BAB': 'VIP & Events',
+  'UK': 'United Kingdom',
+};
 
 class EasyPlayProvider extends Provider {
   @override
@@ -42,7 +182,21 @@ class EasyPlayProvider extends Provider {
   static const String _deviceKey = 'easyplay_device';
   static const String _urlPrefix = 'easyplay:';
   static const int _rowLimit = 30;
-  static const int _searchLimit = 80;
+  static const int _searchLimit = 100;
+
+  static const String _rowArabic = 'Arabic Networks';
+  static const String _row247 = '24/7 Channels';
+  static const String _rowVip = 'VIP & Events';
+  static const String _rowOther = 'Other';
+
+  /// Channel-name prefixes (`IN| Sports`) that override the category row.
+  static const Map<String, String> _channelPrefixRows = <String, String>{
+    'IN': 'India',
+    'ASIA-IN': 'India',
+    'UK-IN': 'India',
+    '24/7-IN': 'India',
+    'BAB': 'India',
+  };
 
   /// The panel credentials, kept for this media call.
   _Lease? _lease;
@@ -195,12 +349,27 @@ class EasyPlayProvider extends Provider {
     if (cached != null) return cached;
     final lease = await _acquire();
     if (lease == null) throw _lineError();
+    var channels = await _fromPlayerApi(lease);
+    // Panels with the player API disabled still serve the M3U playlist.
+    if (channels.isEmpty) channels = await _fromM3u(lease);
+    if (channels.isEmpty) {
+      throw Exception('EasyPlay: the panel returned no channels');
+    }
+    channels.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    _channels = channels;
+    return channels;
+  }
+
+  /// The panel's live streams through `player_api.php`.
+  Future<List<_Channel>> _fromPlayerApi(_Lease lease) async {
     final user = hostUrlEncode(lease.username);
     final pass = hostUrlEncode(lease.password);
+    final headers = <String, String>{'User-Agent': _playerUserAgent};
     final categories = <String, String>{};
     try {
       final raw = await hostFetch('${lease.base}player_api.php'
-          '?username=$user&password=$pass&action=get_live_categories');
+          '?username=$user&password=$pass&action=get_live_categories',
+          headers: headers);
       final data = _safeJson(raw);
       if (data is List) {
         for (final item in data) {
@@ -213,32 +382,144 @@ class EasyPlayProvider extends Provider {
     final channels = <_Channel>[];
     try {
       final raw = await hostFetch('${lease.base}player_api.php'
-          '?username=$user&password=$pass&action=get_live_streams');
+          '?username=$user&password=$pass&action=get_live_streams',
+          headers: headers);
       final data = _safeJson(raw);
       if (data is List) {
         for (final item in data) {
           final map = eMap(item);
           final streamId = eTrim(map['stream_id']);
           if (streamId.isEmpty) continue;
+          final name = eTrim(map['name']);
+          if (_isSeparator(name)) continue;
           final categoryId = eTrim(map['category_id']);
-          final channel = _Channel(
+          channels.add(_Channel(
             streamId: streamId,
-            name: eTrim(map['name']),
+            name: name,
             icon: eTrim(map['stream_icon']),
             categoryId: categoryId,
-            category: categories[categoryId] ?? '',
-          );
-          channels.add(channel);
+            category: _cleanCategory(categories[categoryId] ?? ''),
+          ));
         }
       }
     } catch (_) {}
-    if (channels.isEmpty) {
-      throw Exception('EasyPlay: the panel returned no channels');
-    }
-    channels.sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    _channels = channels;
     return channels;
   }
+
+  /// The panel's playlist (`get.php?...&type=m3u_plus`) as a fallback.
+  Future<List<_Channel>> _fromM3u(_Lease lease) async {
+    final channels = <_Channel>[];
+    try {
+      final raw = await hostFetch('${lease.base}get.php'
+          '?username=${hostUrlEncode(lease.username)}'
+          '&password=${hostUrlEncode(lease.password)}'
+          '&type=m3u_plus&output=${lease.output}',
+          headers: <String, String>{'User-Agent': _playerUserAgent});
+      String? info;
+      for (final line in raw.split(RegExp(r'\r?\n'))) {
+        final text = line.trim();
+        if (text.isEmpty) continue;
+        if (text.startsWith('#EXTINF')) {
+          info = text;
+          continue;
+        }
+        if (text.startsWith('#')) continue;
+        final ext = info;
+        info = null;
+        if (ext == null) continue;
+        final title = ext.substring(ext.lastIndexOf(',') + 1).trim();
+        if (title.isEmpty || _isSeparator(title)) continue;
+        final sid = _firstGroup(
+            RegExp(r'/(\d{1,30})\.(?:m3u8|ts)(?:\?|$)'), text);
+        if (sid == null) continue;
+        final group = _firstGroup(RegExp('group-title="([^"]*)"'), ext);
+        final logo = _firstGroup(RegExp('tvg-logo="([^"]*)"'), ext);
+        channels.add(_Channel(
+          streamId: sid,
+          name: title,
+          icon: logo ?? '',
+          categoryId: '',
+          category: _cleanCategory(group ?? 'Live'),
+        ));
+      }
+    } catch (_) {}
+    return channels;
+  }
+
+  static String? _firstGroup(RegExp pattern, String text) =>
+      pattern.firstMatch(text)?.group(1);
+
+  /// Trims the junk separators panels put around category names.
+  static String _cleanCategory(String raw) {
+    var text = raw.replaceAll(RegExp(r'[\u200b-\u200f\u2028-\u202e\ufeff]'), ' ');
+    text = text.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+    while (text.startsWith('|')) {
+      text = text.substring(1).trim();
+    }
+    if (text.isEmpty) return 'Live';
+    return text;
+  }
+
+  /// A name made only of symbols/separators, e.g. the panel's dividers.
+  static bool _isSeparator(String name) {
+    final text = name.trim();
+    if (text.isEmpty) return true;
+    return !RegExp(r'[A-Za-z0-9\u0600-\u06FF]').hasMatch(text);
+  }
+
+  // ---- rows ----
+
+  static bool _isLetterOrDigitAt(String text, int index) {
+    if (index < 0 || index >= text.length) return false;
+    return RegExp(r'[A-Za-z0-9]').hasMatch(text[index]);
+  }
+
+  static String _countryOf(String category) {
+    final text = category.toUpperCase().trim();
+    for (final entry in _countryRows.entries) {
+      final prefix = entry.key;
+      if (text == prefix ||
+          (text.startsWith(prefix) && !_isLetterOrDigitAt(text, prefix.length))) {
+        return entry.value;
+      }
+    }
+    return _rowOther;
+  }
+
+  static String _rowOf(_Channel channel) {
+    final name = channel.name;
+    final bar = name.indexOf('|');
+    if (bar > 0) {
+      final prefix = name.substring(0, bar).trim().toUpperCase();
+      final mapped = _channelPrefixRows[prefix];
+      if (mapped != null) return mapped;
+    }
+    return _countryOf(channel.category);
+  }
+
+  /// The original's row order: four pinned countries, then the rest
+  /// alphabetically, then the special rows.
+  static List<String> _rowOrder() {
+    const pinned = <String>[
+      'India',
+      'United States',
+      'United Kingdom',
+      'Canada',
+    ];
+    const tail = <String>[_rowArabic, _row247, _rowVip, _rowOther];
+    final all = <String>{};
+    for (final row in _countryRows.values) {
+      all.add(row);
+    }
+    final rest = all
+        .where((row) => !pinned.contains(row) && !tail.contains(row))
+        .toList()
+      ..sort();
+    return <String>[...pinned, ...rest, ...tail];
+  }
+
+  static bool _starts247(_Channel channel) =>
+      channel.name.trimLeft().startsWith('24/7');
 
   MediaTitle _itemOf(_Channel channel) {
     final payload = <String, dynamic>{
@@ -264,16 +545,6 @@ class EasyPlayProvider extends Provider {
     return data is Map ? eMap(data) : null;
   }
 
-  /// Rows in EasyPlay's order: Arabic, 24/7 and VIP first, then the biggest
-  /// categories.
-  static int _rowRank(String category) {
-    final lower = category.toLowerCase();
-    if (lower.contains('arab')) return 0;
-    if (lower.contains('24')) return 1;
-    if (lower.contains('vip')) return 2;
-    return 3;
-  }
-
   @override
   Future<List<MediaTitle>> homeItems() async {
     final rows = await homeRows();
@@ -287,25 +558,35 @@ class EasyPlayProvider extends Provider {
     final channels = await _catalog();
     final groups = <String, List<_Channel>>{};
     for (final channel in channels) {
-      final key = channel.category.isEmpty ? 'Other' : channel.category;
-      groups.putIfAbsent(key, () => <_Channel>[]).add(channel);
+      groups.putIfAbsent(_rowOf(channel), () => <_Channel>[]).add(channel);
     }
-    final entries = groups.entries.toList()
-      ..sort((a, b) {
-        final byRank = _rowRank(a.key).compareTo(_rowRank(b.key));
-        if (byRank != 0) return byRank;
-        return b.value.length.compareTo(a.value.length);
-      });
-    return <MediaRow>[
-      for (final entry in entries.take(24))
-        MediaRow(
-          title: entry.key,
-          items: <MediaTitle>[
-            for (final channel in entry.value.take(_rowLimit))
-              _itemOf(channel),
-          ],
-        ),
-    ];
+    final rows = <MediaRow>[];
+    final used = <String>{};
+    for (final name in _rowOrder()) {
+      final list = groups[name];
+      if (list == null || list.isEmpty) continue;
+      used.add(name);
+      // 24/7 entries go last in their row, like the original.
+      list.sort((a, b) => _starts247(a) == _starts247(b)
+          ? 0
+          : (_starts247(a) ? 1 : -1));
+      rows.add(MediaRow(
+        title: name,
+        items: <MediaTitle>[
+          for (final channel in list.take(_rowLimit)) _itemOf(channel),
+        ],
+      ));
+    }
+    for (final entry in groups.entries) {
+      if (used.contains(entry.key)) continue;
+      rows.add(MediaRow(
+        title: entry.key,
+        items: <MediaTitle>[
+          for (final channel in entry.value.take(_rowLimit)) _itemOf(channel),
+        ],
+      ));
+    }
+    return rows;
   }
 
   @override
@@ -314,12 +595,15 @@ class EasyPlayProvider extends Provider {
     if (needle.isEmpty) return homeItems();
     final channels = await _catalog();
     final out = <MediaTitle>[];
+    final seen = <String>{};
     for (final channel in channels) {
-      if (channel.name.toLowerCase().contains(needle) ||
-          channel.category.toLowerCase().contains(needle)) {
-        out.add(_itemOf(channel));
-        if (out.length >= _searchLimit) break;
+      if (!channel.name.toLowerCase().contains(needle) &&
+          !channel.category.toLowerCase().contains(needle)) {
+        continue;
       }
+      if (!seen.add(channel.streamId)) continue;
+      out.add(_itemOf(channel));
+      if (out.length >= _searchLimit) break;
     }
     return out;
   }
@@ -354,7 +638,8 @@ class EasyPlayProvider extends Provider {
     if (payload == null) return null;
     final streamId = eTrim(payload['streamId']);
     if (streamId.isEmpty) return null;
-    final lease = await _acquire();
+    // A fresh line first: the cached lease may have expired on the panel.
+    final lease = await _acquire(force: true) ?? await _acquire();
     if (lease == null) throw _lineError();
     final base = '${lease.base}live/${lease.username}/${lease.password}/'
         '$streamId';
