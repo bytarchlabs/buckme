@@ -250,8 +250,10 @@ class ExtensionRegistry {
     final c = client ?? debugClient ?? http.Client();
     final owned = client == null && debugClient == null;
     try {
+      // A timestamped url so a CDN cache never serves an old catalog.
       final res = await c
-          .get(Uri.parse(officialIndexUrl))
+          .get(Uri.parse(
+              '$officialIndexUrl?v=${DateTime.now().millisecondsSinceEpoch}'))
           .timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) {
         return (<CatalogEntry>[], <String>[]);

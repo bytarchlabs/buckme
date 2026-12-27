@@ -133,8 +133,10 @@ class ExtensionUpdateService with WidgetsBindingObserver {
       } finally {
         client.close();
       }
+      debugPrint('extension poll: changed=$changed');
       if (changed) await checkNow();
-    } catch (_) {
+    } catch (e) {
+      debugPrint('extension poll failed: $e');
       // Offline or a bad index: the full check still runs on its timer.
     } finally {
       _polling = false;
@@ -169,8 +171,10 @@ class ExtensionUpdateService with WidgetsBindingObserver {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_lastCheckKey, DateTime.now().toIso8601String());
-      final (listings, _) =
+      final (listings, errors) =
           await ExtensionRegistry.instance.fetchListings();
+      debugPrint('extension update: ${listings.length} listing(s), '
+          '${errors.length} repo error(s)');
       if (listings.isEmpty) return 0;
       final manager = ExtensionManager.instance;
       await manager.reload();
@@ -186,20 +190,30 @@ class ExtensionUpdateService with WidgetsBindingObserver {
         if (ExtensionRegistry.compareVersions(
                 newest.manifest.version, ext.manifest.version) >
             0) {
+          debugPrint('extension update: ${ext.manifest.id} '
+              '${ext.manifest.version} -> ${newest.manifest.version}');
           try {
             final sources =
                 await ExtensionRegistry.instance.downloadBundle(newest);
             final error = await manager.install(sources: sources);
-            if (error == null) updated++;
-          } on Exception {
+            if (error == null) {
+              updated++;
+            } else {
+              debugPrint('extension update: install failed: $error');
+            }
+          } on Exception catch (e) {
             // One bad release must not stop the others.
-          } catch (_) {
+            debugPrint('extension update: download failed: $e');
+          } catch (e) {
             // Same for unexpected download failures.
+            debugPrint('extension update: download failed: $e');
           }
         }
       }
+      debugPrint('extension update: installed $updated');
       return updated;
-    } catch (_) {
+    } catch (e) {
+      debugPrint('extension update: check failed: $e');
       return 0;
     } finally {
       _checking = false;
