@@ -1490,7 +1490,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
       });
       return;
     }
-    final resolved = link!;
+    final resolved = link;
     // The previous video's live pushes no longer belong to what is playing.
     _liveSub?.cancel();
     _liveSub = null;
