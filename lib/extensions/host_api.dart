@@ -358,7 +358,12 @@ class ExtensionHostApi {
 
   final Map<String, dom.Node> _htmlNodes = <String, dom.Node>{};
   int _htmlSeq = 0;
-  static const int _maxHtmlNodes = 400;
+
+  /// The registry is bounded so a runaway extension cannot keep every node
+  /// forever. It must be far larger than one big page's selection set: an
+  /// ~800k-char listing easily yields a few thousand nodes, and evicting one
+  /// the extension still holds turns into "no such html node".
+  static const int _maxHtmlNodes = 20000;
 
   String _storeHtmlNode(dom.Node node) {
     for (final entry in _htmlNodes.entries) {
