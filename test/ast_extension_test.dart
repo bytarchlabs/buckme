@@ -15,6 +15,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:buckme_savings/extensions/access_code.dart';
 import 'package:buckme_savings/extensions/ast_bundle_codec.dart';
 import 'package:buckme_savings/extensions/bundle_paths.dart';
+import 'package:buckme_savings/extensions/host_api_wrapper.dart'
+    show bundleSourceFingerprint;
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 

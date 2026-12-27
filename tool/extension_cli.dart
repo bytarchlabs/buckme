@@ -22,11 +22,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:tom_ast_generator/tom_ast_generator.dart';
+import 'package:tom_d4rt_ast/runtime.dart' show AstBundle;
 
 import 'package:buckme_savings/extensions/bundle_paths.dart';
-import 'package:buckme_savings/extensions/host_api_wrapper.dart';
-import 'package:buckme_savings/extensions/icon_names_data.dart'
-    show isBridgedIconName;
+import 'package:buckme_savings/extensions/bundle_prepare.dart'
+    show prepareExtensionSources;
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 
@@ -304,9 +304,7 @@ Future<void> _compile(List<String> args) async {
   final sourceCount = bundle.modules.length;
   stdout.writeln('Compiled ${parsed.id}@${parsed.version} to AST');
   stdout.writeln('  modules: $sourceCount');
-  stdout.writeln(
-    '  bundle.ast: ${astBytes.length} bytes',
-  );
+  stdout.writeln('  bundle.ast: ${astBytes.length} bytes');
   stdout.writeln('  ${releaseDir.path}');
   stdout.writeln(
     '  Attach manifest.json and bundle.ast as the assets of a '

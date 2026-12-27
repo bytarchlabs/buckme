@@ -1,4 +1,4 @@
-// The extension runtime: loads a bundle and renders its UI.
+﻿// The extension runtime: loads a bundle and renders its UI.
 //
 // A bundle is a set of Dart source files keyed by path, plus a manifest.
 // The runtime:
@@ -35,53 +35,17 @@ import 'package:tom_d4rt_flutter_ast/tom_d4rt_flutter_ast.dart' as d4ast;
 
 import 'package:buckme_savings/extensions/ast_bundle_codec.dart';
 import 'package:buckme_savings/extensions/bundle_paths.dart';
+import 'package:buckme_savings/extensions/bundle_prepare.dart';
 import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/host_api_wrapper.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 
 export 'package:buckme_savings/extensions/host_api_wrapper.dart';
+export 'package:buckme_savings/extensions/bundle_prepare.dart'
+    show prepareExtensionSources;
 
 const String _hostDispatcherPackage = 'buckme_host';
-
-/// Resolves the bundle's import graph and installs the generated host API
-/// wrapper for [extensionId]: the documented `package:ext_api/ext_api.dart`
-/// library is always present, and any bundled host API stub (a source
-/// carrying [kHostApiStubMarker]) is replaced with the same wrapper. Relative
-/// imports resolve against the importing file's directory (`lib/main.dart` +
-/// `ext_api.dart` -> `lib/ext_api.dart`); imports outside the bundle are
-/// rejected.
-Map<String, String> prepareExtensionSources({
-  required String extensionId,
-  required String entrypoint,
-  required Map<String, String> sources,
-}) {
-  final resolved = resolveBundleSources(entrypoint, sources);
-  // Extensions must never import the raw dispatcher library: calling it with
-  // another extension's id would impersonate that extension. The generated
-  // wrapper is the only code allowed to reference it, and it does not
-  // re-export the dispatcher.
-  for (final source in resolved.values) {
-    for (final match in extensionImportPattern.allMatches(source)) {
-      final raw = match.group(1) ?? '';
-      if (raw == 'package:buckme_host' ||
-          raw.startsWith('package:buckme_host/')) {
-        throw const BundleImportException(
-          'Importing the host dispatcher is not allowed',
-        );
-      }
-    }
-  }
-  final wrapper = buildHostApiWrapper(extensionId);
-  final prepared = <String, String>{};
-  for (final entry in resolved.entries) {
-    prepared[entry.key] = entry.value.contains(kHostApiStubMarker)
-        ? wrapper
-        : entry.value;
-  }
-  prepared[kHostApiLibrary] = wrapper;
-  return prepared;
-}
 
 /// Converts a map argument bridged from interpreted code, or null.
 Map<String, dynamic>? _hostMapArg(Object? raw) {

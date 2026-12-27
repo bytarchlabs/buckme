@@ -10,6 +10,8 @@ import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
+import 'package:buckme_savings/extensions/ast_bundle_codec.dart'
+    show kAstBundleSourceKey;
 import 'package:buckme_savings/extensions/bundle_paths.dart';
 import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/manifest.dart';

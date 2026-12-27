@@ -44,3 +44,35 @@ Map<String, String>? decodeAstBundleForTest(String encoded) {
     return null;
   }
 }
+
+/// A stable fingerprint of the bundle's Dart text. A precompiled AST bundle
+/// records the fingerprint of the sources it was built from, so the host can
+/// refuse a compiled artifact that does not match the installed bundle.
+String bundleSourceFingerprint(Map<String, String> sources) {
+  final paths = sources.keys.where((p) => p.endsWith('.dart')).toList()..sort();
+  final out = StringBuffer();
+  for (final path in paths) {
+    final text = sources[path] ?? '';
+    // FNV-1a 64-bit over path + length + text.
+    var hash = 0xcbf29ce484222325;
+    void feed(int byte) {
+      hash ^= byte & 0xff;
+      hash = (hash * 0x100000001b3) & 0xffffffffffffffff;
+    }
+
+    for (final unit in path.codeUnits) {
+      feed(unit >> 8);
+      feed(unit);
+    }
+    feed(text.length >> 24);
+    feed(text.length >> 16);
+    feed(text.length >> 8);
+    feed(text.length);
+    for (final unit in text.codeUnits) {
+      feed(unit >> 8);
+      feed(unit);
+    }
+    out.write('$path:${hash.toRadixString(16)};');
+  }
+  return out.toString();
+}
