@@ -143,8 +143,15 @@ class EasyPlayProvider extends Provider {
     return null;
   }
 
-  Exception _lineError() => Exception('EasyPlay: '
-      '${_lastError.isEmpty ? 'the line service is unavailable' : _lastError}');
+  Exception _lineError() {
+    final reason =
+        _lastError.isEmpty ? 'the line service is unavailable' : _lastError;
+    // The service hands out a limited pool of lines: a 503 usually clears up.
+    final hint = reason.toLowerCase().contains('unavailable')
+        ? ' (no free line right now - try again later)'
+        : '';
+    return Exception('EasyPlay: $reason$hint');
+  }
 
   /// The Xtream credentials inside a playlist url:
   /// `http://panel:port/get.php?username=...&password=...&output=...`.
