@@ -775,9 +775,10 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
               Flexible(
                 child: ListView.builder(
                   shrinkWrap: true,
-                  itemCount: _providerSheetRows(draftTypes).length,
+                  itemCount: _providerSheetRows(_providers, draftTypes).length,
                   itemBuilder: (context, row) {
-                    final entry = _providerSheetRows(draftTypes)[row];
+                    final entry =
+                        _providerSheetRows(_providers, draftTypes)[row];
                     if (entry is String) {
                       return Padding(
                         padding: const EdgeInsets.fromLTRB(24, 14, 24, 4),
@@ -864,8 +865,10 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   /// The provider sheet as flat rows: a type header (String) before each
   /// group, then the provider indices (int) of that group. Typed providers
   /// come first, grouped by type; untyped ones fall under "Other". Groups
-  /// whose type chip is off in [typesOn] are hidden.
-  List<Object> _providerSheetRows(List<bool> typesOn) {
+  /// whose type chip is off in [typesOn] are hidden. Shared by the provider
+  /// sheet and the search page's filter sheet so both behave the same.
+  static List<Object> _providerSheetRows(
+      List<_ProviderInfo> providers, List<bool> typesOn) {
     const preferred = [
       'Movies',
       'TV Shows',
@@ -887,7 +890,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     }
 
     final types = <String>[];
-    for (final provider in _providers) {
+    for (final provider in providers) {
       if (provider.type.isNotEmpty && !types.contains(provider.type)) {
         types.add(provider.type);
       }
@@ -898,8 +901,8 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     for (final type in types) {
       if (!allowed(type)) continue;
       final indices = [
-        for (var i = 0; i < _providers.length; i++)
-          if (_providers[i].type == type) i,
+        for (var i = 0; i < providers.length; i++)
+          if (providers[i].type == type) i,
       ];
       if (indices.isEmpty) continue;
       rows.add(type);
@@ -907,7 +910,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       used.addAll(indices);
     }
     final others = [
-      for (var i = 0; i < _providers.length; i++)
+      for (var i = 0; i < providers.length; i++)
         if (!used.contains(i) && allowed('')) i,
     ];
     if (others.isNotEmpty) {
@@ -3343,6 +3346,11 @@ class _SearchViewState extends State<_SearchView> {
 
   Future<void> _filterProviders() async {
     final draftProviders = List<bool>.from(widget.providersOn);
+    // A provider list that grew after the saved flags were loaded must still
+    // have a switch for every row.
+    while (draftProviders.length < widget.providers.length) {
+      draftProviders.add(true);
+    }
     final draftTypes = List<bool>.from(widget.typesOn);
     await showModalBottomSheet<void>(
       context: context,
@@ -3352,43 +3360,64 @@ class _SearchViewState extends State<_SearchView> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => SafeArea(
-          top: false,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(ctx).height * 0.72,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Flexible(
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.only(top: 10),
-                    itemCount: widget.providers.length,
-                    itemBuilder: (context, i) => _CheckRow(
-                      label: widget.providers[i].name,
-                      selected: draftProviders[i],
-                      onTap: () => setSheetState(
-                          () => draftProviders[i] = !draftProviders[i]),
+        builder: (ctx, setSheetState) {
+          // The same grouped rows as the provider sheet, so the type chips
+          // hide provider groups here too.
+          final rows = _NativeMediaCenterScreenState._providerSheetRows(
+              widget.providers, draftTypes);
+          return SafeArea(
+            top: false,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.72,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.only(top: 10),
+                      itemCount: rows.length,
+                      itemBuilder: (context, row) {
+                        final entry = rows[row];
+                        if (entry is String) {
+                          return Padding(
+                            padding: const EdgeInsets.fromLTRB(24, 14, 24, 4),
+                            child: Text(entry.toUpperCase(),
+                                style: const TextStyle(
+                                    color: _grayText,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold,
+                                    letterSpacing: 0.6)),
+                          );
+                        }
+                        final i = entry as int;
+                        return _CheckRow(
+                          label: widget.providers[i].name,
+                          selected: draftProviders[i],
+                          onTap: () => setSheetState(
+                              () => draftProviders[i] = !draftProviders[i]),
+                        );
+                      },
                     ),
                   ),
-                ),
-                Container(
-                  height: 60,
-                  color: _blackBg,
-                  alignment: Alignment.center,
-                  child: _MultiChipRow(
-                    labels: _typeLabels,
-                    selected: draftTypes,
-                    onToggle: (i) =>
-                        setSheetState(() => draftTypes[i] = !draftTypes[i]),
+                  Container(
+                    height: 60,
+                    color: _blackBg,
+                    alignment: Alignment.center,
+                    child: _MultiChipRow(
+                      labels: _typeLabels,
+                      selected: draftTypes,
+                      onToggle: (i) =>
+                          setSheetState(() => draftTypes[i] = !draftTypes[i]),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
     if (!mounted) return;
@@ -3614,24 +3643,87 @@ class _SearchViewState extends State<_SearchView> {
                 title: p.name,
                 onTap: () => _showProviderExpanded(p, items),
               ),
-              _posterRail([
-                for (final t in items)
-                  _PosterCard(
-                    title: t.name,
-                    posterUrl: t.posterUrl,
-                    episode: t.episode,
-                    rating: t.score,
-                    quality: t.quality,
-                    isDub: t.isDub,
-                    isSub: t.isSub,
-                    ringProgress: _ringFor(t.url),
-                    onTap: () => widget.onOpenTitle(t),
-                    onLongPress: () => widget.onMetadata(t),
-                  ),
-              ]),
+              for (final t in items) _resultRow(t),
             ],
           );
         },
+      ),
+    );
+  }
+
+  /// One search result as a list row: poster, title and metadata.
+  Widget _resultRow(_MediaTitle t) {
+    final ring = _ringFor(t.url);
+    final meta = <String>[
+      if (t.type.isNotEmpty) t.type,
+      if (t.episode.isNotEmpty) t.episode,
+      if (t.quality.isNotEmpty) t.quality,
+      if (t.score.isNotEmpty) '★ ${t.score}',
+    ].join('  ·  ');
+    return InkWell(
+      onTap: () => widget.onOpenTitle(t),
+      onLongPress: () => widget.onMetadata(t),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(_radius),
+              child: SizedBox(
+                width: 64,
+                height: 92,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _posterImage(t.posterUrl),
+                    if (ring != null)
+                      Center(
+                        child: SizedBox(
+                          width: 32,
+                          height: 32,
+                          child: CircularProgressIndicator(
+                            value: ring,
+                            strokeWidth: 2,
+                            color: _white,
+                            backgroundColor: const Color(0x33FFFFFF),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(t.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: _text,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600)),
+                  if (meta.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _mutedStyle),
+                  ],
+                  if (t.isDub || t.isSub) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      [if (t.isDub) 'Dub', if (t.isSub) 'Sub'].join(' · '),
+                      style: const TextStyle(color: _grayText, fontSize: 12),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -4545,6 +4637,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
   /// Which season group is open.
   int _openSeason = 0;
   bool _showAllEpisodes = false;
+  bool _episodesAscending = true;
 
   /// Watched fraction (0-1) per episode, keyed by entry data/name/url,
   /// filled from the watch history on load and as playback reports progress.
@@ -4644,6 +4737,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
           url: e.url,
         ),
     ];
+    final isYouTube = widget.title.providerId == 'youtube';
     // The player opens right away: it starts on the first source the media
     // call pushes and keeps adding the rest while the call runs.
     final pending = _requestLinks(entry).then((result) {
@@ -4700,8 +4794,88 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
             widget.onResumeEntryChanged?.call(key);
           }
         },
+        loadSimilar: isYouTube
+            ? () async {
+                // YouTube has no "related" endpoint here, so the similar
+                // drawer searches with the title and the uploader/artist,
+                // then dedupes what comes back.
+                final seen = <String>{widget.title.url};
+                final items = <PlayerEpisode>[];
+                for (final query in _similarQueries(_details?.cast ?? const [])
+                    .take(3)) {
+                  final res = await widget.call({
+                    'op': 'search',
+                    'provider': widget.title.providerId,
+                    'query': query,
+                  });
+                  for (final m in _mapList(res['items'])) {
+                    final t = _MediaTitle.fromMap(m);
+                    if (t.url.isEmpty || !seen.add(t.url)) continue;
+                    items.add(PlayerEpisode(
+                      name: t.name,
+                      subtitle: t.episode.isNotEmpty ? t.episode : t.type,
+                      url: t.url,
+                      data: t.posterUrl,
+                    ));
+                  }
+                  if (items.length >= 30) break;
+                }
+                return items;
+              }
+            : null,
+        resolveSimilar: isYouTube
+            ? (episode) async {
+                final res = await widget.call({
+                  'op': 'links',
+                  'provider': widget.title.providerId,
+                  'titleUrl': episode.url,
+                  'titleName': episode.name,
+                  'poster': episode.data,
+                  'entryName': episode.name,
+                  'entryData': '',
+                  'entryUrl': episode.url,
+                });
+                final resolved = PlayerLink.fromMap(res);
+                if (resolved.videoUrl.isEmpty && resolved.sources.isEmpty) {
+                  throw Exception(
+                      (res['error'] ?? 'No playable stream found').toString());
+                }
+                return resolved;
+              }
+            : null,
       ),
     ));
+  }
+
+  /// Search queries for the similar drawer: the title itself, then the
+  /// uploader/artist with the cleaned title, then the cleaned title and its
+  /// parts (YouTube titles carry the artist in parentheses or after a dash).
+  List<String> _similarQueries(List<String> cast) {
+    final queries = <String>[];
+    void add(String value) {
+      final q = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (q.length < 3 || queries.contains(q)) return;
+      queries.add(q);
+    }
+
+    final name = widget.title.name;
+    add(name);
+    final cleaned = name
+        .replaceAll(RegExp(r'[\(\[\{][^\)\]\}]*[\)\]\}]'), ' ')
+        .replaceAll(
+            RegExp(r'\b(official|video|lyrics?|audio|hd|mv|music)\b',
+                caseSensitive: false),
+            ' ')
+        .trim();
+    if (cast.isNotEmpty) {
+      final head = cleaned.split(RegExp(r'\s*[-–|]\s*')).first;
+      add('${cast.first} $head');
+    }
+    add(cleaned);
+    for (final part in cleaned.split(RegExp(r'\s*[-–|]\s*'))) {
+      add(part);
+    }
+    return queries;
   }
 
   /// Resolves [entry] and lets the user pick which source (server and
@@ -4874,17 +5048,19 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     }
     final details = _details;
     if (details == null) return const SizedBox.shrink();
+    final score = details.score.trim();
     final meta = <String>[
       if (details.type.isNotEmpty) details.type,
+      if (score.isNotEmpty)
+        RegExp(r'^\d+(\.\d+)?$').hasMatch(score) ? '$score/10.0' : score,
       if (details.year.isNotEmpty) details.year,
-      if (details.score.isNotEmpty) 'Rating: ${details.score}',
       if (details.status.isNotEmpty) details.status,
     ];
     return ListView(
       padding: EdgeInsets.zero,
       children: [
         SizedBox(
-          height: 200,
+          height: 240,
           child: Stack(
             fit: StackFit.expand,
             children: [
@@ -4893,13 +5069,13 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                height: 60,
+                height: 110,
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
-                      colors: [Color(0x00111111), Color(0xFF111111)],
+                      colors: [Color(0x00000000), Color(0xFF000000)],
                     ),
                   ),
                 ),
@@ -4947,40 +5123,90 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                 const SizedBox(height: 4),
                 GestureDetector(
                   onTap: () => setState(() => _expanded = !_expanded),
-                  child: Text(details.description,
-                      maxLines: _expanded ? null : 10,
-                      overflow: _expanded ? null : TextOverflow.ellipsis,
+                  child: Text(
+                      _expanded
+                          ? details.description
+                          : _collapsedDescription(details.description),
                       style: _bodyStyle),
                 ),
               ],
               if (details.cast.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Text('Cast: ${details.cast.join(', ')}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: _mutedStyle),
+                const SizedBox(height: 12),
+                const Text('Cast',
+                    style: TextStyle(
+                        color: _text,
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 112,
+                  child: ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: details.cast.length,
+                    itemBuilder: (context, i) {
+                      final name = details.cast[i];
+                      final initials = name
+                          .split(RegExp(r'\s+'))
+                          .where((part) => part.isNotEmpty)
+                          .take(2)
+                          .map((part) => part[0].toUpperCase())
+                          .join();
+                      return Container(
+                        width: 92,
+                        margin: const EdgeInsets.only(right: 8),
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 66,
+                              height: 66,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: _grayBg,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                    color: const Color(0x33FFFFFF)),
+                              ),
+                              child: Text(initials,
+                                  style: const TextStyle(
+                                      color: _text,
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.bold)),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(name,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                    color: _text,
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600)),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ],
               if (details.tags.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                const Text('Genres',
-                    style: TextStyle(color: _text, fontSize: 17)),
-                const SizedBox(height: 6),
+                const SizedBox(height: 12),
                 Wrap(
                   spacing: 5,
                   runSpacing: 5,
                   children: [
                     for (final tag in details.tags)
                       Container(
-                        height: 37,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        alignment: Alignment.center,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 9),
                         decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(100),
-                          border: Border.all(
-                              color: _primary.withValues(alpha: 0.25), width: 1),
+                          color: const Color(0xFF1E1E1E),
+                          borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(tag,
-                            style: const TextStyle(color: _text, fontSize: 12)),
+                            style: const TextStyle(
+                                color: _text,
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600)),
                       ),
                   ],
                 ),
@@ -5033,6 +5259,17 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     );
   }
 
+  /// The description cut at a word boundary with CloudStream's inline
+  /// "[more]" marker while collapsed.
+  String _collapsedDescription(String text) {
+    const limit = 230;
+    if (text.length <= limit) return text;
+    var cut = text.substring(0, limit);
+    final space = cut.lastIndexOf(' ');
+    if (space > 0) cut = cut.substring(0, space);
+    return '$cut… [more]';
+  }
+
   /// The episode list, grouped by season like CloudStream's result page: a
   /// season selector when there is more than one, the count, and per-episode
   /// watched progress from the watch history.
@@ -5048,16 +5285,45 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     return [
       Row(
         children: [
-          Expanded(
-            child: Text(
-              total == 1 ? '1 Episode' : '$total Episodes',
-              style: const TextStyle(color: _text, fontSize: 17),
+          if (total > 1)
+            GestureDetector(
+              onTap: () =>
+                  setState(() => _episodesAscending = !_episodesAscending),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: _grayBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0x33FFFFFF), width: 2),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text('Ep',
+                        style: TextStyle(
+                            color: _text,
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600)),
+                    Icon(
+                        _episodesAscending
+                            ? Icons.arrow_upward
+                            : Icons.arrow_downward,
+                        color: _text,
+                        size: 16),
+                  ],
+                ),
+              ),
             ),
+          const Spacer(),
+          Text(
+            total == 1 ? '1 Episode' : '$total Episodes',
+            style: const TextStyle(color: _text, fontSize: 16),
           ),
           if (total > 1)
-            TextButton.icon(
-              onPressed: () => setState(
-                  () => _showAllEpisodes = !_showAllEpisodes),
+            IconButton(
+              onPressed: () =>
+                  setState(() => _showAllEpisodes = !_showAllEpisodes),
               icon: Icon(
                 _showAllEpisodes
                     ? Icons.keyboard_arrow_up
@@ -5065,8 +5331,6 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                 color: _text,
                 size: 22,
               ),
-              label: Text(_showAllEpisodes ? 'Collapse' : 'Expand all',
-                  style: const TextStyle(color: _text, fontSize: 14)),
             ),
         ],
       ),
@@ -5110,22 +5374,33 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                       fontSize: 15,
                       fontWeight: FontWeight.bold)),
             ),
-          for (final e in g.episodes) _episodeItem(e),
+          for (final e in _ordered(g.episodes)) _episodeItem(e),
         ]
       else
-        for (final e in group.episodes) _episodeItem(e),
+        for (final e in _ordered(group.episodes)) _episodeItem(e),
     ];
   }
+
+  List<_Entry> _ordered(List<_Entry> episodes) => _episodesAscending
+      ? episodes
+      : episodes.reversed.toList();
 
   Widget _episodeItem(_Entry e) {
     final progress = _episodeProgressMap[e.data] ??
         _episodeProgressMap[e.name] ??
         _episodeProgressMap[e.url] ??
         0.0;
+    final poster = _details?.posterUrl ?? '';
     return _EpisodeRow(
       name: e.name,
       subtitle: e.subtitle,
       watched: progress,
+      thumbnail: poster.isNotEmpty ? poster : widget.title.posterUrl,
+      status: _status,
+      onStatus: () => _showStatusSheet(context, _status, (value) {
+        setState(() => _status = value);
+        widget.onStatusChanged(widget.title.url, value);
+      }),
       onDownload: () => _download(e),
       onTap: () => _play(e),
     );
@@ -5137,75 +5412,139 @@ class _EpisodeRow extends StatelessWidget {
     required this.name,
     this.subtitle = '',
     this.watched = 0.0,
+    this.thumbnail = '',
+    this.status = '',
     this.onDownload,
+    this.onStatus,
     required this.onTap,
   });
 
   final String name;
   final String subtitle;
 
-  /// Watched fraction (0-1), drawn as a ring around the play marker like
-  /// CloudStream's result_episode.xml.
+  /// Watched fraction (0-1), drawn as the bar at the bottom of the thumbnail.
   final double watched;
+  final String thumbnail;
+
+  /// The watch status shown next to the bookmark ("None" when unset).
+  final String status;
   final VoidCallback? onDownload;
+  final VoidCallback? onStatus;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final fraction = watched.clamp(0.0, 1.0).toDouble();
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 50,
-        margin: const EdgeInsets.only(bottom: 5),
+        height: 96,
+        margin: const EdgeInsets.only(bottom: 8),
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(_radius),
-          border: Border.all(color: _grayText, width: 0.5),
+          color: const Color(0xFF141414),
+          borderRadius: BorderRadius.circular(10),
         ),
         child: Row(
           children: [
-            const SizedBox(width: 8),
             SizedBox(
-              width: 30,
-              height: 30,
+              width: 150,
+              height: double.infinity,
               child: Stack(
-                alignment: Alignment.center,
+                fit: StackFit.expand,
                 children: [
-                  const Icon(Icons.play_arrow, color: _text, size: 26),
-                  if (watched > 0.01)
-                    SizedBox(
-                      width: 30,
-                      height: 30,
-                      child: CircularProgressIndicator(
-                        value: watched.clamp(0.0, 1.0).toDouble(),
-                        strokeWidth: 2,
-                        color: _white,
-                        backgroundColor: const Color(0x4D121212),
+                  if (thumbnail.isEmpty)
+                    const ColoredBox(color: _iconGray)
+                  else
+                    _posterImage(thumbnail),
+                  const ColoredBox(color: Color(0x33000000)),
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: const BoxDecoration(
+                          color: Colors.black54, shape: BoxShape.circle),
+                      child: const Icon(Icons.play_arrow,
+                          color: Colors.white, size: 26),
+                    ),
+                  ),
+                  if (fraction > 0.01)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: 5,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          const ColoredBox(color: Color(0x66FFFFFF)),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: FractionallySizedBox(
+                              widthFactor: fraction,
+                              heightFactor: 1,
+                              child: const ColoredBox(color: _primary),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                 ],
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 12),
             Expanded(
-              child: Text(name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: _text, fontSize: 14)),
-            ),
-            if (subtitle.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(left: 8, right: 10),
-                child: Text(subtitle,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: _grayText, fontSize: 12)),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: _text,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600)),
+                  if (subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: _grayText, fontSize: 12)),
+                  ],
+                  if (onStatus != null) ...[
+                    const SizedBox(height: 6),
+                    GestureDetector(
+                      onTap: onStatus,
+                      behavior: HitTestBehavior.opaque,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.bookmark,
+                              color: status.isEmpty ? _white : _primary,
+                              size: 16),
+                          const SizedBox(width: 4),
+                          Text(status.isEmpty ? 'None' : status,
+                              style: TextStyle(
+                                  color: status.isEmpty ? _white : _primary,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
               ),
+            ),
             if (onDownload != null)
               IconButton(
                 onPressed: onDownload,
                 icon: const Icon(Icons.download_outlined,
-                    color: _grayText, size: 21),
-              ),
+                    color: _text, size: 22),
+              )
+            else
+              const SizedBox(width: 12),
           ],
         ),
       ),

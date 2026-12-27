@@ -807,6 +807,8 @@ class CloudStreamPlayerScreen extends StatefulWidget {
     this.onEpisodeChanged,
     this.pendingLink,
     this.liveSources,
+    this.loadSimilar,
+    this.resolveSimilar,
   });
 
   final String title;
@@ -826,6 +828,13 @@ class CloudStreamPlayerScreen extends StatefulWidget {
   /// (`hostMediaPush`), already filtered to this extension. Each event is
   /// `{type: sources, tag, sources, subtitles}`.
   final Stream<Map<String, dynamic>>? liveSources;
+
+  /// Loads the "similar" drawer: related videos for this title (YouTube:
+  /// matched from the title and uploader/artist). Null hides the drawer.
+  final Future<List<PlayerEpisode>> Function()? loadSimilar;
+
+  /// Resolves one similar entry into a playable link, replacing playback.
+  final Future<PlayerLink?> Function(PlayerEpisode episode)? resolveSimilar;
 
   @override
   State<CloudStreamPlayerScreen> createState() =>
@@ -855,6 +864,15 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   bool _lockedUiVisible = false;
   bool _episodesOpen = false;
   bool _wasPlayingBeforeEpisodes = false;
+
+  // The similar video that replaced playback (its title replaces the header,
+  // and its url marks that the sheet's pick was used).
+  String? _similarActiveUrl;
+  String? _similarTitle;
+
+  // True while the app is in picture-in-picture, so the lifecycle callback
+  // doesn't try to enter it again.
+  bool _inPip = false;
 
   int _resizeMode = MediaSettings.resizeMode;
   double _speed = 1.0;
@@ -937,12 +955,20 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive) {
-      final c = _controller;
-      if (c != null && c.value.isPlaying) {
-        unawaited(c.pause());
-      }
+    if (state == AppLifecycleState.resumed) {
+      _inPip = false;
+      return;
+    }
+    // Keep playing in the background (music from YouTube and other audio
+    // providers) and mirror the video into picture-in-picture when the app
+    // leaves the foreground, like CloudStream. Playback is never paused here:
+    // PiP continues it, and background audio is a feature.
+    final c = _controller;
+    if (state == AppLifecycleState.inactive &&
+        c != null &&
+        c.value.isPlaying &&
+        !_inPip) {
+      unawaited(_enterPip());
     }
   }
 
@@ -977,6 +1003,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   bool get _hasEpisodes => widget.episodes.length > 1;
 
   String get _displayTitle {
+    final similar = _similarTitle;
+    if (similar != null && similar.isNotEmpty) return similar;
     if (widget.episodes.isNotEmpty &&
         _episodeIndex >= 0 &&
         _episodeIndex < widget.episodes.length) {
@@ -1260,6 +1288,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     widget.onEpisodeChanged?.call(index);
     setState(() {
       _episodeIndex = index;
+      _similarTitle = null;
+      _similarActiveUrl = null;
       _sources = resolved.sources.isNotEmpty
           ? List<PlayerSource>.from(resolved.sources)
           : [
@@ -1270,6 +1300,211 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
               ),
             ];
       _sourceIndex = 0;
+      _subtitles = List<PlayerSubtitle>.from(resolved.subtitles);
+      _subtitleIndex = _subtitles.isEmpty ? 0 : 1;
+      _subtitleDelayMs = 0;
+      _subtitleRequest++;
+    });
+    await _loadVideo();
+  }
+
+  /// The "similar" drawer: related videos from [CloudStreamPlayerScreen.loadSimilar]
+  /// (YouTube: matched from the title and uploader/artist). Picking one
+  /// resolves it and replaces playback in this player.
+  Future<void> _showSimilarSheet() async {
+    final loader = widget.loadSimilar;
+    final resolver = widget.resolveSimilar;
+    if (loader == null || resolver == null) return;
+    final c = _controller;
+    final wasPlaying = c?.value.isPlaying ?? false;
+    if (wasPlaying) unawaited(c!.pause());
+    final itemsFuture = loader();
+    if (!mounted) return;
+    PlayerEpisode? picked;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: _black,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.sizeOf(ctx).height * 0.6,
+          child: FutureBuilder<List<PlayerEpisode>>(
+            future: itemsFuture,
+            builder: (ctx, snapshot) {
+              final items = snapshot.data ?? const <PlayerEpisode>[];
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 6, 8),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text('Similar',
+                              style: TextStyle(
+                                  color: _text,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold)),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(Icons.close,
+                              color: _grayText, size: 22),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: snapshot.connectionState != ConnectionState.done
+                        ? const Center(
+                            child: CircularProgressIndicator(color: _text))
+                        : items.isEmpty
+                            ? const Center(
+                                child: Text(
+                                  'No similar videos found',
+                                  style: TextStyle(color: _grayText),
+                                ),
+                              )
+                            : ListView.builder(
+                                padding: EdgeInsets.zero,
+                                itemCount: items.length,
+                                itemBuilder: (context, index) {
+                                  final item = items[index];
+                                  final active = _similarActiveUrl != null &&
+                                      _similarActiveUrl ==
+                                          (item.url.isNotEmpty
+                                              ? item.url
+                                              : item.name);
+                                  return InkWell(
+                                    onTap: () {
+                                      picked = item;
+                                      Navigator.pop(ctx);
+                                    },
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 16, vertical: 10),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            width: 36,
+                                            height: 36,
+                                            decoration: BoxDecoration(
+                                              color: active
+                                                  ? _primary
+                                                  : _iconGray,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            child: Icon(
+                                              active
+                                                  ? Icons.play_arrow
+                                                  : Icons.video_library_outlined,
+                                              color: _text,
+                                              size: 18,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(item.name,
+                                                    maxLines: 2,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      color: active
+                                                          ? _primary
+                                                          : _text,
+                                                      fontSize: 14,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    )),
+                                                if (item.subtitle.isNotEmpty)
+                                                  Text(item.subtitle,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                          color: _grayText,
+                                                          fontSize: 11)),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    final choice = picked;
+    if (choice != null) {
+      await _playSimilar(choice);
+    } else if (wasPlaying) {
+      await _controller?.play();
+    }
+  }
+
+  /// Resolves a similar entry and plays it here, keeping the player open.
+  Future<void> _playSimilar(PlayerEpisode episode) async {
+    final resolver = widget.resolveSimilar;
+    if (resolver == null) return;
+    setState(() {
+      _switching = true;
+      _loading = true;
+      _error = null;
+      _isShowing = false;
+    });
+    PlayerLink? link;
+    String? error;
+    try {
+      link = await resolver(episode);
+    } catch (e) {
+      error = e.toString().replaceFirst('Exception: ', '');
+    }
+    if (!mounted) return;
+    if (link == null || (link.videoUrl.isEmpty && link.sources.isEmpty)) {
+      setState(() {
+        _loading = false;
+        _switching = false;
+        _error = error ?? 'No playable stream found';
+      });
+      return;
+    }
+    final resolved = link!;
+    // The previous video's live pushes no longer belong to what is playing.
+    _liveSub?.cancel();
+    _liveSub = null;
+    setState(() {
+      _similarTitle = episode.name;
+      _similarActiveUrl =
+          episode.url.isNotEmpty ? episode.url : episode.name;
+      _sources = resolved.sources.isNotEmpty
+          ? List<PlayerSource>.from(resolved.sources)
+          : [
+              PlayerSource(
+                url: resolved.videoUrl,
+                headers: resolved.headers,
+                label: 'Default',
+              ),
+            ];
+      _sourceIndex = 0;
+      _seenSourceUrls
+        ..clear()
+        ..addAll(_sources.map((source) => source.url));
       _subtitles = List<PlayerSubtitle>.from(resolved.subtitles);
       _subtitleIndex = _subtitles.isEmpty ? 0 : 1;
       _subtitleDelayMs = 0;
@@ -1715,45 +1950,6 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
         primaryVelocity: details.velocity.pixelsPerSecond.dx));
   }
 
-  /// Saves a stream for offline viewing: the source is picked from the
-  /// resolved list, so the user chooses the server and resolution.
-  Future<void> _downloadCurrent() async {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (_sources.isEmpty) {
-      messenger?.showSnackBar(
-          const SnackBar(content: Text('Nothing to download yet')));
-      return;
-    }
-    final source = await showDownloadSourcePicker(
-      context,
-      _sources,
-      title: _displayTitle,
-    );
-    if (source == null) return;
-    final item = await MediaDownloads.instance.add(
-      titleName: widget.title,
-      titleUrl: widget.title,
-      providerId: '',
-      entryName: _displayTitle,
-      url: source.url,
-      headers: source.headers,
-    );
-    if (item != null && _subtitles.isNotEmpty) {
-      await MediaDownloads.instance.addSubtitles(item, [
-        for (final subtitle in _subtitles)
-          DownloadSubtitle(
-            url: subtitle.url,
-            label: subtitle.label,
-            headers: subtitle.headers,
-          ),
-      ]);
-    }
-    messenger?.showSnackBar(SnackBar(
-        content: Text(item == null
-            ? 'Already downloaded or downloading'
-            : 'Download started: ${item.titleName}')));
-  }
-
   Future<void> _restart() async {
     final c = _controller;
     if (c == null || !c.value.isInitialized) return;
@@ -1764,10 +1960,14 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   }
 
   Future<void> _enterPip() async {
+    if (_inPip) return;
     final size = _controller?.value.size ?? Size.zero;
     final width = size.width > 0 ? size.width.round() : 16;
     final height = size.height > 0 ? size.height.round() : 9;
-    await PipService.enter(width: width, height: height);
+    final entered = await PipService.enter(width: width, height: height);
+    if (entered) _inPip = true;
+    // When the system refuses PiP the video keeps playing in the background
+    // (audio for music providers), which is what the user asked for.
   }
 
   void _handlePanStart(DragStartDetails details) {
@@ -3130,16 +3330,17 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                                         onTap: _cycleResize,
                                       ),
                                       _ControlButton(
-                                        icon: Icons.download_outlined,
-                                        label: 'Download',
-                                        onTap: () =>
-                                            unawaited(_downloadCurrent()),
-                                      ),
-                                      _ControlButton(
                                         icon: Icons.picture_in_picture_alt,
                                         label: 'PiP',
                                         onTap: () => unawaited(_enterPip()),
                                       ),
+                                      if (widget.loadSimilar != null)
+                                        _ControlButton(
+                                          icon: Icons.auto_awesome,
+                                          label: 'Similar',
+                                          onTap: () =>
+                                              unawaited(_showSimilarSheet()),
+                                        ),
                                       _ControlButton(
                                         icon: Icons.speed,
                                         label: _formatSpeed(_speed),
