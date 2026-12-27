@@ -9,6 +9,9 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Host-side tooling for compiling extensions to precompiled AST bundles
+  # (tool/extension_cli.dart compile). Pure Dart, never imported by the app.
+  tom_ast_generator: ^0.2.17
   llamadart: ^0.33.0
   flutter_peer: ^0.0.3
   image: ^4.11.1
@@ -47,6 +50,10 @@ dependencies:
   video_player: ^2.9.2
   tom_d4rt: ^1.289.0
   tom_d4rt_flutter: ^1.13.4
+  # Analyzer-free runtime for precompiled AST extension bundles. 2.0.0 is the
+  # last line that supports Flutter 3.47 (3.x needs Flutter 3.50+).
+  tom_d4rt_ast: ^0.276.0
+  tom_d4rt_flutter_ast: 2.0.0
 
 dev_dependencies:
   flutter_test:

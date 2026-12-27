@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart';
+import 'package:buckme_savings/extensions/bundle_paths.dart';
 import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -35,18 +36,18 @@ class InstalledExtension {
   final int installedAt;
 
   InstalledExtension copyWith({bool? enabled}) => InstalledExtension(
-        manifest: manifest,
-        sources: sources,
-        enabled: enabled ?? this.enabled,
-        installedAt: installedAt,
-      );
+    manifest: manifest,
+    sources: sources,
+    enabled: enabled ?? this.enabled,
+    installedAt: installedAt,
+  );
 
   Map<String, dynamic> toJson() => {
-        'manifest': manifest.toJson(),
-        'sources': sources,
-        'enabled': enabled,
-        'installedAt': installedAt,
-      };
+    'manifest': manifest.toJson(),
+    'sources': sources,
+    'enabled': enabled,
+    'installedAt': installedAt,
+  };
 
   static InstalledExtension? fromJson(Map<String, dynamic> json) {
     final manifestJson = json['manifest'];
@@ -111,11 +112,9 @@ class ExtensionManager {
 
   /// Enabled extensions contributing to [slot], in install order.
   List<InstalledExtension> contributorsTo(String slot) => [
-        for (final e in _installed)
-          if (e.enabled &&
-              e.manifest.contributions.firstInSlot(slot) != null)
-            e
-      ];
+    for (final e in _installed)
+      if (e.enabled && e.manifest.contributions.firstInSlot(slot) != null) e,
+  ];
 
   /// Enabled extensions contributing a nav-bar item, in install order.
   /// Capped so a user who installs many cannot crowd out the app's own tabs.
@@ -173,15 +172,14 @@ class ExtensionManager {
   /// Validates and installs a bundle. A bundle whose manifest is invalid or
   /// whose entrypoint is missing is rejected. Returns an error string on
   /// rejection.
-  Future<String?> install({
-    required Map<String, String> sources,
-  }) async {
+  Future<String?> install({required Map<String, String> sources}) async {
     await _ensureLoaded();
     final manifestRaw = sources['manifest.json'];
     if (manifestRaw == null) return 'The bundle has no manifest.json';
     final (manifest, error) = ExtensionManifest.parse(manifestRaw);
     if (manifest == null) return error;
-    if (sources[manifest.entrypoint] == null) {
+    final hasAst = (sources[kAstBundleSourceKey] ?? '').isNotEmpty;
+    if (!hasAst && sources[manifest.entrypoint] == null) {
       return 'The entrypoint ${manifest.entrypoint} is missing';
     }
     // Replace an existing install (an update), else add. An update keeps the
@@ -192,12 +190,14 @@ class ExtensionManager {
     ];
     final wasEnabled = previous.isEmpty ? true : previous.first.enabled;
     _installed.removeWhere((e) => e.manifest.id == manifest.id);
-    _installed.add(InstalledExtension(
-      manifest: manifest,
-      sources: sources,
-      enabled: wasEnabled,
-      installedAt: DateTime.now().millisecondsSinceEpoch,
-    ));
+    _installed.add(
+      InstalledExtension(
+        manifest: manifest,
+        sources: sources,
+        enabled: wasEnabled,
+        installedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
     await _save();
     return null;
   }
@@ -226,7 +226,10 @@ class ExtensionManager {
 
   /// Revokes one permission for [id]. Returns false when the extension
   /// never had it.
-  Future<bool> revokePermission(String id, ExtensionPermission permission) async {
+  Future<bool> revokePermission(
+    String id,
+    ExtensionPermission permission,
+  ) async {
     await _ensureLoaded();
     final ext = byId(id);
     if (ext == null) return false;
@@ -237,7 +240,10 @@ class ExtensionManager {
   }
 
   /// Restores a revoked permission.
-  Future<void> restorePermission(String id, ExtensionPermission permission) async {
+  Future<void> restorePermission(
+    String id,
+    ExtensionPermission permission,
+  ) async {
     await _ensureLoaded();
     _revokedKeys.remove('$id:${permission.wireName}');
     await _saveRevoked();
@@ -245,7 +251,10 @@ class ExtensionManager {
 
   Future<void> _saveRevoked() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList('extension_revoked_permissions', _revokedKeys.toList());
+    await prefs.setStringList(
+      'extension_revoked_permissions',
+      _revokedKeys.toList(),
+    );
   }
 
   /// Grants for an extension: its manifest permissions minus the ones the
@@ -271,8 +280,8 @@ class ExtensionManager {
   Future<String?> installFromFiles(List<File> files) async {
     final sources = <String, String>{};
     for (final f in files) {
-      sources[f.path.split(Platform.pathSeparator).last] =
-          await f.readAsString();
+      sources[f.path.split(Platform.pathSeparator).last] = await f
+          .readAsString();
     }
     return install(sources: sources);
   }

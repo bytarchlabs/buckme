@@ -6,8 +6,7 @@
 // rejected before the interpreter ever sees it.
 
 /// Matches `import '...'` / `import "..."` directives in Dart source.
-final RegExp extensionImportPattern =
-    RegExp(r'''import\s+['"]([^'"]+)['"]''');
+final RegExp extensionImportPattern = RegExp(r'''import\s+['"]([^'"]+)['"]''');
 
 /// Thrown when an import is malformed or points outside the bundle.
 class BundleImportException implements Exception {
@@ -49,13 +48,16 @@ String? resolveBundleImport(String importer, String raw) {
   }
   if (uri.hasScheme) {
     throw BundleImportException(
-        'Import "$raw" is not part of the extension bundle');
+      'Import "$raw" is not part of the extension bundle',
+    );
   }
   final resolved = uri.toString();
   if (resolved.isEmpty ||
       resolved.startsWith('/') ||
       resolved.split('/').contains('..')) {
-    throw BundleImportException('Import "$raw" is outside the extension bundle');
+    throw BundleImportException(
+      'Import "$raw" is outside the extension bundle',
+    );
   }
   return resolved;
 }
@@ -65,7 +67,9 @@ String? resolveBundleImport(String importer, String raw) {
 /// entrypoint or a transitively imported file is missing, or when an import
 /// escapes the bundle.
 Map<String, String> resolveBundleSources(
-    String entrypoint, Map<String, String> sources) {
+  String entrypoint,
+  Map<String, String> sources,
+) {
   final resolved = <String, String>{};
   final pending = <String>[entrypoint];
   while (pending.isNotEmpty) {
@@ -74,7 +78,8 @@ Map<String, String> resolveBundleSources(
     final source = sources[path];
     if (source == null) {
       throw BundleImportException(
-          'Import "$path" is not part of the extension bundle');
+        'Import "$path" is not part of the extension bundle',
+      );
     }
     resolved[path] = source;
     for (final match in extensionImportPattern.allMatches(source)) {

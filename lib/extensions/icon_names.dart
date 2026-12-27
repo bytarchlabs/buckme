@@ -5,8 +5,15 @@
 // manifest is data (not code), so the host has to resolve the name itself;
 // this allowlist is the contract. Every name here is an icon already used
 // by a working example extension or a host nav entry.
+//
+// The name table lives in `icon_names_data.dart` so plain-Dart tooling (the
+// packaging CLI, which runs without the Flutter SDK) can validate manifests
+// against the same allowlist.
 
 import 'package:flutter/material.dart';
+
+export 'package:buckme_savings/extensions/icon_names_data.dart'
+    show isBridgedIconName, kBridgedIconNames;
 
 const Map<String, IconData> kBridgedIcons = {
   'add': Icons.add,
@@ -50,9 +57,6 @@ const Map<String, IconData> kBridgedIcons = {
 
 /// The icon for a manifest icon name, or null when it is not bridged.
 IconData? bridgedIconByName(String name) => kBridgedIcons[name.trim()];
-
-/// Whether [name] is one of the icons extensions may reference.
-bool isBridgedIconName(String name) => kBridgedIcons.containsKey(name.trim());
 
 /// Parses a `#RRGGBB` contribution color, falling back to [accent].
 Color contributionColor(String hex, {Color accent = const Color(0xFFA855F7)}) {

@@ -12,6 +12,8 @@
 
 import 'package:flutter/material.dart';
 
+import 'package:buckme_savings/extensions/access_code.dart';
+import 'package:buckme_savings/extensions/access_store.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -19,6 +21,7 @@ import 'package:buckme_savings/extensions/registry.dart';
 import 'package:buckme_savings/services/extension_task_service.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/extension_access_dialog.dart';
 
 class ExtensionDetailScreen extends StatefulWidget {
   const ExtensionDetailScreen({
@@ -64,6 +67,10 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
   bool _checkingUpdate = true;
   bool _updating = false;
 
+  // Subscription state for the installed manifest (null while checking or
+  // for a free extension).
+  ExtensionAccessStatus? _accessStatus;
+
   bool _lookupEnabled() {
     final ext = ExtensionManager.instance.byId(widget.manifest.id);
     return ext?.enabled ?? false;
@@ -73,6 +80,39 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
   void initState() {
     super.initState();
     _checkForUpdate();
+    _loadAccess();
+  }
+
+  /// The manifest to trust for what is installed (a marketplace listing can
+  /// be newer than what is on the phone).
+  ExtensionManifest get _currentManifest =>
+      ExtensionManager.instance.byId(widget.manifest.id)?.manifest ??
+      widget.manifest;
+
+  Future<void> _loadAccess() async {
+    final manifest = _currentManifest;
+    if (manifest.access == null) {
+      if (mounted && _accessStatus != null) {
+        setState(() => _accessStatus = null);
+      }
+      return;
+    }
+    final status = await ExtensionAccessStore.instance.statusFor(manifest);
+    if (!mounted) return;
+    setState(() => _accessStatus = status);
+  }
+
+  Future<void> _enterCode() async {
+    final manifest = _currentManifest;
+    final expiry = await showExtensionAccessDialog(
+      context,
+      manifest: manifest,
+      initialMessage: _accessStatus?.message ?? '',
+    );
+    if (expiry == null || !mounted) return;
+    AppToast.success(
+        context, 'Access activated until ${formatAccessDate(expiry)}');
+    await _loadAccess();
   }
 
   /// Looks the extension up in the registry listings and keeps the newest
@@ -116,6 +156,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
       _enabled = ext?.enabled ?? false;
       _installedVersion = ext?.manifest.version;
     });
+    _loadAccess();
   }
 
   Future<void> _updateNow() async {
@@ -183,7 +224,7 @@ class _ExtensionDetailScreenState extends State<ExtensionDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final manifest = widget.manifest;
+    final manifest = _currentManifest;
     final isInstalled = _installedVersion != null;
     final grants = ExtensionManager.instance.grantsForSync(manifest.id);
     final revoked = manifest.permissions

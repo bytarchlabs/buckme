@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import 'package:buckme_savings/extensions/access_code.dart';
+import 'package:buckme_savings/extensions/access_store.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -7,6 +10,8 @@ import 'package:buckme_savings/extensions/runtime.dart';
 import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/screens/native_media_center.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
+import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/widgets/extension_access_dialog.dart';
 
 /// Renders one installed extension's UI inline: the runtime interprets the
 /// bundle's entrypoint and this screen hosts the resulting widget. A load
@@ -50,6 +55,12 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
   bool _extensionHasBar = false;
   // The extension should get a back arrow, injected into its bars.
   bool _backInjected = false;
+
+  // Subscription gate: the manifest has an `access` block and no valid code
+  // is stored, so the extension must not be built at all.
+  bool _accessLocked = false;
+  ExtensionAccessStatus? _accessStatus;
+
   final GlobalKey _extensionKey = GlobalKey();
 
   @override
@@ -120,7 +131,25 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
       });
       return;
     }
-    setState(() => _title = ext.manifest.name);
+    setState(() {
+      _title = ext.manifest.name;
+      _loading = true;
+      _error = null;
+      _accessLocked = false;
+      _accessStatus = null;
+    });
+    // A subscription extension stays locked until a valid, unexpired code
+    // is stored. Nothing from the bundle runs while locked.
+    final access = await ExtensionAccessStore.instance.statusFor(ext.manifest);
+    if (!mounted) return;
+    if (access.required && !access.unlocked) {
+      setState(() {
+        _accessStatus = access;
+        _accessLocked = true;
+        _loading = false;
+      });
+      return;
+    }
     try {
       final grants =
           await ExtensionManager.instance.grantsFor(ext.manifest.id);
@@ -162,8 +191,49 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
     }
   }
 
+  /// Opens the access-code dialog and reloads the extension when a code is
+  /// accepted, so the paywall turns into the extension without a restart.
+  Future<void> _enterCode() async {
+    final ext = ExtensionManager.instance.byId(widget.extensionId);
+    if (ext == null) return;
+    final expiry = await showExtensionAccessDialog(
+      context,
+      manifest: ext.manifest,
+      initialMessage: _accessStatus?.message ?? '',
+    );
+    if (expiry == null || !mounted) return;
+    AppToast.success(
+        context, 'Access activated until ${formatAccessDate(expiry)}');
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_accessLocked) {
+      final ext = ExtensionManager.instance.byId(widget.extensionId);
+      return Scaffold(
+        backgroundColor: AppTheme.bg,
+        appBar: AppBar(
+          backgroundColor: AppTheme.bg,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          foregroundColor: AppTheme.textDark,
+          title: Text(_title,
+              style: const TextStyle(
+                  color: AppTheme.textDark,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800)),
+        ),
+        body: SafeArea(
+          top: false,
+          child: _AccessGate(
+            manifest: ext?.manifest,
+            status: _accessStatus,
+            onEnterCode: _enterCode,
+          ),
+        ),
+      );
+    }
     if (_nativeMedia &&
         _nativeManifest != null &&
         _nativeSources != null &&
@@ -403,4 +473,122 @@ Widget? _inject(Widget? widget, BuildContext context) {
         child: _inject(widget.child, context) ?? widget.child);
   }
   return widget;
+}
+
+/// The paywall shown instead of a subscription extension's UI while it is
+/// locked. The extension's Dart source is never loaded, so a locked bundle
+/// cannot run anything.
+class _AccessGate extends StatelessWidget {
+  const _AccessGate({
+    required this.manifest,
+    required this.status,
+    required this.onEnterCode,
+  });
+
+  final ExtensionManifest? manifest;
+  final ExtensionAccessStatus? status;
+  final VoidCallback onEnterCode;
+
+  Future<void> _openStore(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final access = manifest?.access;
+    final name = manifest?.name ?? 'This extension';
+    final message = status?.message ?? '';
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 68,
+              height: 68,
+              decoration: BoxDecoration(
+                color: AppTheme.primary.withValues(alpha: 0.14),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.lock_outline_rounded,
+                  color: AppTheme.primary, size: 32),
+            ),
+            const SizedBox(height: 18),
+            const Text(
+              'Access code required',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: AppTheme.textDark,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '$name is a subscription extension. Enter your access code to '
+              'unlock it on this phone.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  color: AppTheme.textMuted, fontSize: 13, height: 1.45),
+            ),
+            if (access != null && access.hint.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                decoration: BoxDecoration(
+                  color: AppTheme.card,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  access.hint,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      color: AppTheme.textDark, fontSize: 12.5, height: 1.4),
+                ),
+              ),
+            ],
+            if (message.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: AppTheme.warning, fontSize: 12.5, height: 1.4),
+              ),
+            ],
+            const SizedBox(height: 22),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: onEnterCode,
+                style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.primary,
+                    padding: const EdgeInsets.symmetric(vertical: 13)),
+                icon: const Icon(Icons.vpn_key_rounded, size: 18),
+                label: const Text('Enter access code'),
+              ),
+            ),
+            if (access != null && access.url.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: () => _openStore(access.url),
+                icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                label: const Text('Get access'),
+              ),
+            ],
+            const SizedBox(height: 14),
+            const Text(
+              'Codes are checked on this phone and expire automatically.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

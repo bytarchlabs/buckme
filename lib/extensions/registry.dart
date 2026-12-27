@@ -16,6 +16,9 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:buckme_savings/extensions/ast_bundle_codec.dart'
+    show kAstBundleSourceKey;
+import 'package:buckme_savings/extensions/bundle_paths.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 
 /// One extension release found in a registry repo.
@@ -73,8 +76,9 @@ class ExtensionRegistry {
     return 0;
   }
 
-  static final RegExp _repoPattern =
-      RegExp(r'^(?![-.])([\w-]+(?:\.[\w-]+)*)/([-.\w]+)$');
+  static final RegExp _repoPattern = RegExp(
+    r'^(?![-.])([\w-]+(?:\.[\w-]+)*)/([-.\w]+)$',
+  );
 
   /// Normalizes a repo reference to `owner/name`. Accepts `owner/name` and
   /// GitHub links such as `https://github.com/owner/name`,
@@ -84,7 +88,8 @@ class ExtensionRegistry {
     var value = input.trim();
     if (value.isEmpty) {
       throw ArgumentError(
-          'Use owner/name or a GitHub link, e.g. alice/buckme-extensions');
+        'Use owner/name or a GitHub link, e.g. alice/buckme-extensions',
+      );
     }
     if (value.startsWith('buckme://')) {
       final parsed = parseInstallLink(value);
@@ -97,17 +102,19 @@ class ExtensionRegistry {
         value.startsWith('github.com/') ||
         value.startsWith('www.github.com/')) {
       final uri = Uri.tryParse(
-          value.contains('://') ? value : 'https://$value');
+        value.contains('://') ? value : 'https://$value',
+      );
       if (uri == null ||
           (uri.host != 'github.com' && uri.host != 'www.github.com')) {
         throw ArgumentError(
-            'Use a GitHub repo link, e.g. https://github.com/alice/buckme-extensions');
+          'Use a GitHub repo link, e.g. https://github.com/alice/buckme-extensions',
+        );
       }
-      final segments =
-          uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
       if (segments.length < 2) {
         throw ArgumentError(
-            'Use a GitHub repo link, e.g. https://github.com/alice/buckme-extensions');
+          'Use a GitHub repo link, e.g. https://github.com/alice/buckme-extensions',
+        );
       }
       var repo = segments[1];
       if (repo.endsWith('.git')) {
@@ -120,7 +127,8 @@ class ExtensionRegistry {
     if (!_repoPattern.hasMatch(value) ||
         value.split('/').any((seg) => seg == '.' || seg == '..')) {
       throw ArgumentError(
-          'Use owner/name or a GitHub repo link, e.g. alice/buckme-extensions');
+        'Use owner/name or a GitHub repo link, e.g. alice/buckme-extensions',
+      );
     }
     return value;
   }
@@ -142,18 +150,19 @@ class ExtensionRegistry {
       final uri = Uri.tryParse(value);
       if (uri == null || uri.host != 'extension') return null;
       final id = (uri.queryParameters['id'] ?? '').trim();
-      var rawRepo = (uri.queryParameters['repo'] ??
-              uri.queryParameters['url'] ??
-              '')
-          .trim();
+      var rawRepo =
+          (uri.queryParameters['repo'] ?? uri.queryParameters['url'] ?? '')
+              .trim();
       if (rawRepo.isEmpty) {
-        final segments =
-            uri.pathSegments.where((s) => s.isNotEmpty).toList();
+        final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
         if (segments.length >= 2) rawRepo = '${segments[0]}/${segments[1]}';
       }
       if (rawRepo.isEmpty) return null;
       try {
-        return (repo: normalizeRepo(rawRepo), extensionId: id.isEmpty ? null : id);
+        return (
+          repo: normalizeRepo(rawRepo),
+          extensionId: id.isEmpty ? null : id,
+        );
       } catch (_) {
         return null;
       }
@@ -252,20 +261,24 @@ class ExtensionRegistry {
     try {
       // A timestamped url so a CDN cache never serves an old catalog.
       final res = await c
-          .get(Uri.parse(
-              '$officialIndexUrl?v=${DateTime.now().millisecondsSinceEpoch}'))
+          .get(
+            Uri.parse(
+              '$officialIndexUrl?v=${DateTime.now().millisecondsSinceEpoch}',
+            ),
+          )
           .timeout(const Duration(seconds: 15));
       if (res.statusCode != 200) {
         return (<CatalogEntry>[], <String>[]);
       }
-      final decoded = jsonDecode(_stripBom(utf8.decode(res.bodyBytes,
-          allowMalformed: true)));
+      final decoded = jsonDecode(
+        _stripBom(utf8.decode(res.bodyBytes, allowMalformed: true)),
+      );
       if (decoded is! Map<String, dynamic>) {
         return (<CatalogEntry>[], <String>[]);
       }
       final categories = [
         for (final c in decoded['categories'] ?? const [])
-          if (c is String && c.isNotEmpty) c
+          if (c is String && c.isNotEmpty) c,
       ];
       final entries = <CatalogEntry>[];
       for (final raw in decoded['extensions'] ?? const []) {
@@ -350,12 +363,14 @@ class ExtensionRegistry {
       // The tag must name this extension and version, so a release cannot
       // advertise a different id than the one users browse.
       if (tag != '${manifest.id}@${manifest.version}') continue;
-      out.add(RegistryListing(
-        manifest: manifest,
-        repo: repo,
-        tag: tag,
-        assetUrls: assets,
-      ));
+      out.add(
+        RegistryListing(
+          manifest: manifest,
+          repo: repo,
+          tag: tag,
+          assetUrls: assets,
+        ),
+      );
     }
     return out;
   }
@@ -372,6 +387,13 @@ class ExtensionRegistry {
     try {
       for (final entry in listing.assetUrls.entries) {
         if (entry.key == 'integrity.json') continue;
+        if (entry.key == kAstBundleSourceKey) {
+          // Precompiled AST bundles are binary (gzip): keep the bytes as
+          // base64 text so the rest of the install pipeline stays strings.
+          final bytes = await _getBytes(c, entry.value);
+          sources[kAstBundleSourceKey] = base64Encode(bytes);
+          continue;
+        }
         final text = await _getText(c, entry.value);
         // manifest.json keeps its own name; other assets decode their path.
         final path = entry.key == 'manifest.json'
@@ -385,9 +407,26 @@ class ExtensionRegistry {
     return sources;
   }
 
+  Future<List<int>> _getBytes(http.Client c, String url) async {
+    final res = await c
+        .get(
+          Uri.parse(url),
+          headers: const {'Accept': 'application/octet-stream'},
+        )
+        .timeout(const Duration(seconds: 40));
+    if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
+    if (res.bodyBytes.length > 32 * 1024 * 1024) {
+      throw Exception('Asset is too large');
+    }
+    return res.bodyBytes;
+  }
+
   Future<String> _getText(http.Client c, String url) async {
     final res = await c
-        .get(Uri.parse(url), headers: const {'Accept': 'application/octet-stream'})
+        .get(
+          Uri.parse(url),
+          headers: const {'Accept': 'application/octet-stream'},
+        )
         .timeout(const Duration(seconds: 20));
     if (res.statusCode != 200) throw Exception('HTTP ${res.statusCode}');
     if (res.bodyBytes.length > 2 * 1024 * 1024) {

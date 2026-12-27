@@ -7,7 +7,8 @@
 
 import 'dart:convert';
 
-import 'package:buckme_savings/extensions/icon_names.dart';
+import 'package:buckme_savings/extensions/icon_names_data.dart'
+    show isBridgedIconName;
 import 'package:buckme_savings/extensions/permissions.dart';
 
 /// The host API version this build of BuckMe implements. Extensions
@@ -31,8 +32,10 @@ class ExtensionContributions {
   bool get isEmpty => items.isEmpty;
 
   /// The items in one slot, in manifest order.
-  List<ExtensionContribution> inSlot(String slot) =>
-      [for (final c in items) if (c.slot == slot) c];
+  List<ExtensionContribution> inSlot(String slot) => [
+    for (final c in items)
+      if (c.slot == slot) c,
+  ];
 
   /// The first item in [slot], or null.
   ExtensionContribution? firstInSlot(String slot) {
@@ -43,8 +46,8 @@ class ExtensionContributions {
   }
 
   Map<String, dynamic> toJson() => {
-        'items': [for (final c in items) c.toJson()],
-      };
+    'items': [for (final c in items) c.toJson()],
+  };
 }
 
 /// Every slot an extension can contribute to, with what it renders.
@@ -86,13 +89,43 @@ class ExtensionContribution {
   final String colorHex;
 
   Map<String, dynamic> toJson() => {
-        'slot': slot,
-        if (label.isNotEmpty) 'label': label,
-        if (title.isNotEmpty) 'title': title,
-        if (subtitle.isNotEmpty) 'subtitle': subtitle,
-        if (iconName.isNotEmpty) 'icon': iconName,
-        if (colorHex.isNotEmpty) 'color': colorHex,
-      };
+    'slot': slot,
+    if (label.isNotEmpty) 'label': label,
+    if (title.isNotEmpty) 'title': title,
+    if (subtitle.isNotEmpty) 'subtitle': subtitle,
+    if (iconName.isNotEmpty) 'icon': iconName,
+    if (colorHex.isNotEmpty) 'color': colorHex,
+  };
+}
+
+/// Subscription gate declared by a manifest.
+///
+/// When an extension has this block it stays locked until the user enters a
+/// code signed by the publisher's private key (see `access_code.dart`). The
+/// app verifies the signature and expiry offline with [publicKey]; no server
+/// is involved and codes stop working when they expire.
+class ExtensionAccess {
+  const ExtensionAccess({
+    required this.publicKey,
+    this.hint = '',
+    this.url = '',
+  });
+
+  /// Base64url Ed25519 public key (32 bytes). The private seed stays with
+  /// the publisher and is used to issue codes.
+  final String publicKey;
+
+  /// One short line shown on the lock screen, e.g. where to buy a code.
+  final String hint;
+
+  /// Optional page the user can open to get a code (http/https).
+  final String url;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'publicKey': publicKey,
+    if (hint.isNotEmpty) 'hint': hint,
+    if (url.isNotEmpty) 'url': url,
+  };
 }
 
 class ExtensionManifest {
@@ -107,6 +140,8 @@ class ExtensionManifest {
     required this.apiVersion,
     this.minAppVersion = '',
     this.contributions = const ExtensionContributions(),
+    this.access,
+    this.runtime = 'source',
   });
 
   /// Reverse-domain id, e.g. `com.example.weather`. Unique per install.
@@ -137,19 +172,30 @@ class ExtensionManifest {
   /// Bucks hub card). Empty by default.
   final ExtensionContributions contributions;
 
+  /// Subscription gate, or null for a free extension.
+  final ExtensionAccess? access;
+
+  /// `source` (the default: Dart sources run by the analyzer interpreter) or
+  /// `ast` (a precompiled, source-less bundle run by the analyzer-free
+  /// runtime; the release carries `bundle.ast` instead of Dart files).
+  final String runtime;
+
+  bool get isAst => runtime == 'ast';
+
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'version': version,
-        'description': description,
-        'publisher': publisher,
-        'entrypoint': entrypoint,
-        'permissions': [for (final p in permissions) p.wireName],
-        'extensionApiVersion': apiVersion,
-        if (minAppVersion.isNotEmpty) 'minimumAppVersion': minAppVersion,
-        if (!contributions.isEmpty)
-          'contributes': contributions.toJson(),
-      };
+    'id': id,
+    'name': name,
+    'version': version,
+    'description': description,
+    'publisher': publisher,
+    'entrypoint': entrypoint,
+    'permissions': [for (final p in permissions) p.wireName],
+    'extensionApiVersion': apiVersion,
+    if (minAppVersion.isNotEmpty) 'minimumAppVersion': minAppVersion,
+    if (!contributions.isEmpty) 'contributes': contributions.toJson(),
+    if (access != null) 'access': access!.toJson(),
+    if (runtime != 'source') 'runtime': runtime,
+  };
 
   /// Parses and validates. Returns the first problem found, or null when
   /// the manifest is acceptable.
@@ -168,8 +214,10 @@ class ExtensionManifest {
     final id = field('id');
     if (id.isEmpty) return (null, 'id is required');
     if (!RegExp(r'^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$').hasMatch(id)) {
-      return (null,
-          'id must be reverse-domain like com.example.weather (got "$id")');
+      return (
+        null,
+        'id must be reverse-domain like com.example.weather (got "$id")',
+      );
     }
     if (id.length > 120) return (null, 'id is too long');
 
@@ -197,15 +245,16 @@ class ExtensionManifest {
     if (!RegExp(r'^[\w./-]+$').hasMatch(entrypoint) ||
         entrypoint.contains('..') ||
         entrypoint.startsWith('/')) {
-      return (null,
-          'entrypoint must be a relative path like lib/main.dart');
+      return (null, 'entrypoint must be a relative path like lib/main.dart');
     }
 
     final apiVersion = decoded['extensionApiVersion'];
     final api = apiVersion is num ? apiVersion.toInt() : -1;
     if (api != kExtensionApiVersion) {
-      return (null,
-          'extensionApiVersion $api is not supported (host implements $kExtensionApiVersion)');
+      return (
+        null,
+        'extensionApiVersion $api is not supported (host implements $kExtensionApiVersion)',
+      );
     }
 
     final permissions = <ExtensionPermission>[];
@@ -220,9 +269,18 @@ class ExtensionManifest {
       }
     }
 
-    final (contributions, contributionError) =
-        _parseContributions(decoded['contributes']);
+    final (contributions, contributionError) = _parseContributions(
+      decoded['contributes'],
+    );
     if (contributionError != null) return (null, contributionError);
+
+    final (access, accessError) = _parseAccess(decoded['access']);
+    if (accessError != null) return (null, accessError);
+
+    final runtime = field('runtime').isEmpty ? 'source' : field('runtime');
+    if (runtime != 'source' && runtime != 'ast') {
+      return (null, 'runtime must be "source" or "ast"');
+    }
 
     return (
       ExtensionManifest(
@@ -236,16 +294,67 @@ class ExtensionManifest {
         apiVersion: api,
         minAppVersion: field('minimumAppVersion'),
         contributions: contributions,
+        access: access,
+        runtime: runtime,
       ),
       null,
     );
   }
 
+  /// Parses the optional subscription `access` block. A missing block means
+  /// a free extension; a present one must carry a valid 32-byte Ed25519
+  /// public key. Unknown fields are errors so a typo cannot silently leave
+  /// an extension unlocked.
+  static (ExtensionAccess?, String?) _parseAccess(dynamic raw) {
+    if (raw == null) return (null, null);
+    if (raw is! Map<String, dynamic>) {
+      return (null, 'access must be an object');
+    }
+    for (final key in raw.keys) {
+      if (key != 'publicKey' && key != 'hint' && key != 'url') {
+        return (
+          null,
+          'unknown access field "$key" '
+              '(only publicKey, hint and url are supported)',
+        );
+      }
+    }
+    final publicKeyRaw = (raw['publicKey'] ?? '').toString().trim();
+    if (publicKeyRaw.isEmpty) return (null, 'access.publicKey is required');
+    var normalized = publicKeyRaw.replaceAll(RegExp(r'\s+'), '');
+    normalized = normalized
+        .replaceAll('+', '-')
+        .replaceAll('/', '_')
+        .replaceAll('=', '');
+    List<int> keyBytes;
+    try {
+      keyBytes = base64Url.decode(base64Url.normalize(normalized));
+    } catch (_) {
+      return (null, 'access.publicKey is not valid base64');
+    }
+    if (keyBytes.length != 32) {
+      return (null, 'access.publicKey must be a 32-byte Ed25519 key');
+    }
+    final hint = (raw['hint'] ?? '').toString().trim();
+    if (hint.length > 200) {
+      return (null, 'access.hint is too long (max 200)');
+    }
+    final url = (raw['url'] ?? '').toString().trim();
+    if (url.isNotEmpty) {
+      final uri = Uri.tryParse(url);
+      if (uri == null ||
+          (uri.scheme != 'http' && uri.scheme != 'https') ||
+          uri.host.isEmpty) {
+        return (null, 'access.url must be an http(s) link (got "$url")');
+      }
+    }
+    return (ExtensionAccess(publicKey: normalized, hint: hint, url: url), null);
+  }
+
   /// Parses the optional `contributes` block. Every value is validated: a
   /// bad icon name, an unknown slot or a missing field is a manifest error,
   /// never ignored.
-  static (ExtensionContributions, String?) _parseContributions(
-      dynamic raw) {
+  static (ExtensionContributions, String?) _parseContributions(dynamic raw) {
     if (raw == null) return (const ExtensionContributions(), null);
     if (raw is! Map<String, dynamic>) {
       return (const ExtensionContributions(), 'contributes must be an object');
@@ -256,27 +365,33 @@ class ExtensionManifest {
         if (key != 'items') {
           return (
             const ExtensionContributions(),
-            'unknown contributes field "$key" (only items is supported)'
+            'unknown contributes field "$key" (only items is supported)',
           );
         }
       }
       return (const ExtensionContributions(), null);
     }
     if (rawItems is! List) {
-      return (const ExtensionContributions(), 'contributes.items must be a list');
+      return (
+        const ExtensionContributions(),
+        'contributes.items must be a list',
+      );
     }
     String str(dynamic v) => (v ?? '').toString().trim();
     final items = <ExtensionContribution>[];
     for (final rawItem in rawItems) {
       if (rawItem is! Map<String, dynamic>) {
-        return (const ExtensionContributions(), 'each contribution must be an object');
+        return (
+          const ExtensionContributions(),
+          'each contribution must be an object',
+        );
       }
       final slot = str(rawItem['slot']);
       if (!kContributionSlots.containsKey(slot)) {
         return (
           const ExtensionContributions(),
           'unknown contribution slot "$slot" '
-              '(supported: ${kContributionSlots.keys.join(', ')})'
+              '(supported: ${kContributionSlots.keys.join(', ')})',
         );
       }
       final label = str(rawItem['label']);
@@ -285,25 +400,34 @@ class ExtensionManifest {
       final icon = str(rawItem['icon']);
       final color = str(rawItem['color']);
       if (label.length > 20) {
-        return (const ExtensionContributions(), 'contribution label is too long (max 20)');
+        return (
+          const ExtensionContributions(),
+          'contribution label is too long (max 20)',
+        );
       }
       if (title.length > 40) {
-        return (const ExtensionContributions(), 'contribution title is too long (max 40)');
+        return (
+          const ExtensionContributions(),
+          'contribution title is too long (max 40)',
+        );
       }
       if (subtitle.length > 80) {
-        return (const ExtensionContributions(), 'contribution subtitle is too long (max 80)');
+        return (
+          const ExtensionContributions(),
+          'contribution subtitle is too long (max 80)',
+        );
       }
       if (slot != 'native.media') {
         if (!isBridgedIconName(icon)) {
           return (
             const ExtensionContributions(),
-            'contribution icon "$icon" is not a bridged icon'
+            'contribution icon "$icon" is not a bridged icon',
           );
         }
         if (color.isNotEmpty && !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color)) {
           return (
             const ExtensionContributions(),
-            'contribution color must look like #34C759 (got "$color")'
+            'contribution color must look like #34C759 (got "$color")',
           );
         }
       }
@@ -317,20 +441,22 @@ class ExtensionManifest {
           label.isEmpty) {
         return (const ExtensionContributions(), '$slot needs a label');
       }
-      items.add(ExtensionContribution(
-        slot: slot,
-        label: label,
-        title: title,
-        subtitle: subtitle,
-        iconName: icon,
-        colorHex: color,
-      ));
+      items.add(
+        ExtensionContribution(
+          slot: slot,
+          label: label,
+          title: title,
+          subtitle: subtitle,
+          iconName: icon,
+          colorHex: color,
+        ),
+      );
     }
     for (final key in raw.keys) {
       if (key != 'items') {
         return (
           const ExtensionContributions(),
-          'unknown contributes field "$key" (only items is supported)'
+          'unknown contributes field "$key" (only items is supported)',
         );
       }
     }
