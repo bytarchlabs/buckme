@@ -17,6 +17,7 @@ import 'eclipsia_framework.dart';
 import 'eclipsia_soryn.dart';
 import 'eclipsia_sources.dart';
 import 'ext_api.dart';
+import 'hotplot_provider.dart';
 import 'narto_provider.dart';
 import 'onshort_provider.dart';
 import 'ppv_provider.dart';
@@ -2106,6 +2107,7 @@ final List<Provider> kProviders = [
   OnShortProvider(),
   NartoProvider(),
   DramaFrenProvider(),
+  HotPlotProvider(),
   TvGardenProvider(),
   CineStreamProvider(),
 ];
