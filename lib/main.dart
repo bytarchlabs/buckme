@@ -109,6 +109,7 @@ void _linkUnavailable(String message) {
 /// Opens a buckme:// link: friend invites and shared posts/stories.
 void _openDeepLink(Uri uri) {
   final nav = appNavigatorKey.currentState;
+  debugPrint('deep link $uri (navigator: ${nav != null})');
   if (nav == null) return;
   openBuckmeLink(nav, uri, onUnavailable: _linkUnavailable);
 }
@@ -121,6 +122,7 @@ Future<void> _handleDeepLinks() async {
   // Cold start: the link that launched the app. The navigator only exists
   // after the first frames, so retry briefly before giving up.
   final Uri? initial = await links.getInitialLink();
+  debugPrint('initial link: $initial');
   if (initial == null || initial.scheme != buckmeLinkScheme) return;
   for (var i = 0; i < 40; i++) {
     final nav = appNavigatorKey.currentState;
@@ -130,6 +132,7 @@ Future<void> _handleDeepLinks() async {
     }
     await Future<void>.delayed(const Duration(milliseconds: 250));
   }
+  debugPrint('initial link dropped: navigator never became ready');
 }
 
 Future<void> main() async {
