@@ -44,9 +44,14 @@ class UpdateService {
       'https://api.github.com/repos/$owner/$repo/releases/latest';
   static const String _channel = 'com.bytarch.buckme_savings/updater';
   static const String _lastCheckKey = 'buckme_last_update_check';
-  static const Duration _checkInterval = Duration(hours: 6);
+
+  /// Re-check while the app stays open, so a release published mid-session is
+  /// picked up without a restart. The GitHub API allows 60 calls an hour per
+  /// address unauthenticated, so this stays well under that.
+  static const Duration _checkInterval = Duration(minutes: 30);
 
   final MethodChannel _method = const MethodChannel(_channel);
+  Timer? _timer;
   PackageInfo? _info;
 
   Future<PackageInfo> get info async {
@@ -62,8 +67,12 @@ class UpdateService {
   Future<AppUpdate?> checkLatest() async {
     try {
       final current = await info;
+      // A timestamped url so no cache in front of the API serves an old
+      // "latest release".
+      final api = Uri.parse(
+          '$_api?v=${DateTime.now().millisecondsSinceEpoch}');
       final res = await http.get(
-        Uri.parse(_api),
+        api,
         headers: {
           'User-Agent': 'BuckMe/${current.version}',
           'Accept': 'application/vnd.github+json',
@@ -169,7 +178,15 @@ class UpdateService {
 
   /// Called once shortly after app start. Does nothing unless a newer public
   /// release exists; then downloads and launches the installer automatically.
+  /// Keeps re-checking while the app stays open.
   Future<void> autoCheckAndInstall(GlobalKey<NavigatorState> navKey) async {
+    await _autoCheck(navKey);
+    _timer ??= Timer.periodic(_checkInterval, (_) {
+      unawaited(_autoCheck(navKey));
+    });
+  }
+
+  Future<void> _autoCheck(GlobalKey<NavigatorState> navKey) async {
     final prefs = await SharedPreferences.getInstance();
     final last = DateTime.tryParse(prefs.getString(_lastCheckKey) ?? '');
     if (last != null && DateTime.now().difference(last) < _checkInterval) {
