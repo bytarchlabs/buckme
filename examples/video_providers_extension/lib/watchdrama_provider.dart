@@ -24,7 +24,7 @@ class WatchDramaProvider extends Provider {
   String get siteUrl => 'https://watchdrama.app';
 
   @override
-  String get category => 'TV Shows';
+  String get category => 'Short Dramas';
 
   static const String _base = 'https://watchdrama.app';
   static const String _ua =

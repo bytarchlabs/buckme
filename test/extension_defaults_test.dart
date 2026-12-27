@@ -41,7 +41,9 @@ class _StubClient implements http.Client {
   final Map<String, Object> responses;
   @override
   Future<http.Response> get(Uri url, {Map<String, String>? headers}) async {
-    final body = responses[url.toString()];
+    // Requests may carry a cache-busting ?v=<timestamp>: match without it.
+    final body = responses[url.toString()] ??
+        responses[url.toString().split('?').first];
     if (body == null) return http.Response('not found', 404);
     return http.Response(body as String, 200);
   }

@@ -1,7 +1,7 @@
 {
   "id": "com.example.video_providers",
   "name": "Video Providers",
-  "version": "1.30.12",
+  "version": "1.30.13",
   "description": "Video sources for the media center: YouTube, Twitch, Live Sports, AniKoto, PPV, WatchDrama, OnShort, TVGarden, CineStream and NewGen movies, TV, anime, K-drama and streaming over every Eclipsia source with TMDB, Kitsu/AniList and NetMirror.",
   "publisher": "BytArch Officials",
   "entrypoint": "lib/main.dart",

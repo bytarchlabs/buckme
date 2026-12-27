@@ -11,11 +11,13 @@
 
 import 'anikoto_provider.dart';
 import 'cinestream_provider.dart';
+import 'dramafren_provider.dart';
 import 'eclipsia_anime_catalogs.dart';
 import 'eclipsia_framework.dart';
 import 'eclipsia_soryn.dart';
 import 'eclipsia_sources.dart';
 import 'ext_api.dart';
+import 'narto_provider.dart';
 import 'onshort_provider.dart';
 import 'ppv_provider.dart';
 import 'tvgarden_provider.dart';
@@ -2102,6 +2104,8 @@ final List<Provider> kProviders = [
   PpvProvider(),
   WatchDramaProvider(),
   OnShortProvider(),
+  NartoProvider(),
+  DramaFrenProvider(),
   TvGardenProvider(),
   CineStreamProvider(),
 ];

@@ -872,6 +872,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     const preferred = [
       'Movies',
       'TV Shows',
+      'Short Dramas',
       'Anime',
       'Korean Drama',
       'Streaming',
@@ -927,6 +928,7 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
         return 'Movie';
       case 'TV Shows':
       case 'Korean Drama':
+      case 'Short Dramas':
         return 'TV';
       case 'Anime':
         return 'Anime';

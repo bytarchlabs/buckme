@@ -23,7 +23,7 @@ class OnShortProvider extends Provider {
   String get siteUrl => 'https://onshort.net';
 
   @override
-  String get category => 'TV Shows';
+  String get category => 'Short Dramas';
 
   static const String _base = 'https://onshort.net';
   static const String _ua =
