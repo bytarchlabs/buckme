@@ -1015,6 +1015,9 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   }
 
   void _saveProgress(VideoPlayerController c) {
+    // Progress belongs to the title the player was opened for; a similar
+    // video played here would otherwise overwrite it with its own position.
+    if (_similarActiveUrl != null) return;
     final seconds = c.value.position.inSeconds;
     if (seconds > 0 && seconds != _lastSavedSecond) {
       _lastSavedSecond = seconds;
@@ -1171,7 +1174,10 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
 
   void _onVideoEnded() {
     if (_switching || _episodesOpen) return;
-    if (MediaSettings.autoplayNext &&
+    // A similar video isn't part of the episode list: never auto-advance
+    // into the original title's next episode from it.
+    if (_similarActiveUrl == null &&
+        MediaSettings.autoplayNext &&
         _hasEpisodes &&
         _episodeIndex + 1 < widget.episodes.length &&
         widget.resolveEpisode != null) {
