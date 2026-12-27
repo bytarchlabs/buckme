@@ -904,6 +904,16 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   bool _completedHandled = false;
   int _lastSavedSecond = -1;
 
+  // YouTube-style "up next" countdown when playback ends: shows the next
+  // episode (or similar video) and starts it after a few seconds unless the
+  // user cancels.
+  static const int _nextCountdownSeconds = 3;
+  Timer? _nextTimer;
+  int _nextCountdown = 0;
+  String? _nextLabel;
+  String? _nextTitle;
+  Future<void> Function()? _nextAction;
+
   // Progressive source loading: the media call runs while the player already
   // plays the first source, and each push appends more.
   StreamSubscription<Map<String, dynamic>>? _liveSub;
@@ -984,6 +994,9 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     _tickTimer?.cancel();
     _indicatorTimer?.cancel();
     _flashTimer?.cancel();
+    _nextTimer?.cancel();
+    _nextTimer = null;
+    _nextAction = null;
     final c = _controller;
     _controller = null;
     if (c != null) {
@@ -1182,12 +1195,17 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
           _hasEpisodes &&
           _episodeIndex + 1 < widget.episodes.length &&
           widget.resolveEpisode != null) {
-        unawaited(_playEpisode(_episodeIndex + 1));
+        final nextIndex = _episodeIndex + 1;
+        _startNextCountdown(
+          label: 'Next episode',
+          title: widget.episodes[nextIndex].name,
+          action: () => _playEpisode(nextIndex),
+        );
         return;
       }
       // YouTube keeps playing a related video when one ends.
       if (widget.loadSimilar != null && widget.resolveSimilar != null) {
-        unawaited(_autoplaySimilar());
+        unawaited(_startSimilarCountdown());
         return;
       }
     }
@@ -1197,8 +1215,69 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     });
   }
 
-  /// Plays the next similar video (wrapping around), like YouTube's autoplay.
-  Future<void> _autoplaySimilar() async {
+  /// Shows the next episode/video with a countdown, then runs [action].
+  void _startNextCountdown({
+    required String label,
+    required String title,
+    required Future<void> Function() action,
+  }) {
+    _nextTimer?.cancel();
+    _nextAction = action;
+    if (!mounted) return;
+    setState(() {
+      _nextCountdown = _nextCountdownSeconds;
+      _nextLabel = label;
+      _nextTitle = title;
+      _isShowing = false;
+    });
+    _nextTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_nextCountdown <= 1) {
+        timer.cancel();
+        _nextTimer = null;
+        _playNextNow();
+      } else {
+        setState(() => _nextCountdown--);
+      }
+    });
+  }
+
+  /// Stops the "up next" countdown (keeps controls visible if requested).
+  void _cancelNextCountdown({bool showControls = false}) {
+    _nextTimer?.cancel();
+    _nextTimer = null;
+    _nextAction = null;
+    if (!mounted) return;
+    if (_nextCountdown == 0 && !showControls) return;
+    setState(() {
+      _nextCountdown = 0;
+      _nextLabel = null;
+      _nextTitle = null;
+      if (showControls) _isShowing = true;
+    });
+  }
+
+  /// Skips the rest of the countdown and plays the queued episode/video now.
+  void _playNextNow() {
+    _nextTimer?.cancel();
+    _nextTimer = null;
+    final run = _nextAction;
+    _nextAction = null;
+    if (mounted) {
+      setState(() {
+        _nextCountdown = 0;
+        _nextLabel = null;
+        _nextTitle = null;
+      });
+    }
+    if (run != null) unawaited(run());
+  }
+
+  /// Queues the next related video (wrapping around), like YouTube's autoplay.
+  Future<void> _startSimilarCountdown() async {
     final items = await _similarVideos();
     if (!mounted) return;
     if (items.isEmpty) {
@@ -1208,7 +1287,12 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     var index = items.indexWhere((item) =>
         (item.url.isNotEmpty ? item.url : item.name) == _similarActiveUrl);
     index = index < 0 ? 0 : (index + 1) % items.length;
-    await _playSimilar(items[index]);
+    final next = items[index];
+    _startNextCountdown(
+      label: 'Next video',
+      title: next.name,
+      action: () => _playSimilar(next),
+    );
   }
 
   void _applyAutoOrientation(Size size) {
@@ -1298,6 +1382,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     if (index < 0 || index >= widget.episodes.length) return;
     final resolver = widget.resolveEpisode;
     if (resolver == null) return;
+    _cancelNextCountdown();
     if (_episodesOpen) {
       if (mounted) setState(() => _episodesOpen = false);
       _wasPlayingBeforeEpisodes = false;
@@ -1520,6 +1605,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   Future<void> _playSimilar(PlayerEpisode episode) async {
     final resolver = widget.resolveSimilar;
     if (resolver == null) return;
+    _cancelNextCountdown();
     setState(() {
       _switching = true;
       _loading = true;
@@ -1573,6 +1659,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
 
   Future<void> _switchSource(int index) async {
     if (index < 0 || index >= _sources.length || index == _sourceIndex) return;
+    _cancelNextCountdown();
     final pos = _controller?.value.position.inMilliseconds ?? 0;
     final wasPlaying = _controller?.value.isPlaying ?? true;
     final c = _controller;
@@ -1848,6 +1935,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     if (targetMs < 0) targetMs = 0;
     if (targetMs > durationMs) targetMs = durationMs;
     _completedHandled = false;
+    _cancelNextCountdown();
     await c.seekTo(Duration(milliseconds: targetMs));
     if (_isShowing) _scheduleHide();
   }
@@ -1862,6 +1950,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
           c.value.position >= c.value.duration &&
           c.value.duration > Duration.zero) {
         _completedHandled = false;
+        _cancelNextCountdown();
         await c.seekTo(Duration.zero);
       }
       await c.play();
@@ -1932,6 +2021,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     if (_episodesOpen == show) return;
     if (show) {
       _cancelHide();
+      _cancelNextCountdown();
       final c = _controller;
       _wasPlayingBeforeEpisodes = c?.value.isPlaying ?? false;
       if (_wasPlayingBeforeEpisodes) {
@@ -3005,6 +3095,11 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                 ),
               ),
             if (_episodesOpen) _buildEpisodesOverlay(),
+            if (_nextCountdown > 0 &&
+                !_loading &&
+                _error == null &&
+                !_episodesOpen)
+              _buildNextCountdown(),
             if (_loading || _error != null)
               _buildLoadingOrError(),
             if (_liveLoading && _error == null) _buildLiveLoadingChip(),
@@ -3039,6 +3134,118 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     if (_pinchScale <= 1.0) return content;
     return ClipRect(
       child: Transform.scale(scale: _pinchScale, child: content),
+    );
+  }
+
+  /// The YouTube-style "up next" card: a countdown ring, the title of what
+  /// plays next, and Cancel / Play now. Auto-starts when the countdown ends.
+  Widget _buildNextCountdown() {
+    final total = _nextCountdownSeconds;
+    final progress =
+        (_nextCountdown / total).clamp(0.0, 1.0).toDouble();
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final maxWidth = (screenWidth - 32).clamp(220.0, 520.0).toDouble();
+    final label = _nextLabel ?? 'Next';
+    return Positioned(
+      right: 16,
+      bottom: 118 + MediaQuery.paddingOf(context).bottom,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: Material(
+          color: const Color(0xE6101010),
+          borderRadius: BorderRadius.circular(14),
+          clipBehavior: Clip.antiAlias,
+          elevation: 6,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SizedBox(
+                  width: 38,
+                  height: 38,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Positioned.fill(
+                        child: CircularProgressIndicator(
+                          value: progress,
+                          strokeWidth: 2.5,
+                          color: _primary,
+                          backgroundColor: Colors.white24,
+                        ),
+                      ),
+                      Text(
+                        '$_nextCountdown',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '$label in ${_nextCountdown}s',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _grayText,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        _nextTitle ?? '',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () => _cancelNextCountdown(showControls: true),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.white70,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: 4),
+                FilledButton(
+                  onPressed: _playNextNow,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _primary,
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text('Play now'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -3326,6 +3533,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                                   if (mounted) {
                                     setState(() => _seeking = false);
                                   }
+                                  _cancelNextCountdown();
                                   final c = controller;
                                   if (c != null && durationMs > 0) {
                                     _completedHandled = false;

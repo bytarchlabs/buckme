@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/manager.dart';
@@ -4676,8 +4677,12 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
 
   /// Which season group is open.
   int _openSeason = 0;
-  bool _showAllEpisodes = false;
   bool _episodesAscending = true;
+
+  /// Zero-based page of the open season's episode list. Long lists are paged
+  /// (Netflix style) instead of dumping hundreds of cards in the list.
+  int _episodesPage = 0;
+  static const int _episodesPageSize = 12;
 
   /// Watched fraction (0-1) per episode, keyed by entry data/name/url,
   /// filled from the watch history on load and as playback reports progress.
@@ -4996,58 +5001,10 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     final t = widget.title;
     return Scaffold(
       backgroundColor: _blackBg,
-      body: Column(
+      body: Stack(
         children: [
-          Container(
-            color: _blackBg,
-            child: SafeArea(
-              bottom: false,
-              child: SizedBox(
-                height: 50,
-                child: Row(
-                  children: [
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back, color: _white, size: 24),
-                      onPressed: () => Navigator.maybePop(context),
-                    ),
-                    const Spacer(),
-                    IconButton(
-                      icon: Icon(
-                        _saved ? Icons.favorite : Icons.favorite_border,
-                        color: _text,
-                        size: 23,
-                      ),
-                      onPressed: _toggleFavorite,
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.share_outlined, color: _text, size: 22),
-                      onPressed: () async {
-                        final link = MediaOpenRequest(
-                          extensionId: widget.extensionId,
-                          providerId: t.providerId,
-                          url: t.url,
-                          name: t.name,
-                          poster: t.posterUrl,
-                          type: t.type,
-                          score: t.score,
-                        ).toLink();
-                        await Clipboard.setData(ClipboardData(text: link));
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Link copied')),
-                        );
-                      },
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.search, color: _text, size: 23),
-                      onPressed: () => widget.onSearch(t.name),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          Expanded(child: _body(t)),
+          Positioned.fill(child: _body(t)),
+          Positioned(top: 0, left: 0, right: 0, child: _topBar(t)),
         ],
       ),
       floatingActionButton: _busy || _error != null || _details == null
@@ -5073,6 +5030,66 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     );
   }
 
+  /// Back / favorite / share / search overlaid on the hero image like the
+  /// Netflix mobile detail page.
+  Widget _topBar(_MediaTitle t) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xB3000000), Color(0x00000000)],
+        ),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: 48,
+          child: Row(
+            children: [
+              IconButton(
+                icon: const Icon(Icons.arrow_back, color: _white, size: 25),
+                onPressed: () => Navigator.maybePop(context),
+              ),
+              const Spacer(),
+              IconButton(
+                icon: Icon(
+                  _saved ? Icons.favorite : Icons.favorite_border,
+                  color: _saved ? _primary : _white,
+                  size: 23,
+                ),
+                onPressed: _toggleFavorite,
+              ),
+              IconButton(
+                icon: const Icon(Icons.share_outlined, color: _white, size: 22),
+                onPressed: () async {
+                  final link = MediaOpenRequest(
+                    extensionId: widget.extensionId,
+                    providerId: t.providerId,
+                    url: t.url,
+                    name: t.name,
+                    poster: t.posterUrl,
+                    type: t.type,
+                    score: t.score,
+                  ).toLink();
+                  await Clipboard.setData(ClipboardData(text: link));
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Link copied')),
+                  );
+                },
+              ),
+              IconButton(
+                icon: const Icon(Icons.search, color: _white, size: 24),
+                onPressed: () => widget.onSearch(t.name),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _body(_MediaTitle t) {
     if (_busy) {
       return const ColoredBox(color: _blackBg, child: _LoadingView());
@@ -5088,156 +5105,93 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     }
     final details = _details;
     if (details == null) return const SizedBox.shrink();
-    final score = details.score.trim();
+    final poster = details.posterUrl.isNotEmpty ? details.posterUrl : t.posterUrl;
+    final resumeEntry = _resumeEntry(details);
+    final hasTrailer = details.trailerUrl.isNotEmpty;
+    final VoidCallback? heroAction = hasTrailer
+        ? () => unawaited(_openTrailer(details.trailerUrl))
+        : details.entries.isNotEmpty
+            ? () => _play(resumeEntry ?? details.entries.first)
+            : null;
     final meta = <String>[
       if (details.type.isNotEmpty) details.type,
-      if (score.isNotEmpty)
-        RegExp(r'^\d+(\.\d+)?$').hasMatch(score) ? '$score/10.0' : score,
       if (details.year.isNotEmpty) details.year,
+      if (details.score.trim().isNotEmpty) _scoreLabel(details.score),
       if (details.status.isNotEmpty) details.status,
     ];
     return ListView(
       padding: EdgeInsets.zero,
       children: [
-        SizedBox(
-          height: 240,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              _posterImage(details.posterUrl.isNotEmpty ? details.posterUrl : t.posterUrl),
-              const Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: 110,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Color(0x00000000), Color(0xFF000000)],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
+        _hero(poster, hasTrailer, heroAction),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 15),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const SizedBox(height: 10),
               Text(t.name,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: _titleStyle),
-              const SizedBox(height: 5),
+                  style: const TextStyle(
+                      color: _white,
+                      fontSize: 25,
+                      fontWeight: FontWeight.w800,
+                      height: 1.15)),
+              const SizedBox(height: 10),
               Wrap(
                 spacing: 10,
-                runSpacing: 4,
+                runSpacing: 6,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   if (t.providerName.isNotEmpty)
                     Container(
-                      padding:
-                          const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
-                        color: _iconGray,
+                        color: const Color(0xFF2A2B2F),
                         borderRadius: BorderRadius.circular(4),
-                        border: Border.all(color: _grayText, width: 0.5),
                       ),
                       child: Text(t.providerName,
                           style: const TextStyle(
-                              color: _text,
-                              fontSize: 12,
+                              color: _white,
+                              fontSize: 12.5,
                               fontWeight: FontWeight.bold)),
                     ),
                   for (final item in meta)
                     Text(item,
-                        style: const TextStyle(color: _white, fontSize: 14.5)),
+                        style: const TextStyle(
+                            color: _white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w400)),
                 ],
               ),
               if (details.description.isNotEmpty) ...[
-                const SizedBox(height: 4),
+                const SizedBox(height: 12),
                 GestureDetector(
+                  behavior: HitTestBehavior.opaque,
                   onTap: () => setState(() => _expanded = !_expanded),
                   child: Text(
-                      _expanded
-                          ? details.description
-                          : _collapsedDescription(details.description),
-                      style: _bodyStyle),
+                    details.description,
+                    maxLines: _expanded ? null : 4,
+                    overflow: _expanded
+                        ? TextOverflow.visible
+                        : TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        color: _text, fontSize: 15, height: 1.4),
+                  ),
                 ),
               ],
               if (details.cast.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                const Text('Cast',
-                    style: TextStyle(
-                        color: _text,
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold)),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 112,
-                  child: ListView.builder(
-                    scrollDirection: Axis.horizontal,
-                    itemCount: details.cast.length,
-                    itemBuilder: (context, i) {
-                      final name = details.cast[i];
-                      final initials = name
-                          .split(RegExp(r'\s+'))
-                          .where((part) => part.isNotEmpty)
-                          .take(2)
-                          .map((part) => part[0].toUpperCase())
-                          .join();
-                      return Container(
-                        width: 92,
-                        margin: const EdgeInsets.only(right: 8),
-                        child: Column(
-                          children: [
-                            Container(
-                              width: 66,
-                              height: 66,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: _grayBg,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                    color: const Color(0x33FFFFFF)),
-                              ),
-                              child: Text(initials,
-                                  style: const TextStyle(
-                                      color: _text,
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.bold)),
-                            ),
-                            const SizedBox(height: 5),
-                            Text(name,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                    color: _text,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600)),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                ),
+                const SizedBox(height: 16),
+                _castRow(details.cast),
               ],
               if (details.tags.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Wrap(
-                  spacing: 5,
-                  runSpacing: 5,
+                  spacing: 6,
+                  runSpacing: 6,
                   children: [
                     for (final tag in details.tags)
                       Container(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 9),
+                            horizontal: 15, vertical: 9),
                         decoration: BoxDecoration(
                           color: const Color(0xFF1E1E1E),
                           borderRadius: BorderRadius.circular(8),
@@ -5251,47 +5205,12 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                   ],
                 ),
               ],
-              const SizedBox(height: 12),
               if (details.entries.isNotEmpty) ...[
-                Builder(builder: (context) {
-                  final resume = details.entries.length > 1
-                      ? _resumeEntryFor(details.entries)
-                      : null;
-                  return Column(
-                    children: [
-                      if (resume != null &&
-                          (_episodeProgressMap[resume.data] ??
-                                  _episodeProgressMap[resume.name] ??
-                                  0.0) >
-                              0.01) ...[
-                        _PrimaryButton(
-                          label: 'Continue watching: ${resume.name}',
-                          icon: Icons.play_arrow,
-                          onPressed: () => _play(resume),
-                        ),
-                        const SizedBox(height: 8),
-                      ],
-                      _PrimaryButton(
-                        label: details.entries.length == 1
-                            ? 'Play Movie'
-                            : 'Play First Episode',
-                        icon: Icons.play_arrow,
-                        onPressed: () => _play(details.entries.first),
-                      ),
-                      const SizedBox(height: 8),
-                      _DarkButton(
-                        label: 'Download',
-                        icon: Icons.download_outlined,
-                        expand: true,
-                        onPressed: () => _download(details.entries.first),
-                      ),
-                    ],
-                  );
-                }),
-                const SizedBox(height: 12),
+                const SizedBox(height: 16),
+                _actionRow(details, resumeEntry),
               ],
               ..._episodesSection(details),
-              const SizedBox(height: 90),
+              const SizedBox(height: 96),
             ],
           ),
         ),
@@ -5299,102 +5218,282 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     );
   }
 
-  /// The description cut at a word boundary with CloudStream's inline
-  /// "[more]" marker while collapsed.
-  String _collapsedDescription(String text) {
-    const limit = 230;
-    if (text.length <= limit) return text;
-    var cut = text.substring(0, limit);
-    final space = cut.lastIndexOf(' ');
-    if (space > 0) cut = cut.substring(0, space);
-    return '$cut… [more]';
+  /// The hero backdrop (3:2, fading to black) with the centered play button
+  /// and the "Trailer" (or "Play") caption in the bottom-left corner.
+  Widget _hero(String poster, bool trailer, VoidCallback? onPlay) {
+    return SizedBox(
+      height: 264,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _posterImage(poster),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: [0.0, 0.3, 0.68, 1.0],
+                colors: [
+                  Color(0x99000000),
+                  Color(0x00000000),
+                  Color(0x66000000),
+                  Color(0xFF000000),
+                ],
+              ),
+            ),
+          ),
+          if (onPlay != null) ...[
+            Center(
+              child: Material(
+                color: const Color(0x8C000000),
+                shape: const CircleBorder(),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onPlay,
+                  child: const SizedBox(
+                    width: 72,
+                    height: 72,
+                    child: Icon(Icons.play_arrow_rounded,
+                        color: _white, size: 46),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              left: 16,
+              bottom: 16,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: onPlay,
+                child: Text(
+                  trailer ? 'Trailer' : 'Play',
+                  style: const TextStyle(
+                      color: _white,
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      shadows: [
+                        Shadow(color: Colors.black, blurRadius: 8),
+                      ]),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
-  /// The episode list, grouped by season like CloudStream's result page: a
-  /// season selector when there is more than one, the count, and per-episode
-  /// watched progress from the watch history.
+  /// Circular cast avatars with names underneath, scrollable sideways.
+  Widget _castRow(List<String> cast) {
+    return SizedBox(
+      height: 110,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        itemCount: cast.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final name = cast[i];
+          final initials = name
+              .split(RegExp(r'\s+'))
+              .where((part) => part.isNotEmpty)
+              .take(2)
+              .map((part) => part[0].toUpperCase())
+              .join();
+          return SizedBox(
+            width: 84,
+            child: Column(
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: _iconGray,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: const Color(0x33FFFFFF)),
+                  ),
+                  child: Text(initials,
+                      style: const TextStyle(
+                          color: _text,
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold)),
+                ),
+                const SizedBox(height: 6),
+                Text(name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                        color: _text,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        height: 1.2)),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _actionRow(_TitleDetails details, _Entry? resumeEntry) {
+    final main = resumeEntry ?? details.entries.first;
+    return Row(
+      children: [
+        Expanded(
+          child: _ActionButton(
+            label: resumeEntry != null ? 'Resume' : 'Play',
+            icon: Icons.play_arrow_rounded,
+            primary: true,
+            onPressed: () => _play(main),
+          ),
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: _ActionButton(
+            label: 'Download',
+            icon: Icons.download_outlined,
+            onPressed: () => _download(details.entries.first),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Formats a numeric score as "9.0/10.0" like the Eclipsia/AniList row.
+  String _scoreLabel(String score) {
+    final text = score.trim();
+    final value = double.tryParse(text);
+    if (value != null && value > 0 && value <= 10) {
+      return '${value.toStringAsFixed(1)}/10.0';
+    }
+    return text;
+  }
+
+  /// The entry to resume: the last watched episode, when it has progress.
+  _Entry? _resumeEntry(_TitleDetails details) {
+    if (details.entries.length <= 1) return null;
+    final resume = _resumeEntryFor(details.entries);
+    if (resume == null) return null;
+    final progress = _episodeProgressMap[resume.data] ??
+        _episodeProgressMap[resume.name] ??
+        0.0;
+    return progress > 0.01 ? resume : null;
+  }
+
+  Future<void> _openTrailer(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return;
+    try {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open the trailer')));
+    }
+  }
+
+  /// The episode list, grouped by season and paged (12 per page) like the
+  /// Netflix mobile detail page: sort chip + count, season chips, numbered
+  /// cards with thumbnails, and Prev/Next paging for long runs of episodes.
   List<Widget> _episodesSection(_TitleDetails details) {
     if (details.entries.isEmpty) return const [];
-    // A movie has just the "Play Movie" button above; CloudStream only lists
-    // episodes for shows (or multi-entry results).
+    // A movie has just the Play/Download buttons above; only shows (or
+    // multi-entry results) get an episode list.
     if (details.type != 'TV' && details.entries.length <= 1) return const [];
     final groups = details.seasons;
     final open = _openSeason.clamp(0, groups.length - 1).toInt();
     final group = groups[open];
     final total = details.entries.length;
+    final ordered = _ordered(group.episodes);
+    final pageCount =
+        (ordered.length + _episodesPageSize - 1) ~/ _episodesPageSize;
+    final page =
+        _episodesPage.clamp(0, pageCount <= 0 ? 0 : pageCount - 1).toInt();
+    final start = page * _episodesPageSize;
+    final end = (start + _episodesPageSize).clamp(0, ordered.length).toInt();
+    final visible = ordered.sublist(start, end);
+    final rows = <Widget>[];
+    for (var i = 0; i < visible.length; i++) {
+      final position = start + i;
+      final number = _episodesAscending
+          ? position + 1
+          : ordered.length - position;
+      rows.add(_episodeItem(visible[i], number));
+    }
     return [
+      const SizedBox(height: 8),
       Row(
         children: [
-          if (total > 1)
-            GestureDetector(
-              onTap: () =>
-                  setState(() => _episodesAscending = !_episodesAscending),
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                decoration: BoxDecoration(
-                  color: _grayBg,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0x33FFFFFF), width: 2),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Text('Ep',
-                        style: TextStyle(
-                            color: _text,
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600)),
-                    Icon(
-                        _episodesAscending
-                            ? Icons.arrow_upward
-                            : Icons.arrow_downward,
-                        color: _text,
-                        size: 16),
-                  ],
-                ),
+          GestureDetector(
+            onTap: () => setState(() {
+              _episodesAscending = !_episodesAscending;
+              _episodesPage = 0;
+            }),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: _iconGray,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0x33FFFFFF)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Ep',
+                      style: TextStyle(
+                          color: _text,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700)),
+                  Icon(
+                      _episodesAscending
+                          ? Icons.arrow_upward
+                          : Icons.arrow_downward,
+                      color: _text,
+                      size: 17),
+                ],
               ),
             ),
-          const Spacer(),
+          ),
+          const SizedBox(width: 12),
           Text(
             total == 1 ? '1 Episode' : '$total Episodes',
-            style: const TextStyle(color: _text, fontSize: 16),
+            style: const TextStyle(
+                color: _text, fontSize: 16, fontWeight: FontWeight.w600),
           ),
-          if (total > 1)
-            IconButton(
-              onPressed: () =>
-                  setState(() => _showAllEpisodes = !_showAllEpisodes),
-              icon: Icon(
-                _showAllEpisodes
-                    ? Icons.keyboard_arrow_up
-                    : Icons.keyboard_arrow_down,
-                color: _text,
-                size: 22,
-              ),
-            ),
+          const Spacer(),
+          if (pageCount > 1)
+            Text('${page + 1} / $pageCount',
+                style: const TextStyle(
+                    color: _grayText,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600)),
         ],
       ),
       if (groups.length > 1) ...[
-        const SizedBox(height: 2),
+        const SizedBox(height: 8),
         Wrap(
           spacing: 6,
           runSpacing: 6,
           children: [
             for (var i = 0; i < groups.length; i++)
               GestureDetector(
-                onTap: () => setState(() => _openSeason = i),
+                onTap: () => setState(() {
+                  _openSeason = i;
+                  _episodesPage = 0;
+                }),
                 child: Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
                   decoration: BoxDecoration(
-                    color: i == open ? _primary : _grayBg,
+                    color: i == open ? _primary : _iconGray,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                        color: const Color(0x33FFFFFF), width: 2),
+                    border: Border.all(color: const Color(0x33FFFFFF)),
                   ),
                   child: Text(groups[i].title,
-                      style: TextStyle(
-                          color: i == open ? _white : _text,
+                      style: const TextStyle(
+                          color: _white,
                           fontSize: 13.5,
                           fontWeight: FontWeight.w600)),
                 ),
@@ -5402,45 +5501,124 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
           ],
         ),
       ],
-      const SizedBox(height: 6),
-      if (_showAllEpisodes)
-        for (final g in groups) ...[
-          if (groups.length > 1)
-            Padding(
-              padding: const EdgeInsets.only(top: 5, bottom: 3),
-              child: Text(g.title,
-                  style: const TextStyle(
-                      color: _text,
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold)),
-            ),
-          for (final e in _ordered(g.episodes)) _episodeItem(e),
-        ]
-      else
-        for (final e in _ordered(group.episodes)) _episodeItem(e),
+      const SizedBox(height: 10),
+      ...rows,
+      if (pageCount > 1) _paginationBar(page, pageCount, ordered.length),
     ];
+  }
+
+  Widget _paginationBar(int page, int pageCount, int episodeCount) {
+    final first = page * _episodesPageSize + 1;
+    final last = ((page + 1) * _episodesPageSize)
+        .clamp(0, episodeCount)
+        .toInt();
+    Widget nav({
+      required String label,
+      required bool forward,
+      required int target,
+      required bool enabled,
+    }) {
+      final color = enabled ? _text : const Color(0xFF5A5C62);
+      return SizedBox(
+        height: 38,
+        child: TextButton(
+          onPressed:
+              enabled ? () => setState(() => _episodesPage = target) : null,
+          style: TextButton.styleFrom(
+            backgroundColor: _iconGray,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+              side: const BorderSide(color: Color(0x33FFFFFF)),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!forward) Icon(Icons.chevron_left, color: color, size: 20),
+              Text(label,
+                  style: TextStyle(
+                      color: color, fontSize: 14, fontWeight: FontWeight.w700)),
+              if (forward) Icon(Icons.chevron_right, color: color, size: 20),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      child: Column(
+        children: [
+          Text('Showing $first–$last of $episodeCount',
+              style: const TextStyle(color: _grayText, fontSize: 12.5)),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              nav(
+                label: 'Prev',
+                forward: false,
+                target: page - 1,
+                enabled: page > 0,
+              ),
+              const SizedBox(width: 12),
+              Text('Page ${page + 1} of $pageCount',
+                  style: const TextStyle(
+                      color: _white,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600)),
+              const SizedBox(width: 12),
+              nav(
+                label: 'Next',
+                forward: true,
+                target: page + 1,
+                enabled: page < pageCount - 1,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   List<_Entry> _ordered(List<_Entry> episodes) => _episodesAscending
       ? episodes
       : episodes.reversed.toList();
 
-  Widget _episodeItem(_Entry e) {
+  /// A Netflix-style episode line: "3. Title". Names the provider already
+  /// numbered ("Episode 3", "Ep 3 · Sub", "3. Title") are kept as they are;
+  /// "S1E3 Title" becomes "3. Title".
+  String _episodeLabel(_Entry entry, int number) {
+    final name = entry.name.trim();
+    if (name.isEmpty) return 'Episode $number';
+    final se = RegExp(r'^S\d+\s*E(\d+)\s*[-–—:·.]?\s*(.*)$',
+            caseSensitive: false)
+        .firstMatch(name);
+    if (se != null) {
+      final episode = int.tryParse(se.group(1) ?? '') ?? number;
+      final rest = (se.group(2) ?? '').trim();
+      return rest.isEmpty ? 'Episode $episode' : '$episode. $rest';
+    }
+    if (RegExp(r'^\d+\s*[\.\-–—:)]').hasMatch(name)) return name;
+    if (RegExp(r'^(?:episode|ep\.?|e)\s*\d+\b', caseSensitive: false)
+        .hasMatch(name)) {
+      return name;
+    }
+    return '$number. $name';
+  }
+
+  Widget _episodeItem(_Entry e, int number) {
     final progress = _episodeProgressMap[e.data] ??
         _episodeProgressMap[e.name] ??
         _episodeProgressMap[e.url] ??
         0.0;
     final poster = _details?.posterUrl ?? '';
     return _EpisodeRow(
-      name: e.name,
+      name: _episodeLabel(e, number),
       subtitle: e.subtitle,
       watched: progress,
       thumbnail: poster.isNotEmpty ? poster : widget.title.posterUrl,
-      status: _status,
-      onStatus: () => _showStatusSheet(context, _status, (value) {
-        setState(() => _status = value);
-        widget.onStatusChanged(widget.title.url, value);
-      }),
       onDownload: () => _download(e),
       onTap: () => _play(e),
     );
@@ -5453,9 +5631,7 @@ class _EpisodeRow extends StatelessWidget {
     this.subtitle = '',
     this.watched = 0.0,
     this.thumbnail = '',
-    this.status = '',
     this.onDownload,
-    this.onStatus,
     required this.onTap,
   });
 
@@ -5465,11 +5641,7 @@ class _EpisodeRow extends StatelessWidget {
   /// Watched fraction (0-1), drawn as the bar at the bottom of the thumbnail.
   final double watched;
   final String thumbnail;
-
-  /// The watch status shown next to the bookmark ("None" when unset).
-  final String status;
   final VoidCallback? onDownload;
-  final VoidCallback? onStatus;
   final VoidCallback onTap;
 
   @override
@@ -5478,17 +5650,17 @@ class _EpisodeRow extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        height: 96,
+        height: 92,
         margin: const EdgeInsets.only(bottom: 8),
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
-          color: const Color(0xFF141414),
-          borderRadius: BorderRadius.circular(10),
+          color: const Color(0xFF161616),
+          borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
           children: [
             SizedBox(
-              width: 150,
+              width: 148,
               height: double.infinity,
               child: Stack(
                 fit: StackFit.expand,
@@ -5500,12 +5672,12 @@ class _EpisodeRow extends StatelessWidget {
                   const ColoredBox(color: Color(0x33000000)),
                   Center(
                     child: Container(
-                      width: 38,
-                      height: 38,
+                      width: 42,
+                      height: 42,
                       decoration: const BoxDecoration(
-                          color: Colors.black54, shape: BoxShape.circle),
-                      child: const Icon(Icons.play_arrow,
-                          color: Colors.white, size: 26),
+                          color: Color(0x8C000000), shape: BoxShape.circle),
+                      child: const Icon(Icons.play_arrow_rounded,
+                          color: Colors.white, size: 30),
                     ),
                   ),
                   if (fraction > 0.01)
@@ -5513,7 +5685,7 @@ class _EpisodeRow extends StatelessWidget {
                       left: 0,
                       right: 0,
                       bottom: 0,
-                      height: 5,
+                      height: 4,
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
@@ -5542,50 +5714,83 @@ class _EpisodeRow extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                          color: _text,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600)),
+                          color: _white,
+                          fontSize: 15.5,
+                          fontWeight: FontWeight.w700,
+                          height: 1.25)),
                   if (subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 4),
                     Text(subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                            color: _grayText, fontSize: 12)),
-                  ],
-                  if (onStatus != null) ...[
-                    const SizedBox(height: 6),
-                    GestureDetector(
-                      onTap: onStatus,
-                      behavior: HitTestBehavior.opaque,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.bookmark,
-                              color: status.isEmpty ? _white : _primary,
-                              size: 16),
-                          const SizedBox(width: 4),
-                          Text(status.isEmpty ? 'None' : status,
-                              style: TextStyle(
-                                  color: status.isEmpty ? _white : _primary,
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600)),
-                        ],
-                      ),
-                    ),
+                        style:
+                            const TextStyle(color: _grayText, fontSize: 13)),
                   ],
                 ],
               ),
             ),
             if (onDownload != null)
-              IconButton(
-                onPressed: onDownload,
-                icon: const Icon(Icons.download_outlined,
-                    color: _text, size: 22),
+              SizedBox(
+                width: 46,
+                height: double.infinity,
+                child: IconButton(
+                  padding: EdgeInsets.zero,
+                  onPressed: onDownload,
+                  icon: const Icon(Icons.download_outlined,
+                      color: _white, size: 24),
+                ),
               )
             else
               const SizedBox(width: 12),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The Play / Resume and Download buttons under the metadata row.
+class _ActionButton extends StatelessWidget {
+  const _ActionButton({
+    required this.label,
+    this.icon,
+    this.primary = false,
+    this.onPressed,
+  });
+
+  final String label;
+  final IconData? icon;
+  final bool primary;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 44,
+      child: ElevatedButton.icon(
+        onPressed: onPressed,
+        icon: Icon(icon ?? Icons.play_arrow,
+            size: 22, color: primary ? _white : _text),
+        label: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              color: primary ? _white : _text,
+              fontSize: 15,
+              fontWeight: FontWeight.w700),
+        ),
+        style: ElevatedButton.styleFrom(
+          backgroundColor: primary ? _primary : _iconGray,
+          foregroundColor: primary ? _white : _text,
+          elevation: 0,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+            side: primary
+                ? BorderSide.none
+                : const BorderSide(color: Color(0x33FFFFFF)),
+          ),
         ),
       ),
     );
