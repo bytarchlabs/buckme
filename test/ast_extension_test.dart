@@ -13,8 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:buckme_savings/extensions/access_code.dart';
-import 'package:buckme_savings/extensions/ast_bundle_codec.dart'
-    show bundleSourceFingerprint;
+import 'package:buckme_savings/extensions/ast_bundle_codec.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 
