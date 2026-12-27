@@ -1,8 +1,8 @@
 {
   "id": "com.example.video_providers",
   "name": "Video Providers",
-  "version": "1.30.11",
-  "description": "Video sources for the media center: Dailymotion, Internet Archive, Invidious, Twitch, YouTube, LiveSports, AniKoto, PPV, WatchDrama, OnShort, TVGarden, CineStream and NewGen split by type (Movies, TV Shows, Anime, Korean Drama, Streaming platforms) over every Eclipsia source plus Kitsu/AniList anime, TMDB and NetMirror.",
+  "version": "1.30.12",
+  "description": "Video sources for the media center: YouTube, Twitch, Live Sports, AniKoto, PPV, WatchDrama, OnShort, TVGarden, CineStream and NewGen movies, TV, anime, K-drama and streaming over every Eclipsia source with TMDB, Kitsu/AniList and NetMirror.",
   "publisher": "BytArch Officials",
   "entrypoint": "lib/main.dart",
   "extensionApiVersion": 1,

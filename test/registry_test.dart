@@ -33,7 +33,9 @@ class StubClient implements http.Client {
   @override
   Future<http.Response> get(Uri url, {Map<String, String>? headers}) async {
     requested.add(url.toString());
-    final body = responses[url.toString()];
+    // Requests may carry a cache-busting ?v=<timestamp>: match without it.
+    final body = responses[url.toString()] ??
+        responses[url.toString().split('?').first];
     if (body == null) return http.Response('not found', 404);
     if (body is List<int>) {
       return http.Response.bytes(body, 200,
