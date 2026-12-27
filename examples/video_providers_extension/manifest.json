@@ -1,12 +1,12 @@
 {
   "id": "com.example.video_providers",
   "name": "Video Providers",
-  "version": "1.30.2",
-  "description": "Video sources for the media center: Dailymotion, Internet Archive, Invidious, Twitch, YouTube, LiveSports and NewGen split by type (Movies, TV Shows, Anime, Korean Drama, Streaming platforms) over every Eclipsia source plus Kitsu/AniList anime, TMDB and NetMirror.",
+  "version": "1.30.3",
+  "description": "Video sources for the media center: Dailymotion, Internet Archive, Invidious, Twitch, YouTube, LiveSports, EasyPlay and NewGen split by type (Movies, TV Shows, Anime, Korean Drama, Streaming platforms) over every Eclipsia source plus Kitsu/AniList anime, TMDB and NetMirror.",
   "publisher": "BytArch Officials",
   "entrypoint": "lib/main.dart",
   "extensionApiVersion": 1,
-  "permissions": ["network", "media", "files", "navigation"],
+  "permissions": ["network", "media", "files", "navigation", "storage"],
   "contributes": {
     "items": [
       {"slot": "native.media"}

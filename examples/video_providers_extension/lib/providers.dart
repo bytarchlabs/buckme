@@ -13,6 +13,7 @@ import 'eclipsia_anime_catalogs.dart';
 import 'eclipsia_framework.dart';
 import 'eclipsia_soryn.dart';
 import 'eclipsia_sources.dart';
+import 'easyplay_provider.dart';
 import 'ext_api.dart';
 import 'livesports_provider.dart';
 import 'media_models.dart';
@@ -2092,6 +2093,7 @@ final List<Provider> kProviders = [
     siteUrl: 'https://github.com/bytarchlabs',
   ),
   LivesportsProvider(),
+  EasyPlayProvider(),
 ];
 
 /// Provider names for the provider selector.
