@@ -33,6 +33,7 @@ import 'package:buckme_savings/extractors/network.dart';
 import 'package:buckme_savings/extractors/subtitles.dart' as extractor_subtitles;
 import 'package:buckme_savings/services/deep_links.dart';
 import 'package:buckme_savings/services/navigator_key.dart';
+import 'package:buckme_savings/services/stream_sniffer.dart';
 import 'package:buckme_savings/models/errand.dart';
 import 'package:buckme_savings/models/extras.dart';
 import 'package:buckme_savings/models/feed.dart';
@@ -185,6 +186,30 @@ class ExtensionHostApi {
     } finally {
       client.close();
     }
+  }
+
+  /// Runs [url] in a headless WebView and returns the first .m3u8 request it
+  /// makes as `{url, headers}`, or null when the page never asks for one.
+  /// For embeds whose stream url is built by obfuscated JavaScript.
+  Future<Map<String, dynamic>?> sniffStream(
+    String url, {
+    String referer = '',
+    int timeoutMs = 20000,
+  }) async {
+    grants.require(ExtensionPermission.network);
+    final target = url.trim();
+    if (!target.startsWith('https://') && !target.startsWith('http://')) {
+      throw ArgumentError('url must be http(s)');
+    }
+    if (timeoutMs < 1000 || timeoutMs > 60000) {
+      throw ArgumentError('timeoutMs must be 1000-60000');
+    }
+    final ref = referer.trim();
+    return StreamSniffer.sniff(
+      target,
+      referer: ref.isEmpty ? null : ref,
+      timeoutMs: timeoutMs,
+    );
   }
 
   /// HTTPS GET/POST returning the response body as a string.

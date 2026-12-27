@@ -35,6 +35,12 @@ Future<Map<String, dynamic>> hostPostForm(String url,
 Future<Map<String, dynamic>> hostPostJson(String url, Object? value,
         {Map<String, String>? headers}) =>
     throw UnimplementedError();
+// Loads a page in a headless WebView and returns the first .m3u8 request it
+// makes as {url, headers}, or null. For embeds whose stream url is built by
+// JavaScript; requires the network permission.
+Future<Map<String, dynamic>?> hostSniffStream(String url,
+        {String? referer, int timeoutMs = 20000}) =>
+    throw UnimplementedError();
 Future<void> hostNotify({required String title, required String body}) =>
     throw UnimplementedError();
 String get hostUserName => throw UnimplementedError();

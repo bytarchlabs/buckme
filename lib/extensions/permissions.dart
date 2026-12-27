@@ -15,7 +15,8 @@
 /// What an extension may ask the host for. Each entry maps to a concrete
 /// host API surface; nothing outside this list is reachable at all.
 enum ExtensionPermission {
-  /// Make HTTP requests to https URLs (hostFetch, hostHttp, hostPost*).
+  /// Make HTTP requests to https URLs (hostFetch, hostHttp, hostPost*) and
+  /// load pages in a headless WebView to sniff stream urls (hostSniffStream).
   network,
 
   /// Show local notifications (hostNotify).

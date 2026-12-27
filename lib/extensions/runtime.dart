@@ -88,6 +88,9 @@ Future<Map<String, dynamic>> hostPostForm(String url,
 Future<Map<String, dynamic>> hostPostJson(String url, Object? value,
         {Map<String, String>? headers}) =>
     buckmeHostCall($id, 'postJson', url, value, headers);
+Future<Map<String, dynamic>?> hostSniffStream(String url,
+        {String? referer, int timeoutMs = 20000}) =>
+    buckmeHostCall($id, 'sniffStream', url, referer, timeoutMs);
 Future<Map<String, dynamic>> hostExtractMedia(String url) =>
     buckmeHostCall($id, 'extractMedia', url);
 Future<List<Map<String, dynamic>>> hostExtractMediaAll(List<String> urls) =>
@@ -659,6 +662,13 @@ bool _optBoolArg(List<Object?> positional, int index, bool fallback) =>
         ? positional[index] as bool
         : fallback;
 
+int _optIntArg(List<Object?> positional, int index, int fallback) {
+  if (positional.length <= index) return fallback;
+  final value = positional[index];
+  if (value is num) return value.toInt();
+  return int.tryParse(value?.toString() ?? '') ?? fallback;
+}
+
 class ExtensionLoadException implements Exception {
   ExtensionLoadException(this.message);
   final String message;
@@ -889,6 +899,13 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
           positional.length > 3 ? positional[3] : null,
           headers: _hostStringMapArg(
               positional.length > 4 ? positional[4] : null),
+        );
+      case 'sniffStream':
+        return api.sniffStream(
+          D4.getRequiredArg<String>(
+              positional, 2, 'url', 'hostSniffStream'),
+          referer: _optStringArg(positional, 3, ''),
+          timeoutMs: _optIntArg(positional, 4, 20000),
         );
       case 'extractMedia':
         return api.extractMedia(D4.getRequiredArg<String>(

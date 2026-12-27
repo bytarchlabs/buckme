@@ -1,5 +1,6 @@
 package com.bytarch.buckme_savings
 
+import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.app.PictureInPictureParams
 import android.content.Context
@@ -7,8 +8,14 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Rational
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -20,6 +27,13 @@ class MainActivity : FlutterActivity() {
     private val downloadChannel = "com.bytarch.buckme_savings/downloads"
     private val youtubeChannel = "com.bytarch.buckme_savings/youtube"
     private val pipChannel = "com.bytarch.buckme_savings/pip"
+    private val snifferChannel = "com.bytarch.buckme_savings/stream_sniffer"
+
+    // The headless WebView used to sniff a stream url out of a JS player.
+    private var snifferWebView: WebView? = null
+    private var snifferResult: MethodChannel.Result? = null
+    private val snifferHandler = Handler(Looper.getMainLooper())
+    private var snifferTimeout: Runnable? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -363,5 +377,103 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            snifferChannel
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "sniff" -> {
+                    val url = call.argument<String>("url")
+                    val referer = call.argument<String>("referer")
+                    val timeoutMs =
+                        (call.argument<Number>("timeoutMs") ?: 20000).toLong()
+                    if (url.isNullOrEmpty()) {
+                        result.error("BAD_ARGS", "url is required", null)
+                        return@setMethodCallHandler
+                    }
+                    if (snifferResult != null) {
+                        result.error("BUSY", "a sniff is already running", null)
+                        return@setMethodCallHandler
+                    }
+                    snifferResult = result
+                    runOnUiThread { startSniff(url, referer, timeoutMs) }
+                }
+
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    // ---- stream sniffer ----
+    //
+    // Some embeds (PPV's streamer.st, for one) build their m3u8 url in
+    // obfuscated JavaScript, so the only reliable way to get it is to run the
+    // page and watch its requests. A headless WebView does that; the first
+    // .m3u8 request gives the url and the headers it was asked with.
+
+    private val streamPattern = Regex("\\.m3u8(\\?|$)")
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun startSniff(url: String, referer: String?, timeoutMs: Long) {
+        releaseSniffer()
+        val web = WebView(this)
+        snifferWebView = web
+        web.settings.javaScriptEnabled = true
+        web.settings.domStorageEnabled = true
+        web.settings.mediaPlaybackRequiresUserGesture = false
+        web.settings.userAgentString =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val target = request?.url?.toString() ?: return null
+                if (!streamPattern.containsMatchIn(target)) return null
+                val headers = HashMap<String, String>(request.requestHeaders)
+                runOnUiThread {
+                    finishSniff(mapOf("url" to target, "headers" to headers))
+                }
+                return null
+            }
+        }
+        val headers = HashMap<String, String>()
+        if (!referer.isNullOrEmpty()) headers["Referer"] = referer
+        web.loadUrl(url, headers)
+        val timeout = Runnable { finishSniff(null) }
+        snifferTimeout = timeout
+        snifferHandler.postDelayed(timeout, timeoutMs)
+    }
+
+    private fun releaseSniffer() {
+        snifferTimeout?.let { snifferHandler.removeCallbacks(it) }
+        snifferTimeout = null
+        val web = snifferWebView
+        snifferWebView = null
+        if (web != null) {
+            try {
+                web.stopLoading()
+                web.loadUrl("about:blank")
+                web.destroy()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun finishSniff(found: Map<String, Any?>?) {
+        val result = snifferResult
+        if (result == null) {
+            releaseSniffer()
+            return
+        }
+        snifferResult = null
+        releaseSniffer()
+        result.success(found)
+    }
+
+    override fun onDestroy() {
+        releaseSniffer()
+        super.onDestroy()
     }
 }

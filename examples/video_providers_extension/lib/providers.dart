@@ -15,6 +15,7 @@ import 'eclipsia_framework.dart';
 import 'eclipsia_soryn.dart';
 import 'eclipsia_sources.dart';
 import 'ext_api.dart';
+import 'ppv_provider.dart';
 import 'livesports_provider.dart';
 import 'media_models.dart';
 
@@ -2094,6 +2095,7 @@ final List<Provider> kProviders = [
   ),
   LivesportsProvider(),
   AniKotoProvider(),
+  PpvProvider(),
 ];
 
 /// Provider names for the provider selector.
