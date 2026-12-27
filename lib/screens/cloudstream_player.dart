@@ -18,7 +18,7 @@ import 'package:buckme_savings/services/media_settings.dart';
 import 'package:buckme_savings/services/media_downloads.dart';
 import 'package:buckme_savings/services/pip_service.dart';
 
-const Color _primary = Color(0xFF3D50FA);
+const Color _primary = Color(0xFFE53935);
 const Color _text = Color(0xFFE9EAEE);
 const Color _grayText = Color(0xFF9BA0A4);
 const Color _black = Color(0xFF111111);
@@ -1967,11 +1967,14 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
 
   Future<void> _enterPip() async {
     if (_inPip) return;
+    // Claim it before the await: entering PiP fires the lifecycle callback
+    // that would otherwise ask to enter again.
+    _inPip = true;
     final size = _controller?.value.size ?? Size.zero;
     final width = size.width > 0 ? size.width.round() : 16;
     final height = size.height > 0 ? size.height.round() : 9;
     final entered = await PipService.enter(width: width, height: height);
-    if (entered) _inPip = true;
+    if (!entered) _inPip = false;
     // When the system refuses PiP the video keeps playing in the background
     // (audio for music providers), which is what the user asked for.
   }

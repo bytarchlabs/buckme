@@ -7,7 +7,7 @@ import 'package:buckme_savings/services/extension_task_service.dart';
 
 const Color _text = Color(0xFFE9EAEE);
 const Color _grayText = Color(0xFF9BA0A4);
-const Color _primary = Color(0xFF3D50FA);
+const Color _primary = Color(0xFFE53935);
 const Color _error = Color(0xFFF53B66);
 
 class ExtensionTaskBar extends StatelessWidget {

@@ -20,7 +20,7 @@ import 'package:buckme_savings/services/media_settings.dart';
 
 // ---- CloudStream palette and measurements ----
 
-const Color _primary = Color(0xFF3D50FA);
+const Color _primary = Color(0xFFE53935);
 const Color _grayBg = Color(0xFF2B2C30);
 // Pitch black: every media screen (home, details, search, library, settings)
 // sits on black, only chrome bars and boxes use the gray shades.
