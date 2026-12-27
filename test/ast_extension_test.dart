@@ -176,7 +176,7 @@ void main() {
       final (manifest, _) = ExtensionManifest.parse(
         _astManifest.replaceAll(
           '"permissions": ["network"],',
-          '"permissions": ["network"],\n  "access": {"publicKey": "${keys.publicKey}"}',
+          '"permissions": ["network"],\n  "access": {"publicKey": "${keys.publicKey}"},',
         ),
       );
       final check = await verifyAccessCode(
