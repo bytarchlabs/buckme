@@ -9,6 +9,7 @@
 // Every provider uses the host's network/HTML/JSON helpers; nothing in this
 // file touches the network or a file directly.
 
+import 'anikoto_provider.dart';
 import 'eclipsia_anime_catalogs.dart';
 import 'eclipsia_framework.dart';
 import 'eclipsia_soryn.dart';
@@ -2094,6 +2095,7 @@ final List<Provider> kProviders = [
   ),
   LivesportsProvider(),
   EasyPlayProvider(),
+  AniKotoProvider(),
 ];
 
 /// Provider names for the provider selector.
