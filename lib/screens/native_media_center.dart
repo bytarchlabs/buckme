@@ -114,6 +114,7 @@ class _Entry {
     this.subtitle = '',
     this.data = '',
     this.url = '',
+    this.audio = '',
   });
 
   final String name;
@@ -121,11 +122,15 @@ class _Entry {
   final String data;
   final String url;
 
+  /// Explicit audio track from the provider ("sub"/"dub"), when it sets one.
+  final String audio;
+
   factory _Entry.fromMap(Map<String, dynamic> m) => _Entry(
         name: (m['name'] ?? '').toString(),
         subtitle: (m['subtitle'] ?? '').toString(),
         data: (m['data'] ?? '').toString(),
         url: (m['url'] ?? '').toString(),
+        audio: (m['audio'] ?? '').toString(),
       );
 }
 
@@ -138,10 +143,123 @@ class _SeasonGroup {
   final String title;
 }
 
+/// The audio track an entry belongs to ("Sub", "Dub", ...), or '' when the
+/// provider doesn't mark one. Prefers the explicit `audio` field and falls
+/// back to the marker providers put in entry names, e.g. "Ep 1 · Sub".
+String _audioOf(_Entry entry) {
+  final explicit = entry.audio.trim();
+  if (explicit.isNotEmpty) {
+    final lower = explicit.toLowerCase();
+    if (lower == 'sub' || lower == 'subbed' || lower == 'subtitle') {
+      return 'Sub';
+    }
+    if (lower == 'dub' || lower == 'dubbed') return 'Dub';
+    return explicit;
+  }
+  return _audioMarkerOf(entry.name);
+}
+
+const String _audioNamePattern =
+    r'(?:(?:eng|english|jpn|japanese|hindi|tam|tamil|tel|telugu|multi(?:\s+audio)?)\s+)?';
+
+final RegExp _audioTail = RegExp(
+  r'(?:[\s·•|\-–—:/(\[]\s*)' +
+      _audioNamePattern +
+      r'(subbed|sub|dubbed|dub)\s*[)\]]?\s*$',
+  caseSensitive: false,
+);
+
+final RegExp _audioHead = RegExp(
+  r'^\s*(subbed|sub|dubbed|dub)\s*[:\-–—|]\s*',
+  caseSensitive: false,
+);
+
+String _audioMarkerOf(String name) {
+  final tail = _audioTail.firstMatch(name);
+  if (tail != null) return _normalizeAudio(tail.group(1) ?? '');
+  final head = _audioHead.firstMatch(name);
+  if (head != null) return _normalizeAudio(head.group(1) ?? '');
+  return '';
+}
+
+String _normalizeAudio(String raw) {
+  final lower = raw.trim().toLowerCase();
+  if (lower == 'sub' || lower == 'subbed') return 'Sub';
+  if (lower == 'dub' || lower == 'dubbed') return 'Dub';
+  return raw.trim();
+}
+
+/// Removes the audio marker from an entry name so the episode list reads
+/// cleanly once the Sub/Dub filter is selected ("Ep 1 · Sub" -> "Ep 1").
+String _stripAudioMarker(String name) {
+  final stripped = name
+      .replaceFirst(
+        RegExp(
+          r'\s*(?:[·•|\-–—:/(\[]\s*)' +
+              _audioNamePattern +
+              r'(?:subbed|sub|dubbed|dub)\s*[)\]]?\s*$',
+          caseSensitive: false,
+        ),
+        '',
+      )
+      .replaceFirst(
+        RegExp(
+          r'^\s*(?:subbed|sub|dubbed|dub)\s*[:\-–—|]\s*',
+          caseSensitive: false,
+        ),
+        '',
+      )
+      .trim();
+  return stripped.isEmpty ? name.trim() : stripped;
+}
+
+/// Distinct audio tracks offered by [entries], in the order the provider
+/// listed them (usually Sub then Dub).
+List<String> _audioOptions(List<_Entry> entries) {
+  final out = <String>[];
+  for (final entry in entries) {
+    final audio = _audioOf(entry);
+    if (audio.isNotEmpty && !out.contains(audio)) out.add(audio);
+  }
+  return out;
+}
+
 int _seasonOf(_Entry entry) {
-  final m = RegExp(r'^S(\d+)E\d+', caseSensitive: false).firstMatch(entry.name);
-  if (m != null) return int.tryParse(m.group(1) ?? '') ?? 0;
+  final name = _stripAudioMarker(entry.name);
+  final se = RegExp(r'^S(\d+)\s*E\d+', caseSensitive: false).firstMatch(name);
+  if (se != null) return int.tryParse(se.group(1) ?? '') ?? 0;
+  final word =
+      RegExp(r'^Season\s*(\d+)\b', caseSensitive: false).firstMatch(name);
+  if (word != null) return int.tryParse(word.group(1) ?? '') ?? 0;
+  final cross = RegExp(r'^(\d+)\s*[xX]\s*\d+\b').firstMatch(name);
+  if (cross != null) return int.tryParse(cross.group(1) ?? '') ?? 0;
   return 0;
+}
+
+/// Groups [entries] by season for a TV title, or returns a single list for a
+/// movie. Providers list seasons in order, so the first-seen order is kept.
+List<_SeasonGroup> _seasonGroupsOf(List<_Entry> entries, bool groupBySeason) {
+  if (!groupBySeason || entries.isEmpty) {
+    return [_SeasonGroup(episodes: entries, title: 'Episodes')];
+  }
+  final groups = <int, List<_Entry>>{};
+  final order = <int>[];
+  for (final entry in entries) {
+    final number = _seasonOf(entry);
+    if (groups.containsKey(number)) {
+      groups[number]!.add(entry);
+    } else {
+      groups[number] = <_Entry>[entry];
+      order.add(number);
+    }
+  }
+  return [
+    for (final number in order)
+      _SeasonGroup(
+        episodes: groups[number]!,
+        title: number <= 0 ? 'Episodes' : 'Season $number',
+      ),
+  ];
 }
 
 class _TitleDetails {
@@ -168,30 +286,6 @@ class _TitleDetails {
   final List<String> cast;
   final String trailerUrl;
   final List<_Entry> entries;
-
-  List<_SeasonGroup> get seasons {
-    if (type != 'TV' || entries.isEmpty) {
-      return [_SeasonGroup(episodes: entries, title: 'Episodes')];
-    }
-    final groups = <int, List<_Entry>>{};
-    final order = <int>[];
-    for (final entry in entries) {
-      final number = _seasonOf(entry);
-      if (groups.containsKey(number)) {
-        groups[number]!.add(entry);
-      } else {
-        groups[number] = <_Entry>[entry];
-        order.add(number);
-      }
-    }
-    return [
-      for (final number in order)
-        _SeasonGroup(
-          episodes: groups[number]!,
-          title: number <= 0 ? 'Episodes' : 'Season $number',
-        ),
-    ];
-  }
 
   factory _TitleDetails.fromMap(Map<String, dynamic> m) => _TitleDetails(
         description: (m['description'] ?? '').toString(),
@@ -4677,6 +4771,9 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
 
   /// Which season group is open.
   int _openSeason = 0;
+
+  /// Selected audio track ("Sub"/"Dub") when the provider lists both.
+  String _openAudio = '';
   bool _episodesAscending = true;
 
   /// Zero-based page of the open season's episode list. Long lists are paged
@@ -4708,6 +4805,23 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     return null;
   }
 
+  /// Entries matching [audio], or every entry when no audio filter is active.
+  List<_Entry> _entriesForAudio(List<_Entry> entries, String audio) {
+    if (audio.isEmpty) return entries;
+    return [
+      for (final entry in entries)
+        if (_audioOf(entry) == audio) entry,
+    ];
+  }
+
+  /// The audio filter that is active: '' when the provider doesn't offer a
+  /// choice, otherwise the selected track (defaulting to the first one).
+  String _resolvedAudio(_TitleDetails details) {
+    final audios = _audioOptions(details.entries);
+    if (audios.length < 2) return '';
+    return audios.contains(_openAudio) ? _openAudio : audios.first;
+  }
+
   Future<void> _load() async {
     if (!_busy) {
       setState(() {
@@ -4729,9 +4843,31 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
       }
       if (!mounted) return;
       final details = _TitleDetails.fromMap(res);
+      final audios = _audioOptions(details.entries);
+      final defaultAudio = audios.length >= 2 ? audios.first : '';
+      final resume = _resumeEntryFor(details.entries);
+      var openAudio = defaultAudio;
+      var openSeason = 0;
+      if (resume != null) {
+        final resumeAudio = _audioOf(resume);
+        if (audios.length >= 2 && audios.contains(resumeAudio)) {
+          openAudio = resumeAudio;
+        }
+        final groups = _seasonGroupsOf(
+            _entriesForAudio(details.entries, openAudio), details.type == 'TV');
+        for (var i = 0; i < groups.length; i++) {
+          if (groups[i].episodes.contains(resume)) {
+            openSeason = i;
+            break;
+          }
+        }
+      }
       setState(() {
         _details = details;
         _busy = false;
+        _openAudio = openAudio;
+        _openSeason = openSeason;
+        _episodesPage = 0;
       });
       if (widget.autoPlay && !_autoPlayed && details.entries.isNotEmpty) {
         _autoPlayed = true;
@@ -4763,9 +4899,17 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
 
   Future<void> _play(_Entry entry) async {
     if (!mounted) return;
-    final entries = _details?.entries ?? <_Entry>[entry];
-    var initialIndex = entries.indexWhere((e) =>
+    final details = _details;
+    final allEntries = details?.entries ?? <_Entry>[entry];
+    // Keep next-episode autoplay on the audio track being watched (Sub stays
+    // Sub, Dub stays Dub) instead of walking into the other track's entries.
+    var entries = details == null
+        ? allEntries
+        : _entriesForAudio(allEntries, _resolvedAudio(details));
+    final matches = (List<_Entry> list) => list.indexWhere((e) =>
         e.name == entry.name && e.data == entry.data && e.url == entry.url);
+    if (matches(entries) < 0) entries = allEntries;
+    var initialIndex = matches(entries);
     if (initialIndex < 0) initialIndex = 0;
     _playingEntry = entry;
     final entryKey = entry.data.isNotEmpty ? entry.data : entry.name;
@@ -5106,12 +5250,14 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     final details = _details;
     if (details == null) return const SizedBox.shrink();
     final poster = details.posterUrl.isNotEmpty ? details.posterUrl : t.posterUrl;
-    final resumeEntry = _resumeEntry(details);
+    final audio = _resolvedAudio(details);
+    final resumeEntry = _resumeEntry(details, audio);
+    final startEntry = _startEntry(details, audio, resumeEntry);
     final hasTrailer = details.trailerUrl.isNotEmpty;
     final VoidCallback? heroAction = hasTrailer
         ? () => unawaited(_openTrailer(details.trailerUrl))
-        : details.entries.isNotEmpty
-            ? () => _play(resumeEntry ?? details.entries.first)
+        : startEntry != null
+            ? () => _play(startEntry)
             : null;
     final meta = <String>[
       if (details.type.isNotEmpty) details.type,
@@ -5207,7 +5353,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
               ],
               if (details.entries.isNotEmpty) ...[
                 const SizedBox(height: 16),
-                _actionRow(details, resumeEntry),
+                _actionRow(details, resumeEntry, startEntry),
               ],
               ..._episodesSection(details),
               const SizedBox(height: 96),
@@ -5337,8 +5483,9 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     );
   }
 
-  Widget _actionRow(_TitleDetails details, _Entry? resumeEntry) {
-    final main = resumeEntry ?? details.entries.first;
+  Widget _actionRow(
+      _TitleDetails details, _Entry? resumeEntry, _Entry? startEntry) {
+    final main = resumeEntry ?? startEntry ?? details.entries.first;
     return Row(
       children: [
         Expanded(
@@ -5354,7 +5501,7 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
           child: _ActionButton(
             label: 'Download',
             icon: Icons.download_outlined,
-            onPressed: () => _download(details.entries.first),
+            onPressed: () => _download(main),
           ),
         ),
       ],
@@ -5371,11 +5518,29 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
     return text;
   }
 
-  /// The entry to resume: the last watched episode, when it has progress.
-  _Entry? _resumeEntry(_TitleDetails details) {
+  /// Where Play (and Download) starts: the resume entry, or the first episode
+  /// of the selected season/audio track when browsing a specific one.
+  _Entry? _startEntry(
+      _TitleDetails details, String audio, _Entry? resumeEntry) {
+    if (resumeEntry != null) return resumeEntry;
+    final audioEntries = _entriesForAudio(details.entries, audio);
+    if (audioEntries.isEmpty) return null;
+    final groups = _seasonGroupsOf(audioEntries, details.type == 'TV');
+    if (groups.length > 1) {
+      final open = _openSeason.clamp(0, groups.length - 1).toInt();
+      final season = groups[open].episodes;
+      if (season.isNotEmpty) return season.first;
+    }
+    return audioEntries.first;
+  }
+
+  /// The entry to resume: the last watched episode, when it has progress and
+  /// belongs to the selected audio track.
+  _Entry? _resumeEntry(_TitleDetails details, String audio) {
     if (details.entries.length <= 1) return null;
     final resume = _resumeEntryFor(details.entries);
     if (resume == null) return null;
+    if (audio.isNotEmpty && _audioOf(resume) != audio) return null;
     final progress = _episodeProgressMap[resume.data] ??
         _episodeProgressMap[resume.name] ??
         0.0;
@@ -5395,17 +5560,24 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
   }
 
   /// The episode list, grouped by season and paged (12 per page) like the
-  /// Netflix mobile detail page: sort chip + count, season chips, numbered
-  /// cards with thumbnails, and Prev/Next paging for long runs of episodes.
+  /// Netflix mobile detail page: sort chip + count, Sub/Dub audio filter,
+  /// season chips, numbered cards with thumbnails, and Prev/Next paging for
+  /// long runs of episodes.
   List<Widget> _episodesSection(_TitleDetails details) {
     if (details.entries.isEmpty) return const [];
     // A movie has just the Play/Download buttons above; only shows (or
     // multi-entry results) get an episode list.
     if (details.type != 'TV' && details.entries.length <= 1) return const [];
-    final groups = details.seasons;
-    final open = _openSeason.clamp(0, groups.length - 1).toInt();
-    final group = groups[open];
-    final total = details.entries.length;
+    final audios = _audioOptions(details.entries);
+    final audio = _resolvedAudio(details);
+    final audioEntries = _entriesForAudio(details.entries, audio);
+    final groups = _seasonGroupsOf(audioEntries, details.type == 'TV');
+    final open =
+        groups.isEmpty ? 0 : _openSeason.clamp(0, groups.length - 1).toInt();
+    final group = groups.isEmpty
+        ? const _SeasonGroup(episodes: <_Entry>[], title: 'Episodes')
+        : groups[open];
+    final total = group.episodes.length;
     final ordered = _ordered(group.episodes);
     final pageCount =
         (ordered.length + _episodesPageSize - 1) ~/ _episodesPageSize;
@@ -5431,28 +5603,16 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
               _episodesAscending = !_episodesAscending;
               _episodesPage = 0;
             }),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-              decoration: BoxDecoration(
-                color: _iconGray,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0x33FFFFFF)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('Ep',
-                      style: TextStyle(
-                          color: _text,
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700)),
-                  Icon(
-                      _episodesAscending
-                          ? Icons.arrow_upward
-                          : Icons.arrow_downward,
-                      color: _text,
-                      size: 17),
-                ],
+            child: _filterChip(
+              label: 'Ep',
+              selected: false,
+              color: _iconGray,
+              trailing: Icon(
+                _episodesAscending
+                    ? Icons.arrow_upward
+                    : Icons.arrow_downward,
+                color: _text,
+                size: 17,
               ),
             ),
           ),
@@ -5471,6 +5631,32 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                     fontWeight: FontWeight.w600)),
         ],
       ),
+      if (audios.length >= 2) ...[
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final track in audios)
+              GestureDetector(
+                onTap: () => setState(() {
+                  _openAudio = track;
+                  _openSeason = 0;
+                  _episodesPage = 0;
+                }),
+                child: _filterChip(
+                  label: track,
+                  selected: track == audio,
+                  icon: track.toLowerCase() == 'dub'
+                      ? Icons.record_voice_over_outlined
+                      : track.toLowerCase() == 'sub'
+                          ? Icons.subtitles_outlined
+                          : Icons.audiotrack_outlined,
+                ),
+              ),
+          ],
+        ),
+      ],
       if (groups.length > 1) ...[
         const SizedBox(height: 8),
         Wrap(
@@ -5483,19 +5669,9 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
                   _openSeason = i;
                   _episodesPage = 0;
                 }),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: i == open ? _primary : _iconGray,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0x33FFFFFF)),
-                  ),
-                  child: Text(groups[i].title,
-                      style: const TextStyle(
-                          color: _white,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600)),
+                child: _filterChip(
+                  label: groups[i].title,
+                  selected: i == open,
                 ),
               ),
           ],
@@ -5505,6 +5681,40 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
       ...rows,
       if (pageCount > 1) _paginationBar(page, pageCount, ordered.length),
     ];
+  }
+
+  /// A rounded filter chip used for the episode sort toggle, the Sub/Dub
+  /// audio switch and the season picker. Selected chips use the media accent.
+  Widget _filterChip({
+    required String label,
+    required bool selected,
+    Color? color,
+    IconData? icon,
+    Widget? trailing,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: selected ? _primary : (color ?? _iconGray),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0x33FFFFFF)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, color: _white, size: 16),
+            const SizedBox(width: 5),
+          ],
+          Text(label,
+              style: const TextStyle(
+                  color: _white,
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600)),
+          if (trailing != null) trailing,
+        ],
+      ),
+    );
   }
 
   Widget _paginationBar(int page, int pageCount, int episodeCount) {
@@ -5587,10 +5797,11 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
       : episodes.reversed.toList();
 
   /// A Netflix-style episode line: "3. Title". Names the provider already
-  /// numbered ("Episode 3", "Ep 3 · Sub", "3. Title") are kept as they are;
-  /// "S1E3 Title" becomes "3. Title".
+  /// numbered ("Episode 3", "Ep 3 · Sub", "3. Title") are kept as they are
+  /// once the audio marker is stripped by the Sub/Dub filter; "S1E3 Title"
+  /// becomes "3. Title".
   String _episodeLabel(_Entry entry, int number) {
-    final name = entry.name.trim();
+    final name = _stripAudioMarker(entry.name).trim();
     if (name.isEmpty) return 'Episode $number';
     final se = RegExp(r'^S\d+\s*E(\d+)\s*[-–—:·.]?\s*(.*)$',
             caseSensitive: false)
