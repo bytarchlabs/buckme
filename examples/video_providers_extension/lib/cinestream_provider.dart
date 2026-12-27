@@ -246,13 +246,84 @@ class CineStreamProvider extends Provider {
   @override
   Future<StreamLinks?> loadLinks(MediaTitle title, Entry entry) async {
     final info = _jsonOf(entry.data);
+    final sources = <Map<String, dynamic>>[];
+    final subtitles = <Map<String, dynamic>>[];
+    final seen = <String>{};
+    void collect(List<Map<String, dynamic>> links,
+        List<Map<String, dynamic>> subs) {
+      for (final link in links) {
+        if (seen.add(eTrim(link['url']))) sources.add(link);
+      }
+      subtitles.addAll(subs);
+    }
+
     try {
       final prime = await _primeSrc(info);
-      if (prime != null) return prime;
+      if (prime != null) collect(prime.sources, prime.subtitles);
     } catch (e) {
       hostLog('CineStream PrimeSrc: $e');
     }
-    return null;
+    try {
+      collect(await _tokyoInsider(info), const <Map<String, dynamic>>[]);
+    } catch (e) {
+      hostLog('CineStream TokyoInsider: $e');
+    }
+    if (sources.isEmpty) return null;
+    return StreamLinks(
+      videoUrl: eTrim(sources.first['url']),
+      headers: sources.first['headers'],
+      sources: sources,
+      subtitles: subtitles,
+    );
+  }
+
+  /// TokyoInsider: the anime page per title (Cloudflare, read with the
+  /// WebView), then the episode page's direct download links.
+  Future<List<Map<String, dynamic>>> _tokyoInsider(
+      Map<String, dynamic> info) async {
+    final out = <Map<String, dynamic>>[];
+    final title = eTrim(info['title']);
+    if (title.isEmpty) return out;
+    final episode = info['episode'];
+    final tvType = episode == null ? '_(Movie)' : '_(TV)';
+    final firstChar = title[0].toUpperCase();
+    final name = title.replaceAll(' ', '_');
+    final pageUrl =
+        'https://www.tokyoinsider.com/anime/$firstChar/$name$tvType';
+    final page = await hostWebFetch(pageUrl,
+        referer: 'https://www.tokyoinsider.com/');
+    final body = eTrim(page?['body']);
+    if (body.isEmpty) return out;
+    final doc = hostHtmlParse(body);
+    final links = hostHtmlSelect(doc, 'a.download-link');
+    var episodeHref = '';
+    for (final link in links) {
+      final text = hostHtmlText(link).toLowerCase();
+      if (episode == null || text.contains('episode $episode ')) {
+        episodeHref = hostHtmlAttr(link, 'href').trim();
+        break;
+      }
+    }
+    if (episodeHref.isEmpty && links.isNotEmpty) {
+      episodeHref = hostHtmlAttr(links.first, 'href').trim();
+    }
+    if (episodeHref.isEmpty) return out;
+    final episodePage = await hostWebFetch(
+        'https://www.tokyoinsider.com$episodeHref',
+        referer: pageUrl);
+    final episodeBody = eTrim(episodePage?['body']);
+    if (episodeBody.isEmpty) return out;
+    final episodeDoc = hostHtmlParse(episodeBody);
+    for (final node in hostHtmlSelect(episodeDoc, 'div.c_h2 > div > a')) {
+      final url = hostHtmlAttr(node, 'href').trim();
+      if (url.isEmpty) continue;
+      out.add(<String, dynamic>{
+        'url': url,
+        'label': eTrim(hostHtmlText(node)),
+        'headers': <String, String>{'User-Agent': _ua},
+      });
+    }
+    return out;
   }
 
   Map<String, String> _stringMap(Object? raw) => <String, String>{
