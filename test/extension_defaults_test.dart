@@ -1,6 +1,6 @@
 // Default extensions: catalog entries marked installByDefault are installed
-// once per phone, the user's uninstalls are remembered, and a flaky network
-// does not burn the once-only marker.
+// automatically, new defaults reach existing installs, the user's uninstalls
+// are remembered, and a flaky network retries on the next start.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -20,6 +20,18 @@ const _manifest = '''
   "entrypoint": "lib/main.dart",
   "extensionApiVersion": 1,
   "permissions": ["chat"]
+}
+''';
+
+const _indexWithoutDefault = '''
+{
+  "format": 1,
+  "categories": [],
+  "extensions": [
+    {"id": "com.example.messages", "name": "Messages", "version": "1.0.0",
+     "repo": "alice/extensions", "tag": "com.example.messages@1.0.0",
+     "manifestUrl": "https://example.com/messages/manifest.json"}
+  ]
 }
 ''';
 
@@ -60,7 +72,6 @@ void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     await ExtensionManager.instance.uninstall('com.example.messages');
-    await ExtensionDefaultsService.instance.debugReset();
     await ExtensionRegistry.instance.debugResetRepos();
     await ExtensionRegistry.instance.addRepo('alice/extensions');
   });
@@ -86,10 +97,36 @@ void main() {
         await ExtensionDefaultsService.instance.installDefaultsIfNeeded();
     expect(installed, 1);
     expect(ExtensionManager.instance.byId('com.example.messages'), isNotNull);
-    // The once-only marker: a second run does nothing.
+    // A later start sees it is installed and does not reinstall it.
     final again =
         await ExtensionDefaultsService.instance.installDefaultsIfNeeded();
     expect(again, 0);
+    ExtensionRegistry.instance.debugClient = null;
+  });
+
+  test('a default added to the catalog later is installed on the next start',
+      () async {
+    ExtensionRegistry.instance.debugClient = _StubClient({
+      ExtensionRegistry.officialIndexUrl: _indexWithoutDefault,
+    });
+    expect(
+        await ExtensionDefaultsService.instance.installDefaultsIfNeeded(), 0);
+
+    ExtensionRegistry.instance.debugClient = _StubClient({
+      ExtensionRegistry.officialIndexUrl: _index,
+      'https://api.github.com/repos/alice/extensions/releases?per_page=100': '''
+[{"tag_name": "com.example.messages@1.0.0", "assets": [
+  {"name": "manifest.json", "browser_download_url": "https://example.com/manifest.json"},
+  {"name": "lib__main.dart", "browser_download_url": "https://example.com/lib__main.dart"}
+]}]
+''',
+      'https://example.com/manifest.json': _manifest,
+      'https://example.com/lib__main.dart':
+          'Widget build(c) => const SizedBox();',
+    });
+    expect(
+        await ExtensionDefaultsService.instance.installDefaultsIfNeeded(), 1);
+    expect(ExtensionManager.instance.byId('com.example.messages'), isNotNull);
     ExtensionRegistry.instance.debugClient = null;
   });
 
@@ -111,9 +148,7 @@ void main() {
     // The user uninstalls it on purpose...
     await ExtensionManager.instance.uninstall('com.example.messages');
     await ExtensionDefaultsService.instance.optOut('com.example.messages');
-    // ...and a later app start (marker cleared, prefs kept) does not bring
-    // it back.
-    await ExtensionDefaultsService.instance.debugReset();
+    // ...and a later app start does not bring it back.
     final installed =
         await ExtensionDefaultsService.instance.installDefaultsIfNeeded();
     expect(installed, 0);
@@ -121,7 +156,7 @@ void main() {
     ExtensionRegistry.instance.debugClient = null;
   });
 
-  test('a network failure does not burn the once-only marker', () async {
+  test('a network failure retries on the next start', () async {
     ExtensionRegistry.instance.debugClient = _StubClient({});
     final installed =
         await ExtensionDefaultsService.instance.installDefaultsIfNeeded();

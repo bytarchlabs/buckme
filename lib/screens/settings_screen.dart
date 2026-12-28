@@ -474,6 +474,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => Navigator.pushNamed(context, '/extensions'),
             ),
             const SizedBox(height: 8),
+            _Section(title: 'Updates'),
+            _Tile(
+              icon: Icons.system_update,
+              title: 'Software updates',
+              subtitle: 'Check for and install the latest BuckMe release',
+              trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
+              onTap: () {
+                if (ExtensionManager.instance.byId('com.example.updates') !=
+                    null) {
+                  Navigator.pushNamed(context, '/extension',
+                      arguments: 'com.example.updates');
+                } else {
+                  Navigator.pushNamed(context, '/extensions');
+                }
+              },
+            ),
+            const SizedBox(height: 8),
             _Section(title: 'About'),
             _Tile(
               icon: Icons.info_outline,

@@ -1,8 +1,10 @@
-// Default extensions: the ones the catalog installs on first run.
+// Default extensions: the ones the catalog installs automatically.
 //
-// index.json entries carrying `"installByDefault": true` are installed once
-// per phone, before the user ever opens the marketplace, so the core tools
-// (community board, messages, errands...) are there out of the box. The
+// index.json entries carrying `"installByDefault": true` are installed
+// before the user ever opens the marketplace, so the core tools (community
+// board, messages, errands...) are there out of the box. The check runs on
+// every start rather than once per phone, so defaults added to the catalog
+// later (like the Software updates screen) reach existing installs too. The
 // download is the same bundle a marketplace install uses: manifest.json plus
 // the sources under their encoded asset names, validated by the manager.
 //
@@ -20,7 +22,6 @@ class ExtensionDefaultsService {
   static final ExtensionDefaultsService instance =
       ExtensionDefaultsService._();
 
-  static const _doneKey = 'extension_defaults_done';
   static const _optOutKey = 'extension_defaults_opt_out';
 
   /// Ids the user uninstalled on purpose; never auto-installed again.
@@ -38,55 +39,43 @@ class ExtensionDefaultsService {
   }
 
   /// Installs every catalog extension marked `installByDefault` that is not
-  /// installed and not opted out. Runs at most once per phone (a marker in
-  /// prefs), silently on failure so a flaky network never disturbs startup.
-  /// Returns how many were installed.
+  /// installed and not opted out. Runs on each start, so newly added catalog
+  /// defaults reach existing phones as well. Silently ignores failures so a
+  /// flaky network never disturbs startup. Returns how many were installed.
   Future<int> installDefaultsIfNeeded() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool(_doneKey) == true) return 0;
     var installed = 0;
     try {
       final (entries, _) =
           await ExtensionRegistry.instance.fetchCatalog();
       final wanted = entries.where((e) => e.installByDefault).toList();
       // An empty catalog means the fetch failed (fetchCatalog returns empty
-      // on error), so leave the marker unwritten and retry next start.
-      if (entries.isNotEmpty) {
-        if (wanted.isNotEmpty) {
-          final manager = ExtensionManager.instance;
-          await manager.reload();
-          final optedOut = await optOuts();
-          final (listings, _) = await ExtensionRegistry.instance.fetchListings();
-          for (final entry in wanted) {
-            if (optedOut.contains(entry.id)) continue;
-            if (manager.byId(entry.id) != null) continue;
-            final candidates =
-                listings.where((l) => l.manifest.id == entry.id).toList()
-                  ..sort((a, b) => ExtensionRegistry.compareVersions(
-                      b.manifest.version, a.manifest.version));
-            if (candidates.isEmpty) continue;
-            try {
-              final sources = await ExtensionRegistry.instance
-                  .downloadBundle(candidates.first);
-              final error = await manager.install(sources: sources);
-              if (error == null) installed++;
-            } catch (_) {
-              // One failed default must not block the others.
-            }
-          }
+      // on error); the next start retries.
+      if (wanted.isEmpty) return 0;
+
+      final manager = ExtensionManager.instance;
+      await manager.reload();
+      final optedOut = await optOuts();
+      final (listings, _) = await ExtensionRegistry.instance.fetchListings();
+      for (final entry in wanted) {
+        if (optedOut.contains(entry.id)) continue;
+        if (manager.byId(entry.id) != null) continue;
+        final candidates =
+            listings.where((l) => l.manifest.id == entry.id).toList()
+              ..sort((a, b) => ExtensionRegistry.compareVersions(
+                  b.manifest.version, a.manifest.version));
+        if (candidates.isEmpty) continue;
+        try {
+          final sources = await ExtensionRegistry.instance
+              .downloadBundle(candidates.first);
+          final error = await manager.install(sources: sources);
+          if (error == null) installed++;
+        } catch (_) {
+          // One failed default must not block the others.
         }
-        await prefs.setBool(_doneKey, true);
       }
     } catch (_) {
       // Offline or a bad catalog: try again next start.
     }
     return installed;
-  }
-
-  /// Test-only: clears the once-per-phone marker (the opt-out list is left
-  /// alone; a test that wants a clean slate resets the prefs).
-  Future<void> debugReset() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_doneKey);
   }
 }
