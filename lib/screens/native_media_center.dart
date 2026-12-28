@@ -4619,7 +4619,7 @@ class _SettingsViewState extends State<_SettingsView> {
         content: Text(
           '${widget.manifest.name} ${listing.manifest.version} is available.\n'
           'You have ${widget.manifest.version}.\n\n'
-          'The extension will reload after the update.',
+          'The extension will close after the update. Reopen it to use the new version.',
           style: _bodyStyle,
         ),
         actions: [

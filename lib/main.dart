@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart'
@@ -18,6 +18,7 @@ import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/models/feed.dart';
 import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/services/notification_service.dart';
+import 'package:buckme_savings/services/cast_service.dart';
 import 'package:buckme_savings/services/extension_task_service.dart';
 import 'package:buckme_savings/screens/splash_screen.dart';
 import 'package:buckme_savings/screens/onboarding_screen.dart';
@@ -162,6 +163,12 @@ Future<void> main() async {
     systemNavigationBarIconBrightness: Brightness.light,
   ));
   await AppData().init();
+  // Configure the Chromecast receiver before any media player can be opened.
+  try {
+    await CastService.instance.initialize();
+  } catch (_) {
+    // The Cast button stays hidden when the platform support is unavailable.
+  }
   // Prefer the on-device road graph whenever it is already downloaded; the
   // check is async and must never hold up startup.
   unawaited(offlineRouterInstance

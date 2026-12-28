@@ -1,7 +1,7 @@
 name: buckme_savings
 description: A personal savings app inspired by BuckMe (GTA VI).
 publish_to: "none"
-version: 1.0.5+7
+version: 1.0.6+8
 
 environment:
   sdk: ">=3.13.0 <4.0.0"
@@ -56,6 +56,13 @@ dependencies:
   # last line that supports Flutter 3.47 (3.x needs Flutter 3.50+).
   tom_d4rt_ast: ^0.276.0
   tom_d4rt_flutter_ast: 2.0.0
+  flutter_chrome_cast: ^2.0.0
+
+# Keep the Cast plugin's permission dependency on the Android SDK 36 toolchain
+# used by this project. 14.2.x requests compileSdk 37, which is not available
+# to the AGP 8.11 setup used here.
+dependency_overrides:
+  permission_handler_android: 13.0.1
 
 dev_dependencies:
   flutter_test:

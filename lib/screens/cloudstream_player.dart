@@ -11,9 +11,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_chrome_cast/flutter_chrome_cast.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 
+import 'package:buckme_savings/services/cast_service.dart';
 import 'package:buckme_savings/services/media_settings.dart';
 import 'package:buckme_savings/services/media_downloads.dart';
 import 'package:buckme_savings/services/pip_service.dart';
@@ -26,6 +28,8 @@ const Color _iconGray = Color(0xFF1C1C20);
 const Color _videoButtonRipple = Color(0x32FFFFFF);
 const Color _progressUnplayed = Color(0x66B5B5B5);
 const Color _shadowOverlay = Color(0x66000000);
+
+enum _CastAction { playCurrent, changeDevice, stop }
 
 // ---- data passed from the media center ----
 
@@ -931,10 +935,19 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   Offset _doubleTapPos = Offset.zero;
   bool _manualOrientation = false;
 
+  StreamSubscription<GoogleCastSession?>? _castSessionSub;
+  bool _castConnected = false;
+  String _castDeviceName = '';
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _castConnected = CastService.instance.isCasting;
+    _castDeviceName = CastService.instance.deviceName;
+    _castSessionSub = CastService.instance.sessionStream.listen(
+      _handleCastSession,
+    );
     _sources = widget.link.sources.isNotEmpty
         ? List<PlayerSource>.from(widget.link.sources)
         : widget.link.videoUrl.isEmpty
@@ -978,7 +991,8 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     if (state == AppLifecycleState.inactive &&
         c != null &&
         c.value.isPlaying &&
-        !_inPip) {
+        !_inPip &&
+        !_castConnected) {
       unawaited(_enterPip());
     }
   }
@@ -986,6 +1000,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _castSessionSub?.cancel();
     _liveSub?.cancel();
     _liveSub = null;
     _pushFlushTimer?.cancel();
@@ -1958,6 +1973,347 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
     _poke();
   }
 
+  void _handleCastSession(GoogleCastSession? session) {
+    final connected =
+        session?.connectionState == GoogleCastConnectState.connected;
+    final name = session?.device?.friendlyName ?? '';
+    if (!mounted ||
+        (connected == _castConnected && name == _castDeviceName)) {
+      return;
+    }
+    setState(() {
+      _castConnected = connected;
+      _castDeviceName = name;
+    });
+  }
+
+  void _castMessage(String message, {bool error = false}) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor:
+              error ? const Color(0xFF7A1B1B) : _iconGray,
+          duration: Duration(seconds: error ? 5 : 3),
+        ),
+      );
+  }
+
+  bool _isCastableUrl(String url) {
+    final uri = Uri.tryParse(url);
+    return uri != null && uri.hasScheme && uri.scheme != 'file';
+  }
+
+  Future<void> _showCastSheet() async {
+    if (!CastService.instance.isSupported) return;
+    if (!CastService.instance.isInitialized) {
+      try {
+        await CastService.instance.initialize();
+      } catch (_) {
+        _castMessage('Chromecast is not available on this device.',
+            error: true);
+        return;
+      }
+      if (!CastService.instance.isInitialized) {
+        _castMessage('Chromecast is not available on this device.',
+            error: true);
+        return;
+      }
+    }
+    if (_castConnected) {
+      await _showCastOptions();
+      return;
+    }
+    final source = _sources[_sourceIndex];
+    if (!_isCastableUrl(source.url)) {
+      _castMessage(
+        'This source is stored on the phone. Pick a streaming source to cast.',
+        error: true,
+      );
+      return;
+    }
+    await _pickCastDevice();
+  }
+
+  Future<void> _showCastOptions() async {
+    final device = _castDeviceName.isEmpty ? 'your TV' : _castDeviceName;
+    final action = await showModalBottomSheet<_CastAction>(
+      context: context,
+      backgroundColor: _black,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 8, 12, 4),
+                child: Row(
+                  children: [
+                    const Icon(Icons.cast_connected, color: _primary),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Casting to $device',
+                        style: const TextStyle(
+                          color: _text,
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.play_circle_outline, color: _text),
+                title: const Text('Play this video on TV',
+                    style: TextStyle(color: _text)),
+                onTap: () => Navigator.pop(ctx, _CastAction.playCurrent),
+              ),
+              ListTile(
+                leading: const Icon(Icons.tv, color: _text),
+                title: const Text('Choose another TV',
+                    style: TextStyle(color: _text)),
+                onTap: () => Navigator.pop(ctx, _CastAction.changeDevice),
+              ),
+              ListTile(
+                leading: const Icon(Icons.stop_circle_outlined, color: _text),
+                title: const Text('Stop casting',
+                    style: TextStyle(color: _text)),
+                onTap: () => Navigator.pop(ctx, _CastAction.stop),
+              ),
+              if (_sources[_sourceIndex].headers.isNotEmpty)
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 6, 20, 10),
+                  child: Text(
+                    'This source uses special HTTP headers; the default TV '
+                    'receiver might not be able to play it.',
+                    style: TextStyle(color: _grayText, fontSize: 12),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    if (action == _CastAction.playCurrent) {
+      await _castCurrentToReceiver();
+    } else if (action == _CastAction.changeDevice) {
+      await _pickCastDevice();
+    } else if (action == _CastAction.stop) {
+      await CastService.instance.endSession();
+      _castMessage('Stopped casting.');
+    }
+  }
+
+  Future<void> _pickCastDevice() async {
+    try {
+      await CastService.instance.startDiscovery();
+    } catch (_) {
+      _castMessage(
+        'Could not search for TVs. Make sure Google Play Services is up to date.',
+        error: true,
+      );
+      return;
+    }
+    if (!mounted) return;
+    GoogleCastDevice? device;
+    try {
+      device = await showModalBottomSheet<GoogleCastDevice>(
+        context: context,
+        backgroundColor: _black,
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+        ),
+        builder: (ctx) => SafeArea(
+          top: false,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(ctx).height * 0.7,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 8, 8),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.cast, color: _text),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          'Cast to TV',
+                          style: TextStyle(
+                            color: _text,
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: const Icon(Icons.close, color: _grayText),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: StreamBuilder<List<GoogleCastDevice>>(
+                    stream: CastService.instance.devicesStream,
+                    initialData: CastService.instance.devices,
+                    builder: (ctx, snapshot) {
+                      if (snapshot.hasError) {
+                        return const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text(
+                            'Could not search for Cast devices.',
+                            style: TextStyle(color: _grayText),
+                          ),
+                        );
+                      }
+                      final devices =
+                          snapshot.data ?? const <GoogleCastDevice>[];
+                      if (devices.isEmpty) {
+                        return const Padding(
+                          padding: EdgeInsets.fromLTRB(24, 28, 24, 36),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CircularProgressIndicator(color: _primary),
+                              SizedBox(height: 16),
+                              Text(
+                                'Looking for TVs and speakers on your Wi-Fi…',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: _grayText),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+                      return ListView.builder(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.only(bottom: 8),
+                        itemCount: devices.length,
+                        itemBuilder: (ctx, index) {
+                          final device = devices[index];
+                          return ListTile(
+                            leading: const CircleAvatar(
+                              backgroundColor: _iconGray,
+                              child: Icon(Icons.tv, color: _text),
+                            ),
+                            title: Text(
+                              device.friendlyName,
+                              style: const TextStyle(color: _text),
+                            ),
+                            subtitle: Text(
+                              device.modelName?.isNotEmpty == true
+                                  ? device.modelName!
+                                  : 'Cast device',
+                              style: const TextStyle(color: _grayText),
+                            ),
+                            onTap: () => Navigator.pop(ctx, device),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 4, 20, 14),
+                  child: Text(
+                    'Phone and TV need to be on the same Wi-Fi. Streams that '
+                    'require private HTTP headers may not play on the TV.',
+                    style: TextStyle(color: _grayText, fontSize: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    } finally {
+      await CastService.instance.stopDiscovery();
+    }
+    if (!mounted || device == null) return;
+    await _castToDevice(device);
+  }
+
+  Future<void> _castToDevice(GoogleCastDevice device) async {
+    final source = _sources[_sourceIndex];
+    if (!_isCastableUrl(source.url)) {
+      _castMessage(
+        'This source is stored on the phone. Pick a streaming source to cast.',
+        error: true,
+      );
+      return;
+    }
+    _castMessage('Connecting to ${device.friendlyName}…');
+    try {
+      if (!CastService.instance.isConnectedTo(device)) {
+        if (CastService.instance.isCasting) {
+          await CastService.instance.endSession();
+        }
+        final connected = await CastService.instance.connect(device);
+        if (!connected) {
+          throw StateError('The TV did not accept the connection.');
+        }
+      }
+      await _castCurrentToReceiver(deviceName: device.friendlyName);
+    } catch (_) {
+      _castMessage(
+        'Could not cast to ${device.friendlyName}. Make sure the TV is on and '
+        'on the same Wi-Fi network.',
+        error: true,
+      );
+    }
+  }
+
+  Future<void> _castCurrentToReceiver({String? deviceName}) async {
+    final source = _sources[_sourceIndex];
+    if (!_isCastableUrl(source.url)) {
+      _castMessage(
+        'This source is stored on the phone. Pick a streaming source to cast.',
+        error: true,
+      );
+      return;
+    }
+    try {
+      await CastService.instance.load(
+        url: source.url,
+        title: widget.title,
+        live: _isLive,
+      );
+      final c = _controller;
+      if (c != null) await c.pause();
+      if (!mounted) return;
+      final name = deviceName ??
+          (_castDeviceName.isEmpty ? 'your TV' : _castDeviceName);
+      _castMessage(
+        source.headers.isEmpty
+            ? 'Casting to $name. Use your TV remote to control playback.'
+            : 'Casting to $name. This source uses special headers, so it '
+                'might not play on the TV.',
+      );
+    } catch (_) {
+      _castMessage(
+        'Could not start casting this source. Try another source.',
+        error: true,
+      );
+    }
+  }
+
   void _setSpeed(double value) {
     final clamped = value.clamp(0.1, 2.0).toDouble();
     setState(() => _speed = clamped);
@@ -2108,7 +2464,7 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
   }
 
   Future<void> _enterPip() async {
-    if (_inPip) return;
+    if (_inPip || _castConnected) return;
     // Claim it before the await: entering PiP fires the lifecycle callback
     // that would otherwise ask to enter again.
     _inPip = true;
@@ -3579,6 +3935,18 @@ class _CloudStreamPlayerScreenState extends State<CloudStreamPlayerScreen>
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
+                                      if (CastService.instance.isSupported)
+                                        _ControlButton(
+                                          icon: _castConnected
+                                              ? Icons.cast_connected
+                                              : Icons.cast,
+                                          label: _castConnected
+                                              ? 'Casting'
+                                              : 'Cast',
+                                          active: _castConnected,
+                                          onTap: () =>
+                                              unawaited(_showCastSheet()),
+                                        ),
                                       _ControlButton(
                                         icon: _locked
                                             ? Icons.lock

@@ -218,6 +218,29 @@ class _ExtensionScreenState extends State<ExtensionScreen>
     }
   }
 
+  /// After an update installed from inside the extension: leave its page so
+  /// the next open builds a fresh runtime against the new bundle. Reloading
+  /// in place can leave the old extension state and widgets running.
+  Future<void> _closeAfterUpdate() async {
+    final ext = ExtensionManager.instance.byId(widget.extensionId);
+    if (!mounted) return;
+    final version = ext?.manifest.version;
+    final name = ext?.manifest.name ?? 'Extension';
+    AppToast.success(
+      context,
+      version == null
+          ? '$name updated. Reopen it to use the new version.'
+          : '$name $version updated. Reopen it to use the new version.',
+    );
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.pop();
+      return;
+    }
+    // A nav-bar extension tab has no page to close; rebuild it in place.
+    await _load();
+  }
+
   Future<void> _load() async {
     final ext = ExtensionManager.instance.byId(widget.extensionId);
     if (!mounted) return;
@@ -441,7 +464,7 @@ class _ExtensionScreenState extends State<ExtensionScreen>
         showBack: Navigator.canPop(context),
         initialRequest: widget.media,
         onSignOut: _signOutAccount,
-        onExtensionUpdated: _load,
+        onExtensionUpdated: _closeAfterUpdate,
       );
     }
     final showHostBar = !_extensionOwnsChrome || _loading || _error != null;
