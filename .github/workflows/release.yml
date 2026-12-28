@@ -55,7 +55,9 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Build signed release APK
-        run: flutter build apk --release
+        # The extension interpreter builds IconData from bridged widgets, so
+        # the AOT icon tree-shaker cannot prove which icons are used.
+        run: flutter build apk --release --no-tree-shake-icons
 
       - name: Read version
         id: version
