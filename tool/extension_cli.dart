@@ -22,7 +22,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:tom_ast_generator/tom_ast_generator.dart';
-import 'package:tom_d4rt_ast/runtime.dart' show AstBundle;
+import 'package:tom_d4rt_ast/runtime.dart' show AstBundle, SCompilationUnit;
 
 import 'package:buckme_savings/extensions/bundle_paths.dart';
 import 'package:buckme_savings/extensions/bundle_prepare.dart'
@@ -344,9 +344,17 @@ Future<AstBundle> _compileWithWrapper(
       sources: sources!,
     );
     for (final e in prepared.entries) {
-      final out = File(
-        '${temp.path}/${e.key.replaceAll('/', Platform.pathSeparator)}',
-      );
+      // Bundle keys use forward slashes (`package:ext_api/ext_api.dart` is a
+      // virtual library, not a file); only real file paths get native
+      // separators. `package:` keys are written under their literal name.
+      final key = e.key;
+      final String outPath;
+      if (key.startsWith('package:')) {
+        outPath = '${temp.path}/${key.substring('package:'.length).replaceAll('/', '__')}';
+      } else {
+        outPath = '${temp.path}/${key.replaceAll('/', Platform.pathSeparator)}';
+      }
+      final out = File(outPath);
       await out.parent.create(recursive: true);
       await out.writeAsString(e.value);
     }
@@ -365,7 +373,21 @@ Future<AstBundle> _compileWithWrapper(
     final entry = File(
       '${temp.path}/${manifest.entrypoint.replaceAll('/', Platform.pathSeparator)}',
     );
-    return await bundler.createFromFile(entry.path);
+    final built = await bundler.createFromFile(entry.path);
+    // The bundler keys modules with the platform path style
+    // (`lib\main.dart` on Windows, `lib/main.dart` on Linux) but the manifest
+    // and the runtime always use forward slashes. Re-key to forward slashes
+    // so a Windows-built bundle is byte-compatible with a CI-built one.
+    final modules = <String, SCompilationUnit>{
+      for (final e in built.modules.entries) e.key.replaceAll('\\', '/'): e.value,
+    };
+    return AstBundle(
+      entryPointUri: built.entryPointUri.replaceAll('\\', '/'),
+      modules: modules,
+      sources: built.sources,
+      generator: built.generator,
+      facts: built.facts,
+    );
   } finally {
     await temp.delete(recursive: true);
   }
