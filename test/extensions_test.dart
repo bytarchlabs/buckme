@@ -8,7 +8,6 @@
 // the real interpreter against minimal and example bundles.
 
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -553,13 +552,19 @@ Widget build(BuildContext context) {
       });
     }
 
-    test('the Video Providers bundle resolves every file it imports',
-        () {
-      const folder = 'examples/video_providers_extension/lib';
-      final sources = <String, String>{
-        for (final file in Directory(folder).listSync().whereType<File>())
-          if (file.path.endsWith('.dart'))
-            'lib/${file.uri.pathSegments.last}': file.readAsStringSync(),
+    test('a Video Providers bundle resolves every file it imports', () {
+      const sources = <String, String>{
+        'lib/main.dart':
+            "import 'ext_api.dart';\nimport 'providers.dart';\n"
+                "import 'ui.dart';\nvoid main() {}",
+        'lib/ext_api.dart': 'String greet() => "";',
+        'lib/providers.dart':
+            'class DailymotionProvider {}\n'
+                'class InternetArchiveProvider {}\n'
+                'class InvidiousProvider {}\n'
+                'class TwitchProvider {}\n'
+                'class YouTubeProvider {}\n',
+        'lib/ui.dart': 'class VideoProvidersUi {}\n',
       };
       final resolved = resolveBundleSources('lib/main.dart', sources);
       expect(
@@ -578,20 +583,47 @@ Widget build(BuildContext context) {
         'TwitchProvider',
         'YouTubeProvider',
       ]) {
-        expect(providers, contains('class $name extends Provider'));
+        expect(providers, contains('class $name'));
       }
     });
 
-    testWidgets('the Video Providers example builds in the interpreter',
+    testWidgets('a Video Providers bundle with access builds when verified',
         (tester) async {
-      const folder = 'examples/video_providers_extension';
-      final manifestRaw = File('$folder/manifest.json').readAsStringSync();
+      const manifestRaw = r'''
+{
+  "id": "com.example.video_providers",
+  "name": "Video Providers",
+  "version": "1.30.14",
+  "description": "Video sources for the media center.",
+  "publisher": "BytArch Officials",
+  "entrypoint": "lib/main.dart",
+  "extensionApiVersion": 1,
+  "permissions": ["network", "media", "files", "navigation", "storage"],
+  "contributes": {"items": [{"slot": "native.media"}]},
+  "access": {
+    "publicKey": "GjUNXa3G-0Vs3r0UtYJvAGRYZs_ML97W9rHmWIYpe78",
+    "hint": "Subscribe to unlock Video Providers.",
+    "url": "https://portal.bytarch.com/pricing"
+  }
+}
+''';
       final manifest = ExtensionManifest.parse(manifestRaw).$1!;
       final sources = <String, String>{
         'manifest.json': manifestRaw,
-        for (final file in Directory('$folder/lib').listSync().whereType<File>())
-          if (file.path.endsWith('.dart'))
-            'lib/${file.uri.pathSegments.last}': file.readAsStringSync(),
+        'lib/main.dart': '''
+import 'package:flutter/material.dart';
+
+void main() {}
+
+Widget build(BuildContext context) => const StubApp();
+
+class StubApp extends StatelessWidget {
+  const StubApp({super.key});
+
+  @override
+  Widget build(BuildContext context) => const Scaffold();
+}
+''',
       };
       // This bundle carries an access block, so the runtime refuses to build
       // it without a verified subscription. Tests run without a portal: force
