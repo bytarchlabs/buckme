@@ -39,6 +39,7 @@ import 'package:buckme_savings/extensions/bundle_prepare.dart';
 import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/host_api_wrapper.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
+import 'package:buckme_savings/extensions/online_access.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 
 export 'package:buckme_savings/extensions/host_api_wrapper.dart';
@@ -194,7 +195,19 @@ class ExtensionRuntime {
         'Entrypoint ${manifest.entrypoint} is missing from the bundle',
       );
     }
-    final api = ExtensionHostApi(extensionId: manifest.id, grants: grants);
+    final onlineRequired = manifest.access != null;
+    if (onlineRequired &&
+        !ExtensionOnlineAccess.instance.isVerified(manifest.id)) {
+      throw ExtensionLoadException(
+        'Connect to the internet to verify your subscription before opening '
+        '"${manifest.name}".',
+      );
+    }
+    final api = ExtensionHostApi(
+      extensionId: manifest.id,
+      grants: grants,
+      onlineRequired: onlineRequired,
+    );
     try {
       ExtensionApiRegistry.instance.register(api);
       if (sources[kAstBundleSourceKey] != null) {
@@ -243,7 +256,16 @@ class ExtensionRuntime {
         'Entrypoint ${manifest.entrypoint} is missing from the bundle',
       );
     }
-    final api = ExtensionHostApi(extensionId: manifest.id, grants: grants);
+    final onlineRequired = manifest.access != null;
+    if (onlineRequired &&
+        !ExtensionOnlineAccess.instance.isVerified(manifest.id)) {
+      throw const ExtensionOnlineRequiredException();
+    }
+    final api = ExtensionHostApi(
+      extensionId: manifest.id,
+      grants: grants,
+      onlineRequired: onlineRequired,
+    );
     try {
       ExtensionApiRegistry.instance.register(api);
       if (sources[kAstBundleSourceKey] != null) {

@@ -21,6 +21,7 @@ import 'package:buckme_savings/extensions/bundle_paths.dart';
 import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
+import 'package:buckme_savings/extensions/online_access.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
 
@@ -1765,6 +1766,90 @@ Widget build(BuildContext context) {
       await ExtensionManager.instance.uninstall('com.example.weather');
       expect(
           ExtensionApiRegistry.instance.lookup('com.example.weather'), isNull);
+    });
+  });
+
+  group('online subscription gating', () {
+    const gatedManifest = ExtensionManifest(
+      id: 'com.example.gated',
+      name: 'Gated',
+      version: '1.0.0',
+      description: 'Online subscription extension',
+      publisher: 'Test',
+      entrypoint: 'lib/main.dart',
+      permissions: [ExtensionPermission.network],
+      apiVersion: 1,
+      access: ExtensionAccess(
+        publicKey: 'GjUNXa3G-0Vs3r0UtYJvAGRYZs_ML97W9rHmWIYpe78',
+      ),
+    );
+
+    tearDown(() {
+      ExtensionOnlineAccess.instance.debugClearAll();
+    });
+
+    test('host network calls need a verified online session when gated',
+        () async {
+      final api = ExtensionHostApi(
+        extensionId: gatedManifest.id,
+        grants: const ExtensionGrants({ExtensionPermission.network}),
+        onlineRequired: true,
+      );
+      api.clientFactory =
+          () => MockClient((request) async => http.Response('ok', 200));
+      await expectLater(
+        api.httpRequest('https://example.com/feed'),
+        throwsA(isA<ExtensionOnlineRequiredException>()),
+      );
+
+      final session = ExtensionOnlineAccess.instance
+          .debugForce(gatedManifest, ExtensionOnlinePhase.offline,
+              message: 'offline');
+      await expectLater(
+        api.fetch('https://example.com/feed'),
+        throwsA(isA<ExtensionOnlineRequiredException>()),
+      );
+
+      session.debugSetPhase(ExtensionOnlinePhase.verifying);
+      await expectLater(
+        api.fetch('https://example.com/feed'),
+        throwsA(isA<ExtensionOnlineRequiredException>()),
+      );
+
+      session.debugSetPhase(ExtensionOnlinePhase.verified);
+      expect(await api.fetch('https://example.com/feed'), 'ok');
+    });
+
+    test('free extensions (no access block) are not gated', () async {
+      final api = ExtensionHostApi(
+        extensionId: 'com.example.free',
+        grants: const ExtensionGrants({ExtensionPermission.network}),
+      );
+      api.clientFactory =
+          () => MockClient((request) async => http.Response('free', 200));
+      expect(await api.fetch('https://example.com/feed'), 'free');
+    });
+
+    test('media calls refuse to run while the subscription is not verified',
+        () async {
+      final manifest = ExtensionManifest.parse(
+        _validManifest
+            .replaceAll('com.example.weather', gatedManifest.id)
+            .replaceAll(
+              '"permissions": ["network", "notifications"]',
+              '"permissions": ["network"], '
+                  '"access": {"publicKey": "${gatedManifest.access!.publicKey}"}',
+            ),
+      ).$1!;
+      await expectLater(
+        ExtensionRuntime.instance.invokeMedia(
+          manifest: manifest,
+          sources: const {'lib/main.dart': 'String mediaOp(String r) => "";'},
+          grants: const ExtensionGrants({ExtensionPermission.network}),
+          requestJson: '{"op":"providers"}',
+        ),
+        throwsA(isA<ExtensionOnlineRequiredException>()),
+      );
     });
   });
 }

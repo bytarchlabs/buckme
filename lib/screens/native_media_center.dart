@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/manager.dart';
+import 'package:buckme_savings/extensions/online_access.dart';
 import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
@@ -372,6 +373,21 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   String? _providerError;
   bool _initialRequestHandled = false;
 
+  // Online subscription state. Null for free (no-access) extensions, which
+  // keep working exactly as before.
+  ExtensionOnlineSession? _onlineSession;
+  ExtensionOnlinePhase _onlinePhase = ExtensionOnlinePhase.verifying;
+  String _onlineMessage = '';
+  bool _wasOnlineVerified = true;
+
+  bool get _onlineRequired => widget.manifest.access != null;
+
+  bool get _onlineReady {
+    if (!_onlineRequired) return true;
+    if (_onlineSession == null) return false;
+    return _onlinePhase == ExtensionOnlinePhase.verified;
+  }
+
   /// The extension bundle sources, refreshed from the installed extension so
   /// an auto-update is used as soon as this screen opens.
   late Map<String, String> _sources = widget.sources;
@@ -502,6 +518,9 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   }
 
   Future<Map<String, dynamic>> _call(Map<String, dynamic> request) async {
+    if (!_onlineReady) {
+      throw StateError('Online subscription verification is required.');
+    }
     if (widget.callOverride != null) return widget.callOverride!(request);
     final raw = await ExtensionRuntime.instance.invokeMedia(
       manifest: widget.manifest,
@@ -519,6 +538,9 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   }
 
   Future<void> _loadProviders() async {
+    // An online subscription extension must not contact providers at all
+    // until the portal has verified the subscription.
+    if (!_onlineReady) return;
     if (!_loadingProviders) {
       setState(() {
         _loadingProviders = true;
@@ -580,8 +602,66 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
       _sources = installed.sources;
     }
     _loadLibrary();
-    _loadProviders();
     unawaited(_loadTypes());
+    if (_onlineRequired) {
+      final session = ExtensionOnlineAccess.instance
+          .sessionFor(widget.manifest.id);
+      _onlineSession = session;
+      if (session != null) {
+        _onlinePhase = session.phase;
+        _onlineMessage = session.message;
+        _wasOnlineVerified = session.isVerified;
+        session.addListener(_onOnlineChanged);
+      } else {
+        _wasOnlineVerified = false;
+      }
+      _loadingProviders = false;
+      if (_onlineReady) {
+        // Avoid setState during initState: _loadProviders only calls it when
+        // it has to flip the loading flag itself.
+        _loadingProviders = true;
+        unawaited(_loadProviders());
+      }
+    } else {
+      _loadProviders();
+    }
+  }
+
+  @override
+  void dispose() {
+    _onlineSession?.removeListener(_onOnlineChanged);
+    super.dispose();
+  }
+
+  void _onOnlineChanged() {
+    final session = _onlineSession;
+    if (!mounted || session == null) return;
+    final phase = session.phase;
+    final message = session.message;
+    if (phase == _onlinePhase && message == _onlineMessage) return;
+    final wasVerified = _wasOnlineVerified;
+    final nowVerified = phase == ExtensionOnlinePhase.verified;
+    _wasOnlineVerified = nowVerified;
+    setState(() {
+      _onlinePhase = phase;
+      _onlineMessage = message;
+      if (!nowVerified) {
+        // Drop the provider UI so nothing loaded from providers stays usable.
+        _providers.clear();
+        _loadingProviders = false;
+        _providerError = null;
+      }
+    });
+    if (!nowVerified) {
+      // Close any title/player page pushed above this screen: only the
+      // downloads view may stay open while the subscription is not verified.
+      final route = ModalRoute.of(context);
+      if (route != null) {
+        Navigator.of(context).popUntil((r) => r == route);
+      }
+    } else if (!wasVerified) {
+      unawaited(_loadProviders());
+    }
   }
 
   Future<void> _loadTypes() async {
@@ -1044,8 +1124,83 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
     setState(() => _providersOn[index] = !_providersOn[index]);
   }
 
+  Widget _offlineDownloadsView() {
+    return Column(
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          color: const Color(0xFF1F2024),
+          child: Row(
+            children: [
+              Icon(
+                _onlinePhase == ExtensionOnlinePhase.offline
+                    ? Icons.cloud_off_rounded
+                    : Icons.sync_rounded,
+                color: _primary,
+                size: 18,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _onlinePhase == ExtensionOnlinePhase.offline
+                          ? 'Offline — downloads only'
+                          : 'Checking subscription…',
+                      style: const TextStyle(
+                        color: _text,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (_onlineMessage.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        _onlineMessage,
+                        style: const TextStyle(
+                          color: _grayText,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: _primary,
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: _DownloadsView(
+            showBack: widget.showBack,
+            onBack: () => Navigator.maybePop(context),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_onlineRequired && !_onlineReady) {
+      return Scaffold(
+        backgroundColor: _blackBg,
+        body: SafeArea(
+          top: true,
+          bottom: false,
+          child: _offlineDownloadsView(),
+        ),
+      );
+    }
     Widget body;
     if (_loadingProviders) {
       body = const ColoredBox(

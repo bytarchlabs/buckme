@@ -22,6 +22,7 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/online_access.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extractors/crypto.dart' as extractor_crypto;
 import 'package:buckme_savings/extractors/dom.dart' as extractor_dom;
@@ -65,10 +66,26 @@ import 'package:video_player/video_player.dart';
 /// One extension's view of the host. All calls are permission-checked and
 /// namespaced to this extension's id.
 class ExtensionHostApi {
-  ExtensionHostApi({required this.extensionId, required this.grants});
+  ExtensionHostApi({
+    required this.extensionId,
+    required this.grants,
+    this.onlineRequired = false,
+  });
 
   final String extensionId;
   final ExtensionGrants grants;
+
+  /// Subscription extensions may only reach the network while the portal has
+  /// verified their access code. Checked on every network-backed call so a
+  /// stale widget tree or a modified UI cannot keep fetching providers.
+  final bool onlineRequired;
+
+  void _requireOnline() {
+    if (!onlineRequired) return;
+    if (!ExtensionOnlineAccess.instance.isVerified(extensionId)) {
+      throw const ExtensionOnlineRequiredException();
+    }
+  }
 
   /// Key-value storage, namespaced under the extension id so two extensions
   /// can never read each other's data (and never ours).
@@ -133,6 +150,7 @@ class ExtensionHostApi {
     bool followRedirects = true,
   }) async {
     grants.require(ExtensionPermission.network);
+    _requireOnline();
     final cleanMethod = method.trim().toUpperCase();
     if (cleanMethod != 'GET' &&
         cleanMethod != 'POST' &&
@@ -197,6 +215,7 @@ class ExtensionHostApi {
     int timeoutMs = 20000,
   }) async {
     grants.require(ExtensionPermission.network);
+    _requireOnline();
     final target = url.trim();
     if (!target.startsWith('https://') && !target.startsWith('http://')) {
       throw ArgumentError('url must be http(s)');
@@ -221,6 +240,7 @@ class ExtensionHostApi {
     int timeoutMs = 30000,
   }) async {
     grants.require(ExtensionPermission.network);
+    _requireOnline();
     final target = url.trim();
     if (!target.startsWith('https://') && !target.startsWith('http://')) {
       throw ArgumentError('url must be http(s)');
@@ -295,7 +315,9 @@ class ExtensionHostApi {
   /// `url`, `label`, `language`, `kind`, `referer` and `headers`. Only https,
   /// only with the `network` permission, and every request has the same
   /// limits as [fetch].
-  Future<Map<String, dynamic>> extractMedia(String url) async {    grants.require(ExtensionPermission.network);
+  Future<Map<String, dynamic>> extractMedia(String url) async {
+    grants.require(ExtensionPermission.network);
+    _requireOnline();
     final uri = Uri.tryParse(url);
     if (uri == null ||
         uri.scheme != 'https' ||
@@ -1086,6 +1108,7 @@ class ExtensionHostApi {
   Widget poster(String url,
       {double? width, double? height, double radius = 0}) {
     grants.require(ExtensionPermission.network);
+    _requireOnline();
     final clean = url.trim();
     final uri = clean.isEmpty ? null : Uri.tryParse(clean);
     if (uri == null ||
@@ -1184,6 +1207,7 @@ class ExtensionHostApi {
   /// before the UI can appear.
   String createVideo(String url, {Map<String, dynamic>? headers}) {
     grants.require(ExtensionPermission.media);
+    _requireOnline();
     final clean = url.trim();
     if (!clean.startsWith('https://') && !clean.startsWith('http://')) {
       throw ArgumentError('url must be http(s)');
@@ -1226,6 +1250,7 @@ class ExtensionHostApi {
   /// loading and error states.
   Widget videoPlayer(String id, {double? aspectRatio}) {
     grants.require(ExtensionPermission.media);
+    _requireOnline();
     if (!_playerUrls.containsKey(id)) throw ArgumentError('no such player: $id');
     final view = _VideoPlayerView(
       key: ValueKey(id),
@@ -1233,6 +1258,7 @@ class ExtensionHostApi {
       url: _playerUrls[id]!,
       aspectRatio: aspectRatio,
       controllerFor: (key) async {
+        _requireOnline();
         final existing = _players[id];
         if (existing != null) return existing;
         final controller = VideoPlayerController.networkUrl(Uri.parse(key),
@@ -1308,6 +1334,7 @@ class ExtensionHostApi {
   /// are chosen by the player itself; this is for side-loaded files.
   Future<void> videoSetSubtitles(String id, String url) async {
     grants.require(ExtensionPermission.media);
+    _requireOnline();
     final c = _players[id];
     if (c == null) throw ArgumentError('no such player: $id');
     final clean = url.trim();

@@ -5,6 +5,7 @@ import 'package:buckme_savings/extensions/access_code.dart';
 import 'package:buckme_savings/extensions/access_store.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
+import 'package:buckme_savings/extensions/online_access.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
 import 'package:buckme_savings/models/media_link.dart';
@@ -38,7 +39,8 @@ class ExtensionScreen extends StatefulWidget {
   State<ExtensionScreen> createState() => _ExtensionScreenState();
 }
 
-class _ExtensionScreenState extends State<ExtensionScreen> {
+class _ExtensionScreenState extends State<ExtensionScreen>
+    with WidgetsBindingObserver {
   bool _loading = true;
   String? _error;
   Widget? _extensionWidget;
@@ -61,12 +63,35 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
   bool _accessLocked = false;
   ExtensionAccessStatus? _accessStatus;
 
+  // Live online verification for subscription extensions. While it is not
+  // verified, provider/network calls are blocked by the host API and the
+  // native media center only shows the downloads tab.
+  ExtensionOnlineSession? _onlineSession;
+  ExtensionOnlinePhase _onlinePhase = ExtensionOnlinePhase.verifying;
+  String _onlineMessage = '';
+  ExtensionGrants? _onlineGrants;
+
   final GlobalKey _extensionKey = GlobalKey();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _stopOnlineSession();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _onlineSession?.recheckNow();
+    }
   }
 
   /// True when the extension is opened as a pushed page (not a nav-bar tab),
@@ -114,6 +139,85 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
     }
   }
 
+  void _stopOnlineSession() {
+    final session = _onlineSession;
+    if (session == null) return;
+    session.removeListener(_onOnlineChanged);
+    _onlineSession = null;
+    _onlinePhase = ExtensionOnlinePhase.verifying;
+    _onlineMessage = '';
+    ExtensionOnlineAccess.instance.end(widget.extensionId, session);
+  }
+
+  void _onOnlineChanged() {
+    final session = _onlineSession;
+    if (!mounted || session == null) return;
+    final phase = session.phase;
+    final message = session.message;
+    if (phase == _onlinePhase && message == _onlineMessage) return;
+    setState(() {
+      _onlinePhase = phase;
+      _onlineMessage = message;
+    });
+    if (phase == ExtensionOnlinePhase.verified) {
+      if (!_nativeMedia && _extensionWidget == null && _error == null) {
+        final ext = ExtensionManager.instance.byId(widget.extensionId);
+        final grants = _onlineGrants;
+        if (ext != null && grants != null) {
+          _buildExtension(ext.manifest, ext.sources, grants);
+        }
+      }
+    } else if (!_nativeMedia && _extensionWidget != null) {
+      // Subscription extension is no longer verified: take its UI down and
+      // let the host API gate reject anything it might still try to call.
+      setState(() {
+        _extensionWidget = null;
+        _extensionOwnsChrome = false;
+        _extensionHasBar = false;
+        _backInjected = false;
+      });
+    }
+  }
+
+  void _buildExtension(
+    ExtensionManifest manifest,
+    Map<String, String> sources,
+    ExtensionGrants grants,
+  ) {
+    if (!mounted) return;
+    if (manifest.access != null &&
+        !ExtensionOnlineAccess.instance.isVerified(manifest.id)) {
+      return;
+    }
+    try {
+      final widget = ExtensionRuntime.instance.build(
+        manifest: manifest,
+        sources: sources,
+        grants: grants,
+        context: context,
+      );
+      if (!mounted) return;
+      setState(() {
+        _extensionWidget = widget;
+        _loading = false;
+        _error = null;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) => _detectOwnChrome());
+    } on ExtensionLoadException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'The extension crashed while starting.';
+      });
+    }
+  }
+
   Future<void> _load() async {
     final ext = ExtensionManager.instance.byId(widget.extensionId);
     if (!mounted) return;
@@ -131,12 +235,24 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
       });
       return;
     }
+    _stopOnlineSession();
     setState(() {
       _title = ext.manifest.name;
       _loading = true;
       _error = null;
       _accessLocked = false;
       _accessStatus = null;
+      _extensionWidget = null;
+      _extensionOwnsChrome = false;
+      _extensionHasBar = false;
+      _backInjected = false;
+      _nativeMedia = false;
+      _nativeManifest = null;
+      _nativeSources = null;
+      _nativeGrants = null;
+      _onlineGrants = null;
+      _onlinePhase = ExtensionOnlinePhase.verifying;
+      _onlineMessage = '';
     });
     // A subscription extension stays locked until a valid, unexpired code
     // is stored. Nothing from the bundle runs while locked.
@@ -150,11 +266,32 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
       });
       return;
     }
+    ExtensionOnlineSession? session;
+    if (ext.manifest.access != null) {
+      final code = await ExtensionAccessStore.instance.codeFor(ext.manifest.id);
+      if (!mounted) return;
+      if (code == null) {
+        setState(() {
+          _accessStatus = access;
+          _accessLocked = true;
+          _loading = false;
+        });
+        return;
+      }
+      // Online subscription: the extension stays locked to downloads-only
+      // until the portal confirms the code twice, then keeps re-checking.
+      session = ExtensionOnlineAccess.instance
+          .start(manifest: ext.manifest, code: code);
+      session.addListener(_onOnlineChanged);
+      _onlineSession = session;
+      _onlinePhase = session.phase;
+      _onlineMessage = session.message;
+    }
     try {
       final grants =
           await ExtensionManager.instance.grantsFor(ext.manifest.id);
+      if (!mounted) return;
       if (ext.manifest.contributions.firstInSlot('native.media') != null) {
-        if (!mounted) return;
         setState(() {
           _nativeMedia = true;
           _nativeManifest = ext.manifest;
@@ -164,18 +301,14 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
         });
         return;
       }
-      final widget = ExtensionRuntime.instance.build(
-        manifest: ext.manifest,
-        sources: ext.sources,
-        grants: grants,
-        context: context,
-      );
-      if (!mounted) return;
-      setState(() {
-        _extensionWidget = widget;
-        _loading = false;
-      });
-      WidgetsBinding.instance.addPostFrameCallback((_) => _detectOwnChrome());
+      _onlineGrants = grants;
+      if (session == null || session.isVerified) {
+        _buildExtension(ext.manifest, ext.sources, grants);
+      } else {
+        setState(() {
+          _loading = false;
+        });
+      }
     } on ExtensionLoadException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -230,6 +363,60 @@ class _ExtensionScreenState extends State<ExtensionScreen> {
             manifest: ext?.manifest,
             status: _accessStatus,
             onEnterCode: _enterCode,
+          ),
+        ),
+      );
+    }
+    final installed = ExtensionManager.instance.byId(widget.extensionId);
+    if (_onlineSession != null &&
+        _onlinePhase == ExtensionOnlinePhase.rejected) {
+      return Scaffold(
+        backgroundColor: AppTheme.bg,
+        appBar: AppBar(
+          backgroundColor: AppTheme.bg,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          foregroundColor: AppTheme.textDark,
+          title: Text(_title,
+              style: const TextStyle(
+                  color: AppTheme.textDark,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800)),
+        ),
+        body: SafeArea(
+          top: false,
+          child: _AccessGate(
+            manifest: _nativeManifest ?? installed?.manifest,
+            status: _accessStatus,
+            heading: 'Subscription unavailable',
+            message: _onlineMessage,
+            onEnterCode: _enterCode,
+          ),
+        ),
+      );
+    }
+    if (_onlineSession != null &&
+        !_nativeMedia &&
+        _onlinePhase != ExtensionOnlinePhase.verified) {
+      return Scaffold(
+        backgroundColor: AppTheme.bg,
+        appBar: AppBar(
+          backgroundColor: AppTheme.bg,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          foregroundColor: AppTheme.textDark,
+          title: Text(_title,
+              style: const TextStyle(
+                  color: AppTheme.textDark,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800)),
+        ),
+        body: SafeArea(
+          top: false,
+          child: _OnlineWaitingView(
+            phase: _onlinePhase,
+            message: _onlineMessage,
+            onRetry: () => _onlineSession?.recheckNow(),
           ),
         ),
       );
@@ -483,11 +670,15 @@ class _AccessGate extends StatelessWidget {
     required this.manifest,
     required this.status,
     required this.onEnterCode,
+    this.heading = 'Access code required',
+    this.message,
   });
 
   final ExtensionManifest? manifest;
   final ExtensionAccessStatus? status;
   final VoidCallback onEnterCode;
+  final String heading;
+  final String? message;
 
   Future<void> _openStore(String url) async {
     final uri = Uri.tryParse(url);
@@ -499,7 +690,7 @@ class _AccessGate extends StatelessWidget {
   Widget build(BuildContext context) {
     final access = manifest?.access;
     final name = manifest?.name ?? 'This extension';
-    final message = status?.message ?? '';
+    final shownMessage = message ?? status?.message ?? '';
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
@@ -517,10 +708,10 @@ class _AccessGate extends StatelessWidget {
                   color: AppTheme.primary, size: 32),
             ),
             const SizedBox(height: 18),
-            const Text(
-              'Access code required',
+            Text(
+              heading,
               textAlign: TextAlign.center,
-              style: TextStyle(
+              style: const TextStyle(
                   color: AppTheme.textDark,
                   fontSize: 19,
                   fontWeight: FontWeight.w800),
@@ -551,10 +742,10 @@ class _AccessGate extends StatelessWidget {
                 ),
               ),
             ],
-            if (message.isNotEmpty) ...[
+            if (shownMessage.isNotEmpty) ...[
               const SizedBox(height: 12),
               Text(
-                message,
+                shownMessage,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
                     color: AppTheme.warning, fontSize: 12.5, height: 1.4),
@@ -582,9 +773,92 @@ class _AccessGate extends StatelessWidget {
             ],
             const SizedBox(height: 14),
             const Text(
-              'Codes are checked on this phone and expire automatically.',
+              'Codes are verified online while in use and expire automatically.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Shown instead of a non-media subscription extension while the portal is
+/// being contacted or cannot be reached. It keeps retrying automatically, and
+/// no extension code runs behind it.
+class _OnlineWaitingView extends StatelessWidget {
+  const _OnlineWaitingView({
+    required this.phase,
+    required this.message,
+    required this.onRetry,
+  });
+
+  final ExtensionOnlinePhase phase;
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final offline = phase == ExtensionOnlinePhase.offline;
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(28, 24, 28, 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 68,
+              height: 68,
+              decoration: BoxDecoration(
+                color: AppTheme.primary.withValues(alpha: 0.14),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                offline ? Icons.cloud_off_rounded : Icons.verified_user_outlined,
+                color: AppTheme.primary,
+                size: 32,
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              offline ? 'Waiting for connection' : 'Checking your subscription',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  color: AppTheme.textDark,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              offline
+                  ? 'This is an online subscription extension. Connect to the '
+                      'internet to use it; retrying automatically.'
+                  : 'Verifying your access with the subscription server…',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                  color: AppTheme.textMuted, fontSize: 13, height: 1.45),
+            ),
+            if (message.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: AppTheme.warning, fontSize: 12.5, height: 1.4),
+              ),
+            ],
+            const SizedBox(height: 20),
+            const SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2.4),
+            ),
+            const SizedBox(height: 14),
+            TextButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh_rounded, size: 17),
+              label: const Text('Retry now'),
             ),
           ],
         ),
