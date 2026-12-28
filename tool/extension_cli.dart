@@ -359,6 +359,7 @@ Future<AstBundle> _compileWithWrapper(
       bridgedLibraries: const {
         'package:flutter/material.dart',
         'package:ext_api/ext_api.dart',
+        'package:buckme_host/host.dart',
       },
     );
     final entry = File(
