@@ -119,7 +119,13 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
       ),
     );
     if (ok == true && mounted) {
-      await _install(listing);
+      final installed = await _install(listing);
+      if (installed && mounted) {
+        // A deep-link install should put the new extension on screen right
+        // away instead of leaving the user on the marketplace.
+        Navigator.of(context).pushReplacementNamed('/extension',
+            arguments: listing.manifest.id);
+      }
     }
   }
 
@@ -205,18 +211,56 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
     await _refresh();
   }
 
-  Future<void> _install(RegistryListing listing) async {
-    if (_installing) return;
+  /// Shows a blocking progress dialog for an install, since the task bar at
+  /// the bottom of the app can be easy to miss on some screens.
+  void _showInstallProgress(RegistryListing listing) {
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          backgroundColor: AppTheme.card,
+          title: Text(
+            'Installing ${listing.manifest.name} ${listing.manifest.version}',
+            style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+          ),
+          content: ValueListenableBuilder<ExtensionTask?>(
+            valueListenable: ExtensionTaskService.instance.task,
+            builder: (context, task, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(value: task?.progress),
+                const SizedBox(height: 14),
+                Text(
+                  task?.phase ?? 'Starting the install…',
+                  style: const TextStyle(
+                      color: AppTheme.textMuted, fontSize: 12.5),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<bool> _install(RegistryListing listing) async {
+    if (_installing) return false;
     setState(() => _installing = true);
+    _showInstallProgress(listing);
     final error = await ExtensionTaskService.instance.install(listing);
-    if (!mounted) return;
+    if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    if (!mounted) return false;
     setState(() => _installing = false);
     if (error != null) {
       AppToast.warning(context, error);
-      return;
+      return false;
     }
     AppToast.success(
         context, '${listing.manifest.name} ${listing.manifest.version} installed');
+    return true;
   }
 
   /// The installed version for [listing]'s extension id, or null when it is
@@ -249,7 +293,9 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
               .where((e) => e.id == listing.manifest.id)
               .map((e) => e.rating)
               .firstOrNull,
-          onInstall: () => _install(listing),
+          onInstall: () async {
+            await _install(listing);
+          },
           onOpen: () => _openInstalled(listing),
         ),
       ),
@@ -455,7 +501,9 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                             updateFrom: _updateFor(listing),
                             installedVersion: _installedVersion(listing),
                             installing: _installing,
-                            onInstall: () => _install(listing),
+                            onInstall: () async {
+            await _install(listing);
+          },
                             onOpen: () => _openInstalled(listing),
                             onDetails: () => _openDetails(listing),
                             official: _catalog.any((e) =>

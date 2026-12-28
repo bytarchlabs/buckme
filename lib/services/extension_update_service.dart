@@ -21,6 +21,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/registry.dart';
 
+/// The result of checking one installed extension for a newer release.
+///
+/// A null [listing] means no update was found. [error] is non-empty when the
+/// check itself could not be completed (offline, bad index); the UI can then
+/// offer a retry instead of claiming the extension is up to date.
+class ExtensionUpdateInfo {
+  const ExtensionUpdateInfo({this.listing, this.error = ''});
+
+  final RegistryListing? listing;
+  final String error;
+
+  bool get hasUpdate => listing != null;
+}
+
 class ExtensionUpdateService with WidgetsBindingObserver {
   ExtensionUpdateService._();
   static final ExtensionUpdateService instance =
@@ -160,6 +174,43 @@ class ExtensionUpdateService with WidgetsBindingObserver {
       return parts.join(',');
     } catch (_) {
       return body.length.toString();
+    }
+  }
+
+  /// Checks one installed extension against the registry and returns its
+  /// newest release when that release is newer than the installed version.
+  /// Used by the extension's own settings page, so a user can update without
+  /// waiting for an automatic check.
+  Future<ExtensionUpdateInfo> checkForUpdate(String extensionId) async {
+    final installed = ExtensionManager.instance.byId(extensionId);
+    if (installed == null) {
+      return const ExtensionUpdateInfo(
+          error: 'This extension is not installed');
+    }
+    try {
+      final (listings, errors) =
+          await ExtensionRegistry.instance.fetchListings();
+      final candidates = listings
+          .where((listing) => listing.manifest.id == extensionId)
+          .toList()
+        ..sort((a, b) => ExtensionRegistry.compareVersions(
+            b.manifest.version, a.manifest.version));
+      if (candidates.isEmpty) {
+        return errors.isEmpty
+            ? const ExtensionUpdateInfo()
+            : const ExtensionUpdateInfo(
+                error: 'Could not check for updates. Try again.');
+      }
+      final newest = candidates.first;
+      if (ExtensionRegistry.compareVersions(
+              newest.manifest.version, installed.manifest.version) >
+          0) {
+        return ExtensionUpdateInfo(listing: newest);
+      }
+      return const ExtensionUpdateInfo();
+    } catch (_) {
+      return const ExtensionUpdateInfo(
+          error: 'Could not check for updates. Try again.');
     }
   }
 

@@ -19,6 +19,8 @@ import 'package:buckme_savings/screens/cloudstream_player.dart';
 import 'package:buckme_savings/services/media_push_bus.dart';
 import 'package:buckme_savings/services/media_downloads.dart';
 import 'package:buckme_savings/services/media_settings.dart';
+import 'package:buckme_savings/services/extension_task_service.dart';
+import 'package:buckme_savings/services/extension_update_service.dart';
 
 // ---- CloudStream palette and measurements ----
 
@@ -352,6 +354,8 @@ class NativeMediaCenterScreen extends StatefulWidget {
     this.showBack = false,
     this.callOverride,
     this.initialRequest,
+    this.onSignOut,
+    this.onExtensionUpdated,
   });
 
   final ExtensionManifest manifest;
@@ -360,6 +364,14 @@ class NativeMediaCenterScreen extends StatefulWidget {
   final bool showBack;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic>)? callOverride;
   final MediaOpenRequest? initialRequest;
+
+  /// Clears this extension's stored access code and returns to its access
+  /// gate. Supplied by the host extension screen.
+  final Future<void> Function()? onSignOut;
+
+  /// Called after this extension has been successfully updated, so the host
+  /// screen can load the new bundle without an app restart.
+  final Future<void> Function()? onExtensionUpdated;
 
   @override
   State<NativeMediaCenterScreen> createState() => _NativeMediaCenterScreenState();
@@ -1045,12 +1057,19 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   static List<Object> _providerSheetRows(
       List<_ProviderInfo> providers, List<bool> typesOn) {
     const preferred = [
+      'NewGen Movies',
       'Movies',
+      'NewGen TV Shows',
       'TV Shows',
+      'NewGen Dramas',
       'Short Dramas',
+      'NewGen Anime',
       'Anime',
+      'NewGen Korean Drama',
       'Korean Drama',
+      'NewGen Streaming',
       'Streaming',
+      'NewGen Live TV',
       'Live TV',
     ];
     int rank(String type) {
@@ -1099,14 +1118,20 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   /// The type chip a provider group belongs to.
   static String _providerFilterValue(String type) {
     switch (type) {
+      case 'NewGen Movies':
       case 'Movies':
         return 'Movie';
+      case 'NewGen TV Shows':
       case 'TV Shows':
+      case 'NewGen Korean Drama':
       case 'Korean Drama':
+      case 'NewGen Dramas':
       case 'Short Dramas':
         return 'TV';
+      case 'NewGen Anime':
       case 'Anime':
         return 'Anime';
+      case 'NewGen Live TV':
       case 'Live TV':
         return 'Live';
       default:
@@ -1282,6 +1307,8 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
             showBack: widget.showBack,
             onBack: () => Navigator.maybePop(context),
             onPickProvider: _pickProvider,
+            onSignOut: widget.onSignOut,
+            onExtensionUpdated: widget.onExtensionUpdated,
             onClearWatchHistory: () async {
               _clearResume();
               setState(_episodeProgress.clear);
@@ -4524,6 +4551,8 @@ class _SettingsView extends StatefulWidget {
     required this.onPickProvider,
     required this.onClearWatchHistory,
     required this.onClearSearchHistory,
+    this.onSignOut,
+    this.onExtensionUpdated,
   });
 
   final _ProviderInfo provider;
@@ -4533,12 +4562,130 @@ class _SettingsView extends StatefulWidget {
   final VoidCallback onPickProvider;
   final Future<void> Function() onClearWatchHistory;
   final Future<void> Function() onClearSearchHistory;
+  final Future<void> Function()? onSignOut;
+  final Future<void> Function()? onExtensionUpdated;
 
   @override
   State<_SettingsView> createState() => _SettingsViewState();
 }
 
 class _SettingsViewState extends State<_SettingsView> {
+  bool _checkingUpdate = false;
+
+  Future<void> _showInfo(String title, String message) {
+    return showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _boxItem,
+        title: Text(title, style: _titleStyle),
+        content: Text(message, style: _bodyStyle),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close', style: TextStyle(color: _text)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Checks the official registry for this extension and offers the newest
+  /// release. The install is the same host task as a marketplace update, so
+  /// it appears in the task bar and notification while it runs.
+  Future<void> _checkForUpdates() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    final info =
+        await ExtensionUpdateService.instance.checkForUpdate(widget.manifest.id);
+    if (!mounted) return;
+    setState(() => _checkingUpdate = false);
+    if (info.error.isNotEmpty) {
+      await _showInfo('Update check failed', info.error);
+      return;
+    }
+    final listing = info.listing;
+    if (listing == null) {
+      await _showInfo(
+        'Up to date',
+        '${widget.manifest.name} is up to date (v${widget.manifest.version}).',
+      );
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _boxItem,
+        title: const Text('Update available', style: _titleStyle),
+        content: Text(
+          '${widget.manifest.name} ${listing.manifest.version} is available.\n'
+          'You have ${widget.manifest.version}.\n\n'
+          'The extension will reload after the update.',
+          style: _bodyStyle,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Later', style: TextStyle(color: _grayText)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Update',
+              style: TextStyle(color: _primary, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final error =
+        await ExtensionTaskService.instance.install(listing, update: true);
+    if (!mounted) return;
+    if (error != null) {
+      await _showInfo('Update failed', error);
+      return;
+    }
+    final updated = widget.onExtensionUpdated;
+    if (updated != null) {
+      await updated();
+    } else {
+      await _showInfo(
+        'Updated',
+        '${listing.manifest.name} was updated to '
+        'v${listing.manifest.version}. Reopen the extension to use it.',
+      );
+    }
+  }
+
+  Future<void> _confirmSignOut() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: _boxItem,
+        title: const Text('Switch account?', style: _titleStyle),
+        content: const Text(
+          'This removes the access code stored on this phone. '
+          'You will need to enter a code again to unlock the extension.',
+          style: _bodyStyle,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel', style: TextStyle(color: _grayText)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Sign out',
+              style: TextStyle(color: _primary, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await widget.onSignOut?.call();
+  }
+
   Future<void> _pickSeek() async {
     const options = [5, 10, 15, 30];
     final picked = await showModalBottomSheet<int>(
@@ -4696,6 +4843,21 @@ class _SettingsViewState extends State<_SettingsView> {
             value: provider.name,
             onTap: widget.onPickProvider,
           ),
+          if (manifest.access != null) ...[
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 10, 20, 6),
+              child: Text('Account',
+                  style: TextStyle(
+                      color: _grayText,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold)),
+            ),
+            _SettingsRow(
+              title: 'Switch account',
+              value: 'Sign out',
+              onTap: _confirmSignOut,
+            ),
+          ],
           const Padding(
             padding: EdgeInsets.fromLTRB(20, 10, 20, 6),
             child: Text('Player',
@@ -4830,6 +4992,11 @@ class _SettingsViewState extends State<_SettingsView> {
             title: 'Extension',
             value: '${manifest.name} ${manifest.version}',
             onTap: _showAbout,
+          ),
+          _SettingsRow(
+            title: 'Check for updates',
+            value: _checkingUpdate ? 'Checking…' : '',
+            onTap: _checkingUpdate ? null : _checkForUpdates,
           ),
         ],
       ),

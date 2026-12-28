@@ -340,6 +340,15 @@ class _ExtensionScreenState extends State<ExtensionScreen>
     await _load();
   }
 
+  /// Clears this extension's access code, stops its online session and shows
+  /// the access gate again so the user can enter a different account's code.
+  Future<void> _signOutAccount() async {
+    _stopOnlineSession();
+    await ExtensionAccessStore.instance.clearCode(widget.extensionId);
+    if (!mounted) return;
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_accessLocked) {
@@ -431,6 +440,8 @@ class _ExtensionScreenState extends State<ExtensionScreen>
         grants: _nativeGrants!,
         showBack: Navigator.canPop(context),
         initialRequest: widget.media,
+        onSignOut: _signOutAccount,
+        onExtensionUpdated: _load,
       );
     }
     final showHostBar = !_extensionOwnsChrome || _loading || _error != null;

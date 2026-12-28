@@ -35,7 +35,24 @@ class _ExtensionsScreenState extends State<ExtensionsScreen> {
   @override
   void initState() {
     super.initState();
+    ExtensionManager.instance.revision.addListener(_onExtensionsChanged);
     _reload();
+  }
+
+  @override
+  void dispose() {
+    ExtensionManager.instance.revision.removeListener(_onExtensionsChanged);
+    super.dispose();
+  }
+
+  /// Refreshes immediately whenever an extension is installed, updated or
+  /// removed from anywhere in the app, including deep links.
+  void _onExtensionsChanged() {
+    if (!mounted) return;
+    setState(() {
+      _extensions = ExtensionManager.instance.installed;
+      _loading = false;
+    });
   }
 
   Future<void> _reload() async {
