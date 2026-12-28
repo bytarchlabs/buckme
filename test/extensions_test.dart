@@ -593,6 +593,11 @@ Widget build(BuildContext context) {
           if (file.path.endsWith('.dart'))
             'lib/${file.uri.pathSegments.last}': file.readAsStringSync(),
       };
+      // This bundle carries an access block, so the runtime refuses to build
+      // it without a verified subscription. Tests run without a portal: force
+      // a verified session for its manifest id.
+      ExtensionOnlineAccess.instance
+          .debugForce(manifest, ExtensionOnlinePhase.verified);
       await tester.pumpWidget(MaterialApp(
         home: Builder(builder: (context) {
           final Widget widget;
@@ -612,6 +617,7 @@ Widget build(BuildContext context) {
       ));
       await tester.pump();
       expect(find.byType(Scaffold), findsWidgets);
+      ExtensionOnlineAccess.instance.debugClear(manifest.id);
     });
 
   });
