@@ -10,6 +10,8 @@
 //
 // AppTheme is not bridged, so the app colors are inlined as constants.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'ext_api.dart';
@@ -41,11 +43,63 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
   bool _checking = true;
   bool _installing = false;
   String? _error;
+  Map<String, dynamic>? _download;
+  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _tick() async {
+    try {
+      final state = await hostUpdateDownloadState();
+      if (!mounted) return;
+      setState(() => _download = state);
+    } catch (_) {}
+  }
+
+  void _startPolling() {
+    _poll?.cancel();
+    _poll = Timer.periodic(const Duration(milliseconds: 300), (_) {
+      _tick();
+    });
+  }
+
+  void _stopPolling() {
+    _poll?.cancel();
+    _poll = null;
+  }
+
+  double? _progress() {
+    final state = _download;
+    if (state == null || state['downloading'] != true) return null;
+    final total = state['total'];
+    if (total is num && total > 0) {
+      final value = state['progress'];
+      if (value is num) return value.toDouble().clamp(0.0, 1.0);
+    }
+    return null;
+  }
+
+  String _progressLabel() {
+    final state = _download;
+    if (state == null || state['downloading'] != true) return 'Installing…';
+    final total = state['total'];
+    final received = state['received'];
+    if (total is num && total > 0 && received is num) {
+      final percent = ((received / total) * 100).round();
+      final mb = (received / (1024 * 1024)).toStringAsFixed(1);
+      return '$percent%  ·  $mb MB';
+    }
+    return 'Starting download…';
   }
 
   Future<void> _load() async {
@@ -72,9 +126,13 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
     setState(() {
       _installing = true;
       _error = null;
+      _download = null;
     });
+    _startPolling();
     try {
       final path = await hostDownloadUpdate();
+      _stopPolling();
+      await _tick();
       if (!await hostCanInstallUpdate()) {
         if (!mounted) return;
         setState(() => _installing = false);
@@ -85,6 +143,7 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
       await hostInstallUpdate(path);
       if (mounted) setState(() => _installing = false);
     } catch (_) {
+      _stopPolling();
       if (!mounted) return;
       setState(() {
         _installing = false;
@@ -246,11 +305,17 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
             const SizedBox(height: 16),
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
-              child: const LinearProgressIndicator(
+              child: LinearProgressIndicator(
+                value: _progress(),
                 color: kSavings,
                 backgroundColor: Colors.white12,
                 minHeight: 6,
               ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _progressLabel(),
+              style: const TextStyle(color: kTextMuted, fontSize: 12),
             ),
           ],
           const SizedBox(height: 16),
@@ -266,7 +331,7 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                           strokeWidth: 2, color: Colors.white),
                     )
                   : const Icon(Icons.download, size: 19),
-              label: Text(_installing ? 'Downloading…' : 'Download & install'),
+              label: Text(_installing ? _progressLabel() : 'Download & install'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: kSavings,
                 foregroundColor: Colors.black,

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 
 import 'package:buckme_savings/widgets/app_toast.dart';
+import 'package:buckme_savings/services/notification_service.dart';
 
 /// The latest publicly released APK, as reported by GitHub Releases.
 class AppUpdate {
@@ -53,6 +54,41 @@ class UpdateService {
   final MethodChannel _method = const MethodChannel(_channel);
   Timer? _timer;
   PackageInfo? _info;
+
+  // ---- download state (also polled by the updates extension) ----
+  bool downloading = false;
+  String? downloadVersion;
+  int downloadReceived = 0;
+  int downloadTotal = 0;
+  String? downloadPath;
+  String? downloadError;
+  DateTime? _lastNotify;
+
+  Map<String, dynamic> downloadState() => {
+        'downloading': downloading,
+        'version': downloadVersion,
+        'received': downloadReceived,
+        'total': downloadTotal,
+        'progress': downloadTotal > 0
+            ? (downloadReceived / downloadTotal).clamp(0.0, 1.0)
+            : 0.0,
+        'path': downloadPath,
+        'error': downloadError,
+      };
+
+  Future<void> _notifyDownload(String version) async {
+    final percent = downloadTotal > 0
+        ? ((downloadReceived / downloadTotal) * 100).clamp(0, 100).round()
+        : 0;
+    final mb = (downloadReceived / (1024 * 1024)).toStringAsFixed(1);
+    await NotificationService.instance.appUpdateProgress(
+      title: 'Downloading update $version',
+      body: downloadTotal > 0 ? '$percent%  ·  $mb MB' : '$mb MB',
+      progress: percent,
+      indeterminate: downloadTotal <= 0,
+      ongoing: true,
+    );
+  }
 
   Future<PackageInfo> get info async {
     final cached = _info;
@@ -127,40 +163,77 @@ class UpdateService {
       .map((s) => int.tryParse(s) ?? 0)
       .toList();
 
-  /// Downloads the APK into the app's cache directory.
+  /// Downloads the APK into the app's cache directory, keeping the download
+  /// state updated and an ongoing notification in the shade so the progress
+  /// is visible in the foreground and in the background.
   Future<String> download(
     AppUpdate update, {
     void Function(int received, int total)? onProgress,
   }) async {
+    downloading = true;
+    downloadVersion = update.version;
+    downloadReceived = 0;
+    downloadTotal = 0;
+    downloadPath = null;
+    downloadError = null;
+    _lastNotify = null;
+    await _notifyDownload(update.version);
+
     final dir = await getApplicationCacheDirectory();
     final file = File('${dir.path}${Platform.pathSeparator}buckme-update.apk');
     if (await file.exists()) await file.delete();
 
-    final request = http.Request('GET', Uri.parse(update.apkUrl))
-      ..headers['User-Agent'] = 'BuckMe/${(await info).version}';
-    final response = await http.Client().send(request).timeout(
-          const Duration(minutes: 5),
-        );
-    if (response.statusCode != 200) {
-      throw Exception('Download failed (${response.statusCode})');
-    }
-
-    final total = response.contentLength ?? 0;
-    var received = 0;
-    final sink = file.openWrite();
     try {
-      await for (final chunk in response.stream) {
-        sink.add(chunk);
-        received += chunk.length;
-        onProgress?.call(received, total);
+      final request = http.Request('GET', Uri.parse(update.apkUrl))
+        ..headers['User-Agent'] = 'BuckMe/${(await info).version}';
+      final response = await http.Client().send(request).timeout(
+            const Duration(minutes: 5),
+          );
+      if (response.statusCode != 200) {
+        throw Exception('Download failed (${response.statusCode})');
       }
-    } finally {
-      await sink.close();
-    }
 
-    final size = await file.length();
-    if (size < 100000) throw Exception('Downloaded file is too small');
-    return file.path;
+      downloadTotal = response.contentLength ?? 0;
+      final sink = file.openWrite();
+      try {
+        await for (final chunk in response.stream) {
+          sink.add(chunk);
+          downloadReceived += chunk.length;
+          onProgress?.call(downloadReceived, downloadTotal);
+          final now = DateTime.now();
+          if (_lastNotify == null ||
+              now.difference(_lastNotify!) >
+                  const Duration(milliseconds: 250)) {
+            _lastNotify = now;
+            unawaited(_notifyDownload(update.version));
+          }
+        }
+      } finally {
+        await sink.close();
+      }
+
+      final size = await file.length();
+      if (size < 100000) throw Exception('Downloaded file is too small');
+      downloadPath = file.path;
+      downloading = false;
+      await NotificationService.instance.appUpdateProgress(
+        title: 'Update ${update.version} downloaded',
+        body: 'Installing\u2026',
+        progress: 100,
+        ongoing: true,
+      );
+      return file.path;
+    } catch (e) {
+      downloading = false;
+      downloadError = '$e';
+      await NotificationService.instance.appUpdateProgress(
+        title: 'Update ${update.version} failed',
+        body: 'Could not download the update',
+        progress: 0,
+        ongoing: false,
+      );
+      rethrow;
+    }
   }
 
   Future<bool> canInstall() async {

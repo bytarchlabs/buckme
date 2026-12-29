@@ -162,6 +162,50 @@ class NotificationService {
     } catch (_) {}
   }
 
+  static const String appUpdateChannelId = 'buckme_app_updates';
+  static const String appUpdateChannelName = 'App updates';
+  static const int appUpdateNotificationId = 9001;
+
+  /// The ongoing notification of an app update download / install: a progress
+  /// bar replaced in place, so it stays visible while BuckMe is in the
+  /// background. Call again with [ongoing] false for the finished state.
+  Future<void> appUpdateProgress({
+    required String title,
+    required String body,
+    int progress = 0,
+    bool indeterminate = false,
+    bool ongoing = true,
+    String? payload,
+  }) async {
+    if (!_initialized) await init();
+    final details = AndroidNotificationDetails(
+      appUpdateChannelId,
+      appUpdateChannelName,
+      channelDescription: 'Downloading and installing BuckMe updates',
+      importance: Importance.low,
+      priority: Priority.low,
+      icon: '@drawable/ic_stat_buckme',
+      showProgress: true,
+      maxProgress: 100,
+      progress: progress.clamp(0, 100).toInt(),
+      indeterminate: indeterminate,
+      ongoing: ongoing,
+      autoCancel: !ongoing,
+      onlyAlertOnce: true,
+      playSound: false,
+      enableVibration: false,
+    );
+    try {
+      await _plugin.show(
+        id: appUpdateNotificationId,
+        title: title,
+        body: body,
+        notificationDetails: NotificationDetails(android: details),
+        payload: payload,
+      );
+    } catch (_) {}
+  }
+
   /// Schedules a one-off notification for [when] (local Belize time).
   Future<bool> schedule({
     required int id,

@@ -529,6 +529,8 @@ Future<Map<String, dynamic>?> hostLatestUpdate() =>
     buckmeHostCall($id, 'latestUpdate');
 Future<String> hostDownloadUpdate() =>
     buckmeHostCall($id, 'downloadUpdate');
+Map<String, dynamic> hostUpdateDownloadState() =>
+    buckmeHostCall($id, 'updateDownloadState');
 Future<bool> hostCanInstallUpdate() =>
     buckmeHostCall($id, 'canInstallUpdate');
 Future<void> hostOpenUpdateSettings() =>
@@ -557,6 +559,30 @@ Future<void> hostVideoClose(String playerId) =>
     buckmeHostCall($id, 'videoClose', playerId);
 void hostMediaPush(String json) =>
     buckmeHostCall($id, 'mediaPush', json);
+String hostWebCreate(String url, {String userAgent = ''}) =>
+    buckmeHostCall($id, 'webCreate', url, userAgent);
+Widget hostWebView(String webId) =>
+    buckmeHostCall($id, 'webView', webId);
+Future<void> hostWebLoad(String webId, String url) =>
+    buckmeHostCall($id, 'webLoad', webId, url);
+Future<void> hostWebReload(String webId) =>
+    buckmeHostCall($id, 'webReload', webId);
+Future<bool> hostWebBack(String webId) =>
+    buckmeHostCall($id, 'webBack', webId);
+Future<void> hostWebEval(String webId, String javascript) =>
+    buckmeHostCall($id, 'webEval', webId, javascript);
+Map<String, dynamic> hostWebState(String webId) =>
+    buckmeHostCall($id, 'webState', webId);
+List<String> hostWebMessages(String webId) =>
+    buckmeHostCall($id, 'webMessages', webId);
+void hostWebClose(String webId) =>
+    buckmeHostCall($id, 'webClose', webId);
+Future<Map<String, dynamic>> hostServeStart(Map<String, String> files, {bool isolated = true}) =>
+    buckmeHostCall($id, 'serveStart', files, isolated);
+void hostServeSet(String serverId, Map<String, String> files) =>
+    buckmeHostCall($id, 'serveSet', serverId, files);
+Future<void> hostServeStop(String serverId) =>
+    buckmeHostCall($id, 'serveStop', serverId);
 Widget hostPoster(String url, {double? width, double? height, double radius = 0}) =>
     buckmeHostCall($id, 'poster', url, width, height, radius);
 Future<bool> hostOpenUrl(String url) =>

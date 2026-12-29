@@ -1851,6 +1851,8 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
       return api.latestUpdate();
     case 'downloadUpdate':
       return api.downloadUpdate();
+    case 'updateDownloadState':
+      return api.updateDownloadState();
     case 'canInstallUpdate':
       return api.canInstallUpdate();
     case 'openUpdateSettings':
@@ -1972,6 +1974,73 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
         D4.getRequiredArg<String>(positional, 2, 'json', 'hostMediaPush'),
       );
       return null;
+    case 'webCreate':
+      return api.webCreate(
+        D4.getRequiredArg<String>(positional, 2, 'url', 'hostWebCreate'),
+        userAgent: _optStringArg(positional, 3, ''),
+      );
+    case 'webView':
+      return api.webView(
+        D4.getRequiredArg<String>(positional, 2, 'webId', 'hostWebView'),
+      );
+    case 'webLoad':
+      return () async {
+        await api.webLoad(
+          D4.getRequiredArg<String>(positional, 2, 'webId', 'hostWebLoad'),
+          D4.getRequiredArg<String>(positional, 3, 'url', 'hostWebLoad'),
+        );
+        return null;
+      }();
+    case 'webReload':
+      return () async {
+        await api.webReload(
+          D4.getRequiredArg<String>(positional, 2, 'webId', 'hostWebReload'),
+        );
+        return null;
+      }();
+    case 'webBack':
+      return api.webBack(
+        D4.getRequiredArg<String>(positional, 2, 'webId', 'hostWebBack'),
+      );
+    case 'webEval':
+      return () async {
+        await api.webEval(
+          D4.getRequiredArg<String>(positional, 2, 'webId', 'hostWebEval'),
+          D4.getRequiredArg<String>(positional, 3, 'js', 'hostWebEval'),
+        );
+        return null;
+      }();
+    case 'webState':
+      return api.webState(
+        D4.getRequiredArg<String>(positional, 2, 'webId', 'hostWebState'),
+      );
+    case 'webMessages':
+      return api.webMessages(
+        D4.getRequiredArg<String>(positional, 2, 'webId', 'hostWebMessages'),
+      );
+    case 'webClose':
+      api.webClose(
+        D4.getRequiredArg<String>(positional, 2, 'webId', 'hostWebClose'),
+      );
+      return null;
+    case 'serveStart':
+      return api.serveStart(
+        _hostStringMapArg(positional.length > 2 ? positional[2] : null),
+        isolated: _optBoolArg(positional, 3, true),
+      );
+    case 'serveSet':
+      api.serveSet(
+        D4.getRequiredArg<String>(positional, 2, 'serverId', 'hostServeSet'),
+        _hostStringMapArg(positional.length > 3 ? positional[3] : null),
+      );
+      return null;
+    case 'serveStop':
+      return () async {
+        await api.serveStop(
+          D4.getRequiredArg<String>(positional, 2, 'serverId', 'hostServeStop'),
+        );
+        return null;
+      }();
     case 'poster':
       final url = D4.getRequiredArg<String>(positional, 2, 'url', 'hostPoster');
       final width = positional.length > 3 && positional[3] is num

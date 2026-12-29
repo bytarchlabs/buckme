@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
+import 'package:webview_flutter/webview_flutter.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/online_access.dart';
@@ -1402,6 +1403,280 @@ class ExtensionHostApi {
   void pushMedia(String json) {
     grants.require(ExtensionPermission.media);
     MediaPushBus.instance.push(extensionId, json);
+  }
+
+  // ---- embedded web view ----
+  //
+  // The interpreter cannot build an Android WebView, so the host owns the
+  // controllers here, keyed by id (the same pattern as the video player).
+  // An extension creates one, shows the returned widget inside its own
+  // screen, loads URLs, runs JavaScript and polls the state. Only with the
+  // `network` permission.
+
+  static const int _maxWebViews = 4;
+  final Map<String, WebViewController> _webViews = {};
+  final Map<String, Map<String, dynamic>> _webStates = {};
+  final List<String> _webOrder = [];
+  int _webSeq = 0;
+
+  bool _webUrlOk(String url) =>
+      url.startsWith('https://') || url.startsWith('http://');
+
+  /// Creates an embedded WebView for [url] and returns its id. The widget
+  /// for it is [webView]. JavaScript, DOM storage and the canvas/WebGL APIs
+  /// are on, so a normal web page (including a WASM app) runs inside it.
+  String webCreate(String url, {String userAgent = ''}) {
+    grants.require(ExtensionPermission.network);
+    final clean = url.trim();
+    if (clean.isNotEmpty && !_webUrlOk(clean)) {
+      throw ArgumentError('url must be http(s)');
+    }
+    final id = 'web-${++_webSeq}';
+    final state = <String, dynamic>{
+      'url': clean,
+      'loading': clean.isNotEmpty,
+      'progress': 0,
+      'error': '',
+      'message': '',
+      'messages': <String>[],
+    };
+    final controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(const Color(0xFF000000))
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageStarted: (u) {
+            state['url'] = u;
+            state['loading'] = true;
+            state['error'] = '';
+          },
+          onProgress: (p) => state['progress'] = p,
+          onPageFinished: (u) {
+            state['url'] = u;
+            state['loading'] = false;
+          },
+          onUrlChange: (change) {
+            final changed = change.url;
+            if (changed != null && changed.isNotEmpty) state['url'] = changed;
+          },
+          onWebResourceError: (error) {
+            state['error'] = error.description;
+            state['loading'] = false;
+          },
+        ),
+      )
+      ..addJavaScriptChannel(
+        'BuckMe',
+        onMessageReceived: (message) {
+          state['message'] = message.message;
+          final list = state['messages'] as List<String>;
+          list.add(message.message);
+          if (list.length > 100) list.removeAt(0);
+        },
+      );
+    if (userAgent.trim().isNotEmpty) {
+      controller.setUserAgent(userAgent.trim());
+    }
+    if (clean.isNotEmpty) controller.loadRequest(Uri.parse(clean));
+    _webViews[id] = controller;
+    _webStates[id] = state;
+    _webOrder.add(id);
+    while (_webOrder.length > _maxWebViews) {
+      final old = _webOrder.removeAt(0);
+      _webViews.remove(old);
+      _webStates.remove(old);
+    }
+    return id;
+  }
+
+  WebViewController _web(String id) {
+    final c = _webViews[id];
+    if (c == null) throw ArgumentError('no such web view: $id');
+    return c;
+  }
+
+  Map<String, dynamic> _webState(String id) {
+    final s = _webStates[id];
+    if (s == null) throw ArgumentError('no such web view: $id');
+    return s;
+  }
+
+  /// The widget for the WebView [id]. Put it in the extension's own screen.
+  Widget webView(String id) {
+    grants.require(ExtensionPermission.network);
+    return WebViewWidget(key: ValueKey(id), controller: _web(id));
+  }
+
+  /// Loads [url] in the WebView [id].
+  Future<void> webLoad(String id, String url) async {
+    grants.require(ExtensionPermission.network);
+    final clean = url.trim();
+    if (!_webUrlOk(clean)) throw ArgumentError('url must be http(s)');
+    _webState(id)['loading'] = true;
+    await _web(id).loadRequest(Uri.parse(clean));
+  }
+
+  Future<void> webReload(String id) async {
+    grants.require(ExtensionPermission.network);
+    await _web(id).reload();
+  }
+
+  /// Goes back one page. Returns false when there is nowhere to go.
+  Future<bool> webBack(String id) async {
+    grants.require(ExtensionPermission.network);
+    final c = _web(id);
+    if (!await c.canGoBack()) return false;
+    await c.goBack();
+    return true;
+  }
+
+  /// Runs [javascript] in the page of the WebView [id].
+  Future<void> webEval(String id, String javascript) async {
+    grants.require(ExtensionPermission.network);
+    await _web(id).runJavaScript(javascript);
+  }
+
+  /// A snapshot of the WebView [id]: `url`, `loading`, `progress`, `error`
+  /// and the last message the page posted to the `BuckMe` JavaScript channel.
+  Map<String, dynamic> webState(String id) {
+    final s = _webState(id);
+    return <String, dynamic>{
+      'url': s['url'],
+      'loading': s['loading'],
+      'progress': s['progress'],
+      'error': s['error'],
+      'message': s['message'],
+    };
+  }
+
+  /// The messages the page posted to `BuckMe`, newest last. Returns them and
+  /// clears the queue.
+  List<String> webMessages(String id) {
+    final s = _webState(id);
+    final list = s['messages'] as List<String>;
+    final taken = <String>[for (final m in list) m];
+    list.clear();
+    return taken;
+  }
+
+  /// Closes the WebView [id] and drops its controller.
+  void webClose(String id) {
+    _webViews.remove(id);
+    _webStates.remove(id);
+    _webOrder.remove(id);
+  }
+
+  // ---- local web server ----
+  //
+  // An extension can serve a handful of files from 127.0.0.1 so the embedded
+  // WebView can load a page from a real origin: service workers, ES modules
+  // and WebAssembly threads all need one. Files live in memory only and the
+  // server stops when the extension closes it. Only with `network`.
+
+  static const Map<String, String> _serveTypes = {
+    'html': 'text/html; charset=utf-8',
+    'htm': 'text/html; charset=utf-8',
+    'js': 'application/javascript; charset=utf-8',
+    'mjs': 'application/javascript; charset=utf-8',
+    'css': 'text/css; charset=utf-8',
+    'json': 'application/json; charset=utf-8',
+    'wasm': 'application/wasm',
+    'svg': 'image/svg+xml',
+    'png': 'image/png',
+    'jpg': 'image/jpeg',
+    'jpeg': 'image/jpeg',
+    'gif': 'image/gif',
+    'webp': 'image/webp',
+    'ico': 'image/x-icon',
+    'txt': 'text/plain; charset=utf-8',
+    'bin': 'application/octet-stream',
+  };
+
+  final Map<String, HttpServer> _servers = {};
+  final Map<String, Map<String, String>> _serverFiles = {};
+  final Map<String, bool> _serverIsolated = {};
+  int _serverSeq = 0;
+
+  static String _serveTypeFor(String name) {
+    final dot = name.lastIndexOf('.');
+    final ext = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+    return _serveTypes[ext] ?? 'application/octet-stream';
+  }
+
+  Map<String, String> _serveClean(Map<String, dynamic> files) {
+    final out = <String, String>{};
+    for (final entry in files.entries) {
+      var key = entry.key.toString().trim();
+      while (key.startsWith('/')) {
+        key = key.substring(1);
+      }
+      if (key.isEmpty) continue;
+      final value = entry.value;
+      out[key] = value is String ? value : '${value ?? ''}';
+    }
+    return out;
+  }
+
+  /// Serves [files] (path → file text) on a random 127.0.0.1 port and returns
+  /// `{id, url}`. With [isolated] on (the default) every response carries
+  /// COOP/COEP/CORP headers, so `SharedArrayBuffer` works in the page.
+  Future<Map<String, dynamic>> serveStart(
+    Map<String, dynamic> files, {
+    bool isolated = true,
+  }) async {
+    grants.require(ExtensionPermission.network);
+    final id = 'srv-${++_serverSeq}';
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _servers[id] = server;
+    _serverFiles[id] = _serveClean(files);
+    _serverIsolated[id] = isolated;
+    server.listen((request) async {
+      final res = request.response;
+      final rawPath = request.uri.path;
+      var name = rawPath.startsWith('/') ? rawPath.substring(1) : rawPath;
+      if (name.isEmpty) name = 'index.html';
+      final map = _serverFiles[id] ?? const <String, String>{};
+      var body = map[name];
+      if (body == null) body = map['index.html'];
+      res.headers.set('Cache-Control', 'no-store');
+      if (_serverIsolated[id] == true) {
+        res.headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+        res.headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+        res.headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
+      }
+      res.headers.set('Access-Control-Allow-Origin', '*');
+      if (body == null) {
+        res.statusCode = 404;
+        res.headers.set('Content-Type', 'text/plain; charset=utf-8');
+        res.write('Not found');
+        await res.close();
+        return;
+      }
+      res.headers.set('Content-Type', _serveTypeFor(name));
+      res.write(body);
+      await res.close();
+    });
+    return <String, dynamic>{
+      'id': id,
+      'url': 'http://127.0.0.1:${server.port}/',
+    };
+  }
+
+  /// Replaces the files served by [id] (new paths are added, old ones stay).
+  void serveSet(String id, Map<String, dynamic> files) {
+    final map = _serverFiles[id];
+    if (map == null) throw ArgumentError('no such server: $id');
+    map.addAll(_serveClean(files));
+  }
+
+  /// Stops the server [id].
+  Future<void> serveStop(String id) async {
+    final server = _servers.remove(id);
+    _serverFiles.remove(id);
+    _serverIsolated.remove(id);
+    try {
+      await server?.close(force: true);
+    } catch (_) {}
   }
 
   // ---- private files ----
@@ -3736,6 +4011,14 @@ class ExtensionHostApi {
     final update = await UpdateService.instance.checkLatest();
     if (update == null) throw StateError('No newer release is available');
     return UpdateService.instance.download(update);
+  }
+
+  /// State of the current app update download: `downloading`, `version`,
+  /// `received`, `total`, `progress` (0-1), `path`, `error`. Poll it to show
+  /// a progress bar; the download keeps running if the screen is closed.
+  Map<String, dynamic> updateDownloadState() {
+    grants.require(ExtensionPermission.updates);
+    return UpdateService.instance.downloadState();
   }
 
   /// Whether Android lets this app install packages right now.

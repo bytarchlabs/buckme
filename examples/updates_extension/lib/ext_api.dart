@@ -429,6 +429,7 @@ Future<Map<String, dynamic>> hostInstalledVersion() =>
     throw UnimplementedError();
 Future<Map<String, dynamic>?> hostLatestUpdate() => throw UnimplementedError();
 Future<String> hostDownloadUpdate() => throw UnimplementedError();
+Map<String, dynamic> hostUpdateDownloadState() => throw UnimplementedError();
 Future<bool> hostCanInstallUpdate() => throw UnimplementedError();
 Future<void> hostOpenUpdateSettings() => throw UnimplementedError();
 Future<void> hostInstallUpdate(String path) => throw UnimplementedError();
