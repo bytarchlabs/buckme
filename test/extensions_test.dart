@@ -706,8 +706,9 @@ class StubApp extends StatelessWidget {
       expect(() => api.addTransaction(title: 'x', amount: 1),
           returnsNormally);
       final granted = buildApi({ExtensionPermission.transactions});
-      expect(granted.recentTransactions(limit: 5), isEmpty);
-      expect(() => granted.addTransaction(title: 'x', amount: 1),
+      expect(granted.recentTransactions(limit: 5), hasLength(1));
+      expect(granted.recentTransactions(limit: 5).first['title'], 'x');
+      expect(() => granted.addTransaction(title: 'y', amount: 2),
           returnsNormally);
     });
 
