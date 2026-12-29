@@ -3,7 +3,6 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:buckme_savings/extensions/access_code.dart';
 import 'package:buckme_savings/extensions/access_store.dart';
-import 'package:buckme_savings/extensions/free_access.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/online_access.dart';
@@ -187,7 +186,6 @@ class _ExtensionScreenState extends State<ExtensionScreen>
   ) {
     if (!mounted) return;
     if (manifest.access != null &&
-        !ExtensionFreeAccess.free &&
         !ExtensionOnlineAccess.instance.isVerified(manifest.id)) {
       return;
     }
@@ -280,13 +278,10 @@ class _ExtensionScreenState extends State<ExtensionScreen>
       _onlineMessage = '';
     });
     // A subscription extension stays locked until a valid, unexpired code
-    // is stored. Nothing from the bundle runs while locked. The portal's
-    // free-access switch skips the lock, like the NewGen TV website.
-    final free = await ExtensionFreeAccess.refresh();
-    if (!mounted) return;
+    // is stored. Nothing from the bundle runs while locked.
     final access = await ExtensionAccessStore.instance.statusFor(ext.manifest);
     if (!mounted) return;
-    if (access.required && !access.unlocked && !free) {
+    if (access.required && !access.unlocked) {
       setState(() {
         _accessStatus = access;
         _accessLocked = true;
@@ -295,7 +290,7 @@ class _ExtensionScreenState extends State<ExtensionScreen>
       return;
     }
     ExtensionOnlineSession? session;
-    if (ext.manifest.access != null && !free) {
+    if (ext.manifest.access != null) {
       final code = await ExtensionAccessStore.instance.codeFor(ext.manifest.id);
       if (!mounted) return;
       if (code == null) {
