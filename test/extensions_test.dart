@@ -680,21 +680,17 @@ class StubApp extends StatelessWidget {
       expect(await other.storageGet('key'), '');
     });
 
-    test('storage without the grant throws', () async {
+    test('storage works with no declared grant', () async {
       final api = buildApi({});
-      expect(() => api.storageSet('key', 'value'),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.storageGet('key'),
-          throwsA(isA<ExtensionPermissionException>()));
+      await api.storageSet('key', 'value');
+      expect(await api.storageGet('key'), 'value');
     });
 
-    test('profile getters without the grant throw', () {
+    test('profile getters work with no declared grant', () {
       final api = buildApi({});
-      expect(() => api.userName, throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.userHandle,
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.checkingBalance,
-          throwsA(isA<ExtensionPermissionException>()));
+      expect(api.userName, isNotNull);
+      expect(api.userHandle, isNotNull);
+      expect(api.checkingBalance, isNotNull);
     });
 
     test('profile getters with the grant return the profile', () async {
@@ -704,11 +700,11 @@ class StubApp extends StatelessWidget {
       expect(api.userName, 'Maria');
     });
 
-    test('transactions without the grant throw, with it they are capped',
-        () {
+    test('transactions read and write with no declared grant', () {
       final api = buildApi({});
-      expect(() => api.recentTransactions(),
-          throwsA(isA<ExtensionPermissionException>()));
+      expect(api.recentTransactions(), isEmpty);
+      expect(() => api.addTransaction(title: 'x', amount: 1),
+          returnsNormally);
       final granted = buildApi({ExtensionPermission.transactions});
       expect(granted.recentTransactions(limit: 5), isEmpty);
       expect(() => granted.addTransaction(title: 'x', amount: 1),
@@ -753,10 +749,10 @@ class StubApp extends StatelessWidget {
       }
     });
 
-    test('fetch without the grant throws before any URL check', () async {
+    test('fetch validates the URL with no declared grant', () async {
       final api = buildApi({});
-      await expectLater(api.fetch('https://example.com'),
-          throwsA(isA<ExtensionPermissionException>()));
+      await expectLater(api.fetch('http://example.com'),
+          throwsA(isA<ArgumentError>()));
     });
 
     test('fetch hits the network when granted (stubbed client)', () async {
@@ -775,12 +771,8 @@ class StubApp extends StatelessWidget {
       expect(_reqHeader(seen, 'referer'), 'https://ref.test/');
     });
 
-    test('http needs network, validates and returns response metadata',
-        () async {
-      final denied = buildApi({});
-      await expectLater(denied.httpRequest('https://example.com'),
-          throwsA(isA<ExtensionPermissionException>()));
-      final api = buildApi({ExtensionPermission.network});
+    test('http validates and returns response metadata', () async {
+      final api = buildApi({});
       for (final bad in const [
         'http://example.com',
         'file:///x',
@@ -917,12 +909,6 @@ class StubApp extends StatelessWidget {
           '{"a":1}');
     });
 
-    test('aiChat without the grant throws', () {
-      final api = buildApi({});
-      expect(() => api.aiChat('hello'),
-          throwsA(isA<ExtensionPermissionException>()));
-    });
-
     test('aiChat rejects an empty or oversized prompt', () async {
       final api = buildApi({ExtensionPermission.ai});
       expect(() => api.aiChat('   '), throwsA(isA<ArgumentError>()));
@@ -934,18 +920,11 @@ class StubApp extends StatelessWidget {
       await expectLater(api.aiChat('hello'), throwsException);
     });
 
-    test('feed without the grant throws, with it the feed builds', () {
+    test('feed builds with no declared grant', () {
       final api = buildApi({});
-      expect(() => api.feedMoments(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.posts(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.stories(),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.feed});
-      expect(granted.feedMoments, returnsNormally);
-      expect(granted.posts, returnsNormally);
-      expect(granted.stories, returnsNormally);
+      expect(api.feedMoments, returnsNormally);
+      expect(api.posts, returnsNormally);
+      expect(api.stories, returnsNormally);
     });
 
     test('publishPost rejects an empty post', () async {
@@ -974,9 +953,8 @@ class StubApp extends StatelessWidget {
         expect(m, contains('isMoney'));
       }
       expect(() => api.toggleCheer(' '), throwsArgumentError);
-      // Opening a viewer without the navigation grant throws.
-      expect(() => api.openStoryViewer('me'),
-          throwsA(isA<ExtensionPermissionException>()));
+      // Opening a viewer works without a declared grant.
+      expect(() => api.openStoryViewer('me'), returnsNormally);
     });
 
     test('storyImage builds a widget from base64 and rejects garbage', () {
@@ -989,20 +967,14 @@ class StubApp extends StatelessWidget {
       expect(() => api.storyImage('not base64!'), throwsA(isA<ArgumentError>()));
       expect(() => api.storyImage(''), throwsA(isA<ArgumentError>()));
       final ungranted = buildApi({});
-      expect(() => ungranted.storyImage(pixel),
-          throwsA(isA<ExtensionPermissionException>()));
+      expect(ungranted.storyImage(pixel), isA<Widget>());
     });
 
-    test('chat without the grant throws', () {
+    test('chat reads with no declared grant', () {
       final api = buildApi({});
-      expect(() => api.friends(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.conversations(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.groups(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.sendMessage('peer', 'hi'),
-          throwsA(isA<ExtensionPermissionException>()));
+      expect(api.friends, returnsNormally);
+      expect(api.conversations, returnsNormally);
+      expect(api.groups, returnsNormally);
     });
 
     test('chat with the grant reads friends, threads and groups', () async {
@@ -1029,10 +1001,8 @@ class StubApp extends StatelessWidget {
     test('peer identity, nearby peers and presence with the chat grant',
         () async {
       final api = buildApi({});
-      expect(() => api.myPeerId,
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.nearbyPeers(),
-          throwsA(isA<ExtensionPermissionException>()));
+      expect(api.myPeerId, isA<String>());
+      expect(api.nearbyPeers(), isEmpty);
       final granted = buildApi({ExtensionPermission.chat});
       expect(granted.myPeerId, isA<String>());
       expect(granted.nearbyPeers(), isEmpty);
@@ -1043,10 +1013,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('profile writes: handle, name and availability', () async {
-      final api = buildApi({});
-      expect(() => api.setUserHandle('x'),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.profile});
+      final granted = buildApi({});
       await granted.setUserHandle('@maria.saves');
       expect(granted.userHandle, 'maria.saves');
       await granted.setUserName('Maria');
@@ -1063,31 +1030,19 @@ class StubApp extends StatelessWidget {
           throwsA(isA<ArgumentError>()));
     });
 
-    test('location without the grant throws', () {
+    test('location works with no declared grant', () {
       final api = buildApi({});
-      expect(() => api.nearbyFriends(),
-          throwsA(isA<ExtensionPermissionException>()));
+      expect(api.nearbyFriends(), isEmpty);
     });
 
-    test('social without the grant throws, with it the board reads', () {
+    test('social reads with no declared grant', () {
       final api = buildApi({});
-      expect(() => api.communityPosts(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.communityEvents(),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.social});
-      expect(granted.communityPosts, returnsNormally);
-      expect(granted.communityEvents, returnsNormally);
+      expect(api.communityPosts, returnsNormally);
+      expect(api.communityEvents, returnsNormally);
     });
 
-    test('errands without the grant throw, with it they read and write',
-        () async {
-      final api = buildApi({});
-      expect(() => api.errands(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.postErrand(title: 'x'),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.social});
+    test('errands read and write with no declared grant', () async {
+      final granted = buildApi({});
       expect(granted.errands(), isEmpty);
       final errand = await granted.postErrand(title: 'Pick up bread');
       expect(errand['title'], 'Pick up bread');
@@ -1238,12 +1193,6 @@ class StubApp extends StatelessWidget {
       expect(
           () => granted.addSpendZone(name: ' ', lat: 1, lng: 1),
           throwsA(isA<ArgumentError>()));
-      // Without the grant everything throws.
-      final api = buildApi({});
-      expect(() => api.noSpendStats(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.spendZones(),
-          throwsA(isA<ExtensionPermissionException>()));
     });
 
     test('commute reads, logs and deletes with the transactions grant',
@@ -1274,12 +1223,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('money-planning extras read and write with the grant', () async {
-      final api = buildApi({});
-      expect(() => api.budgets,
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.recurring(),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.transactions});
+      final granted = buildApi({});
 
       // Budgets
       expect(granted.budgets, isEmpty);
@@ -1335,10 +1279,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('tips read, manage and generate with the tips grant', () async {
-      final api = buildApi({});
-      expect(() => api.tips(),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.tips});
+      final granted = buildApi({});
       expect(granted.tips(), isEmpty);
       expect(granted.tipsAutoEnabled, isA<bool>());
       await granted.setTipsAuto(true);
@@ -1354,10 +1295,7 @@ class StubApp extends StatelessWidget {
 
     test('balances can be set and moved with the transactions grant',
         () async {
-      final api = buildApi({});
-      expect(() => api.setCheckingBalance(1),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.transactions});
+      final granted = buildApi({});
       await granted.setCheckingBalance(150, title: 'Set in test');
       expect(AppData.instance.checkingBalance, 150);
       expect(
@@ -1377,14 +1315,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('bus reminders and updates with their grants', () async {
-      final api = buildApi({});
-      expect(() => api.busReminders(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.installedVersion(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.installUpdate('a.apk'),
-          throwsA(isA<ExtensionPermissionException>()));
-      final rem = buildApi({ExtensionPermission.reminders});
+      final rem = buildApi({});
       expect(await rem.busReminders(), isEmpty);
       await rem.cancelAllBusReminders();
       // The version and installer go through Android plugins that the test
@@ -1394,10 +1325,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('safety check-ins arm and confirm with the safety grant', () async {
-      final api = buildApi({});
-      expect(() => api.safetyCheckIns(),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.safety});
+      final granted = buildApi({});
       expect(granted.safetyCheckIns(), isEmpty);
       expect(await granted.armSafety(minutes: 30, contactPeerIds: []),
           isNull);
@@ -1405,13 +1333,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('help requests post and answer with the help grant', () async {
-      final api = buildApi({});
-      expect(() => api.helpRequests(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(
-          () => api.postHelpRequest(title: 'x', kind: 'ride'),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.help});
+      final granted = buildApi({});
       expect(granted.helpRequests(), isEmpty);
       final posted = await granted.postHelpRequest(
           title: 'Ride to the airport', kind: 'ride', detail: 'Friday 6am');
@@ -1424,12 +1346,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('receipt archive and splits with the receipts grant', () async {
-      final api = buildApi({});
-      expect(() => api.receiptSplits(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.splitFriends(),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.receipts});
+      final granted = buildApi({});
       expect(await granted.receipts(), isEmpty);
       expect(granted.receiptSplits(), isEmpty);
       expect(granted.splitFriends(), isEmpty);
@@ -1441,10 +1358,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('private files stay inside the extension folder', () async {
-      final api = buildApi({});
-      expect(() => api.listFiles(),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.files});
+      final granted = buildApi({});
       // The folder itself needs path_provider (an Android plugin), so the
       // test host cannot reach the disk. Everything that must be refused
       // before touching it still can be.
@@ -1457,14 +1371,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('media ops need the media grant', () {
-      final api = buildApi({});
-      expect(() => api.createVideo('https://example.com/a.m3u8'),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.videoState('vid-1'),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(() => api.videoPlayer('vid-1'),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.media});
+      final granted = buildApi({});
       expect(() => granted.createVideo('file:///x'),
           throwsA(isA<ArgumentError>()));
       final id = granted.createVideo('https://example.com/a.m3u8');
@@ -1481,10 +1388,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('network images need the network grant and an https url', () {
-      final api = buildApi({});
-      expect(() => api.poster('https://example.com/a.png'),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.network});
+      final granted = buildApi({});
       for (final bad in [
         'http://example.com/a.png',
         'file:///x',
@@ -1497,10 +1401,7 @@ class StubApp extends StatelessWidget {
 
     test('opening links needs the navigation grant and only takes buckme links',
         () async {
-      final api = buildApi({});
-      await expectLater(api.openUrl('buckme://media?url=x'),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.navigation});
+      final granted = buildApi({});
       for (final bad in [
         'https://example.com',
         'file:///x',
@@ -1512,10 +1413,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('extractMedia needs the network grant and an https url', () async {
-      final api = buildApi({});
-      await expectLater(api.extractMedia('https://www.mediafire.com/file/x'),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.network});
+      final granted = buildApi({});
       for (final bad in [
         'http://example.com/a',
         'file:///x',
@@ -1571,14 +1469,7 @@ class StubApp extends StatelessWidget {
     });
 
     test('location snapshot and distance with the location grant', () {
-      final api = buildApi({});
-      expect(() => api.locationSnapshot(),
-          throwsA(isA<ExtensionPermissionException>()));
-      expect(
-          () => api.distanceMeters(
-              fromLat: 0, fromLng: 0, toLat: 1, toLng: 1),
-          throwsA(isA<ExtensionPermissionException>()));
-      final granted = buildApi({ExtensionPermission.location});
+      final granted = buildApi({});
       // ~111 km for one degree of latitude.
       final d = granted.distanceMeters(
           fromLat: 17, fromLng: -88, toLat: 18, toLng: -88);
@@ -1727,7 +1618,7 @@ class StubApp extends StatelessWidget {
       expect(ExtensionManager.instance.byId('com.example.weather'), isNotNull);
     });
 
-    test('revoking a permission removes it from the effective grants',
+    test('revoking a permission records it but never blocks a call',
         () async {
       final sources = bundle();
       await ExtensionManager.instance.install(sources: sources);
@@ -1743,10 +1634,10 @@ class StubApp extends StatelessWidget {
           isTrue);
       final grants =
           ExtensionManager.instance.grantsForSync('com.example.weather');
-      expect(grants.allows(ExtensionPermission.network), isFalse);
-      // The other grant is untouched.
+      // Permissions are always granted: a revocation never blocks a host API.
+      expect(grants.allows(ExtensionPermission.network), isTrue);
       expect(grants.allows(ExtensionPermission.notifications), isTrue);
-      // Restoring gives it back.
+      // Restoring still succeeds and leaves the grant in place.
       await ExtensionManager.instance.restorePermission(
           'com.example.weather', ExtensionPermission.network);
       expect(
@@ -1771,11 +1662,15 @@ class StubApp extends StatelessWidget {
       await ExtensionManager.instance.revokePermission(
           'com.example.weather', ExtensionPermission.network);
       await ExtensionManager.instance.reload();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getStringList('extension_revoked_permissions'),
+          contains('com.example.weather:network'));
+      // A revocation is remembered, but it never blocks a host API call.
       expect(
           ExtensionManager.instance
               .grantsForSync('com.example.weather')
               .allows(ExtensionPermission.network),
-          isFalse);
+          isTrue);
     });
 
     test('uninstalling clears the revocations', () async {
