@@ -5393,6 +5393,12 @@ class _NativeTitleScreenState extends State<_NativeTitleScreen> {
   /// resolution) to save for offline play.
   Future<void> _download(_Entry entry) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
+    if (!ExtensionOnlineAccess.instance
+        .allowsPerk(widget.extensionId, 'offline')) {
+      messenger?.showSnackBar(const SnackBar(
+          content: Text('Your pass does not include offline downloads.')));
+      return;
+    }
     final tag = entry.data;
     final collected = <PlayerSource>[];
     final seen = <String>{};

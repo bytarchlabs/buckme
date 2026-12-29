@@ -85,6 +85,8 @@ class ExtensionOnlineSession extends ChangeNotifier {
 
   ExtensionOnlinePhase _phase = ExtensionOnlinePhase.verifying;
   String _message = 'Verifying your subscription with the portal…';
+  List<String> _perks = <String>[];
+  bool _knownPlan = false;
   int _consecutiveValid = 0;
   int _failures = 0;
   bool _checking = false;
@@ -100,6 +102,21 @@ class ExtensionOnlineSession extends ChangeNotifier {
   String get message => _message;
   bool get isVerified => _phase == ExtensionOnlinePhase.verified;
   bool get isRejected => _phase == ExtensionOnlinePhase.rejected;
+
+  /// Perk keys the pass includes (from the portal's last valid answer).
+  List<String> get perks => List<String>.unmodifiable(_perks);
+
+  /// False for legacy grants that are not one of the passes; those keep
+  /// every perk.
+  bool get knownPlan => _knownPlan;
+
+  /// True when the verified pass includes [perk]. Only a verified session
+  /// unlocks perks.
+  bool allowsPerk(String perk) {
+    if (!isVerified) return false;
+    if (!_knownPlan) return true;
+    return _perks.contains(perk);
+  }
 
   /// Forces a phase in tests without network traffic.
   @visibleForTesting
@@ -250,7 +267,7 @@ class ExtensionOnlineSession extends ChangeNotifier {
         return;
       }
       if (body['valid'] == true) {
-        _applyValid();
+        _applyValid(body);
         return;
       }
       if (body['valid'] == false) {
@@ -320,8 +337,15 @@ class ExtensionOnlineSession extends ChangeNotifier {
     return id;
   }
 
-  void _applyValid() {
+  void _applyValid(Map<String, dynamic> body) {
     _failures = 0;
+    final rawPerks = body['perkKeys'];
+    _perks = <String>[
+      if (rawPerks is List)
+        for (final value in rawPerks)
+          if (value is String && value.isNotEmpty) value,
+    ];
+    _knownPlan = body['knownPlan'] == true;
     if (_consecutiveValid < 2) _consecutiveValid++;
     if (_phase == ExtensionOnlinePhase.verified) {
       _scheduleCheck(_kPollInterval);
@@ -435,6 +459,15 @@ class ExtensionOnlineAccess {
   /// no later check has failed. Anything else blocks provider/network access.
   bool isVerified(String extensionId) =>
       _sessions[extensionId]?.isVerified ?? false;
+
+  /// True when the extension may use [perk] right now. Extensions without an
+  /// online subscription (no session) are never gated; subscription
+  /// extensions must be verified and their pass must include the perk.
+  bool allowsPerk(String extensionId, String perk) {
+    final session = _sessions[extensionId];
+    if (session == null) return true;
+    return session.allowsPerk(perk);
+  }
 
   /// Simulates a portal answer for [extensionId] in tests without network
   /// traffic: starts a session and forces it to [phase].
