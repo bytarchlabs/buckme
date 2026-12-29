@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -8,6 +10,7 @@ import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/online_access.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/runtime.dart';
+import 'package:buckme_savings/extensions/ui_mode.dart';
 import 'package:buckme_savings/models/media_link.dart';
 import 'package:buckme_savings/screens/native_media_center.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
@@ -77,14 +80,85 @@ class _ExtensionScreenState extends State<ExtensionScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    ExtensionUiModeStore.revision.addListener(_onUiModeChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
   }
 
   @override
   void dispose() {
+    ExtensionUiModeStore.revision.removeListener(_onUiModeChanged);
     WidgetsBinding.instance.removeObserver(this);
     _stopOnlineSession();
     super.dispose();
+  }
+
+  /// The extension picked a different screen (hostSetUiMode).
+  void _onUiModeChanged() {
+    if (!mounted) return;
+    _applyUiMode();
+  }
+
+  /// Shows the screen the extension asked for: its native media center or its
+  /// own widget tree. Only extensions that can do both need this.
+  Future<void> _applyUiMode() async {
+    final ext = ExtensionManager.instance.byId(widget.extensionId);
+    if (ext == null || !mounted) return;
+    if (ext.manifest.contributions.firstInSlot('native.media') == null) return;
+    if (ext.manifest.access != null &&
+        !ExtensionOnlineAccess.instance.isVerified(ext.manifest.id)) {
+      return;
+    }
+    final grants =
+        await ExtensionManager.instance.grantsFor(ext.manifest.id);
+    if (!mounted) return;
+    final native = await _prefersNativeMedia(ext.manifest);
+    if (!mounted) return;
+    if (native) {
+      setState(() {
+        _extensionWidget = null;
+        _nativeMedia = true;
+        _nativeManifest = ext.manifest;
+        _nativeSources = ext.sources;
+        _nativeGrants = grants;
+        _loading = false;
+        _error = null;
+      });
+    } else {
+      setState(() {
+        _nativeMedia = false;
+        _nativeManifest = null;
+        _nativeSources = null;
+        _nativeGrants = null;
+      });
+      _onlineGrants = grants;
+      _buildExtension(ext.manifest, ext.sources, grants);
+    }
+  }
+
+  /// True when the host should draw the native media center. An extension
+  /// that also ships its own UI is asked with `{"op":"ui"}`: replying
+  /// `{"ui":"own"}` shows its own widget tree instead.
+  Future<bool> _prefersNativeMedia(ExtensionManifest manifest) async {
+    if (manifest.contributions.firstInSlot('native.media') == null) {
+      return false;
+    }
+    final chosen = ExtensionUiModeStore.modeFor(manifest.id);
+    if (chosen == 'own') return false;
+    if (chosen == 'native') return true;
+    final ext = ExtensionManager.instance.byId(manifest.id);
+    if (ext == null) return true;
+    try {
+      final grants = await ExtensionManager.instance.grantsFor(manifest.id);
+      final raw = await ExtensionRuntime.instance.invokeMedia(
+        manifest: manifest,
+        sources: ext.sources,
+        grants: grants,
+        requestJson: '{"op":"ui"}',
+      );
+      final decoded = jsonDecode(raw);
+      if (decoded is Map && decoded['ui'] == 'own') return false;
+    } catch (_) {}
+    return true;
   }
 
   @override
@@ -314,7 +388,8 @@ class _ExtensionScreenState extends State<ExtensionScreen>
       final grants =
           await ExtensionManager.instance.grantsFor(ext.manifest.id);
       if (!mounted) return;
-      if (ext.manifest.contributions.firstInSlot('native.media') != null) {
+      if (await _prefersNativeMedia(ext.manifest)) {
+        if (!mounted) return;
         setState(() {
           _nativeMedia = true;
           _nativeManifest = ext.manifest;

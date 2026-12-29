@@ -1032,6 +1032,8 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
         _optStringArg(positional, 3, ''),
         _optStringArg(positional, 4, ''),
       );
+    case 'setUiMode':
+      return api.setUiMode(_optStringArg(positional, 2, ''));
     case 'openChat':
       final peerId = positional.length > 2 && positional[2] is String
           ? positional[2] as String

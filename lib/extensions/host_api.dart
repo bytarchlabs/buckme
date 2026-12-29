@@ -24,6 +24,7 @@ import 'package:http/http.dart' as http;
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/online_access.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/extensions/ui_mode.dart';
 import 'package:buckme_savings/extractors/crypto.dart' as extractor_crypto;
 import 'package:buckme_savings/extractors/dom.dart' as extractor_dom;
 import 'package:buckme_savings/extractors/extractors.dart' as extractors;
@@ -3792,6 +3793,16 @@ class ExtensionHostApi {
     final nav = appNavigatorKey.currentState;
     if (!navigableRoutes.containsKey(clean) || nav == null) return false;
     await nav.pushNamed(clean);
+    return true;
+  }
+
+  /// Tells the host which screen this extension wants: 'native' for its
+  /// native media center, 'own' for the extension's own widget tree. The open
+  /// extension page switches at once. Returns false for any other value.
+  bool setUiMode(String mode) {
+    final clean = mode.trim().toLowerCase();
+    if (clean != 'own' && clean != 'native') return false;
+    ExtensionUiModeStore.setMode(extensionId, clean);
     return true;
   }
 

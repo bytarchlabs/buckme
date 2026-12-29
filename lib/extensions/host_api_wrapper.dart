@@ -253,6 +253,8 @@ Future<bool> hostNavigate(String route) =>
 Future<String> hostPromptText(String title,
         {String hint = '', String initial = ''}) =>
     buckmeHostCall($id, 'promptText', title, hint, initial);
+Future<bool> hostSetUiMode(String mode) =>
+    buckmeHostCall($id, 'setUiMode', mode);
 Future<bool> hostOpenChat({String peerId = '', String groupId = ''}) =>
     buckmeHostCall($id, 'openChat', peerId, groupId);
 Future<bool> hostOpenStoryViewer(String groupKey) =>
