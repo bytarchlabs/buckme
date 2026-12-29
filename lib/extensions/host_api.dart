@@ -3768,6 +3768,19 @@ class ExtensionHostApi {
     '/extensions': 'Installed extensions',
     '/marketplace': 'The extension marketplace',
     '/scan-receipt': 'Scan a receipt',
+    '/settings': 'Settings',
+    '/backup': 'Backup and restore',
+    '/kiddo': 'Kiddo',
+    '/atm': 'Map and ATM',
+    '/buck-yourself': 'Buck yourself',
+    '/models': 'Local AI models',
+    '/chat-model': 'Chat model',
+    '/offline-packs': 'Offline packs',
+    '/offline-packs-preview': 'Preview an offline pack',
+    '/story-viewer': 'Story viewer',
+    '/post-viewer': 'Post viewer',
+    '/chat': 'Messages',
+    '/extension': 'One installed extension',
   };
 
   /// Opens one allowlisted host route. Returns false when the route is not
