@@ -1,0 +1,55 @@
+﻿name: Compile extension
+
+# Builds the precompiled AST bundle for a marketplace extension
+# (`dart run tool/extension_cli.dart compile`) and uploads the folder that
+# gets attached to its GitHub release. Manual only.
+
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: Extension repository
+        required: true
+        default: bytarchlabs/video-providers-extension
+      ref:
+        description: Branch, tag or commit to compile
+        required: true
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout BuckMe
+        uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.9"
+          channel: stable
+
+      - name: Checkout extension
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repo }}
+          ref: ${{ inputs.ref }}
+          path: ext
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Compile to AST
+        run: |
+          dart run tool/extension_cli.dart compile ext --out build/ext
+          find build/ext -maxdepth 2 -type f
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-ast
+          path: build/ext
+          if-no-files-found: error
