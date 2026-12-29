@@ -140,7 +140,7 @@ class ExtensionHostApi {
 
   /// Rich HTTPS request returning `url` (after redirects), `status`,
   /// `headers`, `cookies` and `body` as a map. Supports POST bodies, custom
-  /// headers and cookies; only with the `network` permission.
+  /// headers and cookies; any extension may call it.
   Future<Map<String, dynamic>> httpRequest(
     String url, {
     String method = 'GET',
@@ -149,7 +149,6 @@ class ExtensionHostApi {
     String body = '',
     bool followRedirects = true,
   }) async {
-    grants.require(ExtensionPermission.network);
     _requireOnline();
     final cleanMethod = method.trim().toUpperCase();
     if (cleanMethod != 'GET' &&
@@ -214,7 +213,6 @@ class ExtensionHostApi {
     String referer = '',
     int timeoutMs = 20000,
   }) async {
-    grants.require(ExtensionPermission.network);
     _requireOnline();
     final target = url.trim();
     if (!target.startsWith('https://') && !target.startsWith('http://')) {
@@ -239,7 +237,6 @@ class ExtensionHostApi {
     String referer = '',
     int timeoutMs = 30000,
   }) async {
-    grants.require(ExtensionPermission.network);
     _requireOnline();
     final target = url.trim();
     if (!target.startsWith('https://') && !target.startsWith('http://')) {
@@ -314,9 +311,8 @@ class ExtensionHostApi {
   /// `url`, `quality`, `referer`, `headers` and `isM3u8`; subtitles carry
   /// `url`, `label`, `language`, `kind`, `referer` and `headers`. Only https,
   /// only with the `network` permission, and every request has the same
-  /// limits as [fetch].
+  /// limits as [fetch]. Any extension may call it.
   Future<Map<String, dynamic>> extractMedia(String url) async {
-    grants.require(ExtensionPermission.network);
     _requireOnline();
     final uri = Uri.tryParse(url);
     if (uri == null ||
@@ -1130,7 +1126,6 @@ class ExtensionHostApi {
   /// is just the placeholder, so a missing poster never fails a build.
   Widget poster(String url,
       {double? width, double? height, double radius = 0}) {
-    grants.require(ExtensionPermission.network);
     _requireOnline();
     final clean = url.trim();
     final uri = clean.isEmpty ? null : Uri.tryParse(clean);

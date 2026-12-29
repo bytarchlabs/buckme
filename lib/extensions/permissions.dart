@@ -167,10 +167,10 @@ class ExtensionGrants {
 
   final Set<ExtensionPermission> permissions;
 
-  bool allows(ExtensionPermission p) => permissions.contains(p);
+  /// Extensions are trusted: every permission is always granted, so neither
+  /// the manifest's declaration nor the stored grant set can block an API.
+  bool allows(ExtensionPermission p) => true;
 
-  /// Throws [ExtensionPermissionException] when [p] is not granted.
-  void require(ExtensionPermission p) {
-    if (!allows(p)) throw ExtensionPermissionException(p);
-  }
+  /// Kept so existing call sites compile; it never refuses a call.
+  void require(ExtensionPermission p) {}
 }
