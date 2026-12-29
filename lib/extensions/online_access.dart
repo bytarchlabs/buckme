@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import 'package:buckme_savings/extensions/access_code.dart';
+import 'package:buckme_savings/extensions/free_access.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
 
@@ -431,7 +432,8 @@ class ExtensionOnlineAccess {
   final Map<String, ExtensionOnlineSession> _sessions =
       <String, ExtensionOnlineSession>{};
 
-  bool isGated(ExtensionManifest manifest) => manifest.access != null;
+  bool isGated(ExtensionManifest manifest) =>
+      manifest.access != null && !ExtensionFreeAccess.free;
 
   ExtensionOnlineSession start({
     required ExtensionManifest manifest,

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:buckme_savings/extensions/free_access.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/online_access.dart';
@@ -392,7 +393,8 @@ class _NativeMediaCenterScreenState extends State<NativeMediaCenterScreen> {
   String _onlineMessage = '';
   bool _wasOnlineVerified = true;
 
-  bool get _onlineRequired => widget.manifest.access != null;
+  bool get _onlineRequired =>
+      widget.manifest.access != null && !ExtensionFreeAccess.free;
 
   bool get _onlineReady {
     if (!_onlineRequired) return true;

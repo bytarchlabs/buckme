@@ -36,6 +36,7 @@ import 'package:tom_d4rt_flutter_ast/tom_d4rt_flutter_ast.dart' as d4ast;
 import 'package:buckme_savings/extensions/ast_bundle_codec.dart';
 import 'package:buckme_savings/extensions/bundle_paths.dart';
 import 'package:buckme_savings/extensions/bundle_prepare.dart';
+import 'package:buckme_savings/extensions/free_access.dart';
 import 'package:buckme_savings/extensions/host_api.dart';
 import 'package:buckme_savings/extensions/host_api_wrapper.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
@@ -195,7 +196,7 @@ class ExtensionRuntime {
         'Entrypoint ${manifest.entrypoint} is missing from the bundle',
       );
     }
-    final onlineRequired = manifest.access != null;
+    final onlineRequired = manifest.access != null && !ExtensionFreeAccess.free;
     if (onlineRequired &&
         !ExtensionOnlineAccess.instance.isVerified(manifest.id)) {
       throw ExtensionLoadException(
@@ -256,7 +257,7 @@ class ExtensionRuntime {
         'Entrypoint ${manifest.entrypoint} is missing from the bundle',
       );
     }
-    final onlineRequired = manifest.access != null;
+    final onlineRequired = manifest.access != null && !ExtensionFreeAccess.free;
     if (onlineRequired &&
         !ExtensionOnlineAccess.instance.isVerified(manifest.id)) {
       throw const ExtensionOnlineRequiredException();
