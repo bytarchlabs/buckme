@@ -6,6 +6,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/manager.dart';
+import 'package:buckme_savings/extensions/extension_slot.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 import 'package:buckme_savings/services/bytarch_client.dart';
 import 'package:buckme_savings/services/friend_service.dart';
@@ -503,6 +504,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () {},
               trailing: const Icon(Icons.chevron_right, color: AppTheme.textMuted),
             ),
+            ExtensionSlot(slot: 'settings.section'),
           ],
         ),
       ),

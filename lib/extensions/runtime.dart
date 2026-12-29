@@ -241,6 +241,125 @@ class ExtensionRuntime {
     }
   }
 
+  /// Renders an extension's contribution to a host screen slot.
+  ///
+  /// The extension's entrypoint may define
+  /// `Widget? buildSlot(BuildContext context, String slot, String argsJson)`.
+  /// Extensions without it contribute nothing, and anything that throws is
+  /// logged and skipped so one broken extension cannot break a host screen.
+  Future<Widget?> buildSlot({
+    required ExtensionManifest manifest,
+    required Map<String, String> sources,
+    required ExtensionGrants grants,
+    required BuildContext context,
+    required String slot,
+    required String argsJson,
+  }) async {
+    if (sources[kAstBundleSourceKey] == null &&
+        sources[manifest.entrypoint] == null) {
+      return null;
+    }
+    if (manifest.access != null &&
+        !ExtensionOnlineAccess.instance.isVerified(manifest.id)) {
+      return null;
+    }
+    final api = ExtensionHostApi(
+      extensionId: manifest.id,
+      grants: grants,
+      onlineRequired: manifest.access != null,
+    );
+    try {
+      ExtensionApiRegistry.instance.register(api);
+      if (sources[kAstBundleSourceKey] != null) {
+        final runner = _ast();
+        final bundle = _astBundleFor(manifest, sources);
+        final raw = await runner.executeAsync<Object?>(
+          bundle,
+          name: 'buildSlot',
+          positionalArgs: <Object?>[context, slot, argsJson],
+        );
+        return raw is Widget ? raw : null;
+      }
+      final prepared = prepareExtensionSources(
+        extensionId: manifest.id,
+        entrypoint: manifest.entrypoint,
+        sources: sources,
+      );
+      final interpreter = _runner.interpreter;
+      final raw = await interpreter.executeAsAsync<Object?>(
+        library: manifest.entrypoint,
+        sources: prepared,
+        basePath: null,
+        allowFileSystemImports: false,
+        name: 'buildSlot',
+        positionalArgs: [context, slot, argsJson],
+      );
+      if (raw == null) return null;
+      return D4.unwrapAs<Widget>(raw, visitor: interpreter.visitor);
+    } catch (e) {
+      ExtensionLog.instance.add(manifest.id, 'slot $slot failed: $e');
+      return null;
+    }
+  }
+
+  /// Data-only slot contribution: the extension's entrypoint may define
+  /// `String? slotData(String slot, String argsJson)` returning JSON
+  /// `{"items":[{"title","subtitle","icon","color","route"}]}`. The host
+  /// renders those items with its own native rows. Returns null when the
+  /// extension has no data for the slot.
+  Future<String?> slotData({
+    required ExtensionManifest manifest,
+    required Map<String, String> sources,
+    required ExtensionGrants grants,
+    required String slot,
+    required String argsJson,
+  }) async {
+    if (sources[kAstBundleSourceKey] == null &&
+        sources[manifest.entrypoint] == null) {
+      return null;
+    }
+    if (manifest.access != null &&
+        !ExtensionOnlineAccess.instance.isVerified(manifest.id)) {
+      return null;
+    }
+    final api = ExtensionHostApi(
+      extensionId: manifest.id,
+      grants: grants,
+      onlineRequired: manifest.access != null,
+    );
+    try {
+      ExtensionApiRegistry.instance.register(api);
+      if (sources[kAstBundleSourceKey] != null) {
+        final runner = _ast();
+        final bundle = _astBundleFor(manifest, sources);
+        final raw = await runner.executeAsync<Object?>(
+          bundle,
+          name: 'slotData',
+          positionalArgs: <Object?>[slot, argsJson],
+        );
+        return raw is String ? raw : null;
+      }
+      final prepared = prepareExtensionSources(
+        extensionId: manifest.id,
+        entrypoint: manifest.entrypoint,
+        sources: sources,
+      );
+      final interpreter = _runner.interpreter;
+      final raw = await interpreter.executeAsAsync<Object?>(
+        library: manifest.entrypoint,
+        sources: prepared,
+        basePath: null,
+        allowFileSystemImports: false,
+        name: 'slotData',
+        positionalArgs: [slot, argsJson],
+      );
+      return raw is String ? raw : null;
+    } catch (e) {
+      ExtensionLog.instance.add(manifest.id, 'slotData $slot failed: $e');
+      return null;
+    }
+  }
+
   /// Calls an extension's top-level `mediaOp(String requestJson)` entrypoint
   /// for the native media center. The extension performs its own
   /// permission-checked host calls and returns a JSON string.

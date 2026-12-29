@@ -4,6 +4,7 @@ import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/widgets/quick_add_sheet.dart';
 import 'package:buckme_savings/extensions/icon_names.dart';
+import 'package:buckme_savings/extensions/extension_slot.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/services/extension_launcher.dart';
 
@@ -115,6 +116,7 @@ class BucksScreen extends StatelessWidget {
                 onTap: () => launchExtension(context, ext.manifest.id),
               ),
             ],
+            ExtensionSlot(slot: 'bucks.section'),
           ],
         ),
       ),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/data/app_data.dart';
+import 'package:buckme_savings/extensions/extension_slot.dart';
 
 String _fmt(double v) {
   if (v >= 1000) {
@@ -101,6 +102,7 @@ class KiddoScreen extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
+              ExtensionSlot(slot: 'kiddo.section'),
             ],
           ),
         ),
