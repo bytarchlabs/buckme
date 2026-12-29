@@ -690,6 +690,29 @@ class ExtensionHostApi {
     );
   }
 
+  /// The subscription the portal last confirmed for this extension: whether
+  /// the extension needs online access at all, whether the code is verified,
+  /// and which pass perks it unlocks ("live", "movies", "anime", "videos",
+  /// "offline"). Extensions that enforce their own sections read this.
+  /// Entitlement only — no access code, so it is safe to expose.
+  Map<String, Object?> get license {
+    final session = ExtensionOnlineAccess.instance.sessionFor(extensionId);
+    if (session == null) {
+      return <String, Object?>{
+        'required': onlineRequired,
+        'verified': !onlineRequired,
+        'knownPlan': false,
+        'perks': const <String>[],
+      };
+    }
+    return <String, Object?>{
+      'required': true,
+      'verified': session.isVerified,
+      'knownPlan': session.knownPlan,
+      'perks': session.perks,
+    };
+  }
+
   /// The user's display name (empty when unset).
   String get userName {
     grants.require(ExtensionPermission.profile);

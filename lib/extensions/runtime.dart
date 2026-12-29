@@ -1,4 +1,4 @@
-﻿// The extension runtime: loads a bundle and renders its UI.
+// The extension runtime: loads a bundle and renders its UI.
 //
 // A bundle is a set of Dart source files keyed by path, plus a manifest.
 // The runtime:
@@ -642,6 +642,8 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
         await api.notify(title: title, body: body);
         return null;
       }();
+    case 'license':
+      return api.license;
     case 'userName':
       return api.userName;
     case 'userHandle':

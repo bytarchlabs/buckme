@@ -1,4 +1,4 @@
-﻿// Host API wrapper source generation.
+// Host API wrapper source generation.
 //
 // This file is pure Dart (no Flutter imports) so the extension packaging CLI
 // and the AST compiler can reuse the exact same generated wrapper the
@@ -139,6 +139,9 @@ String hostExtractJson(String source, String marker) =>
 Future<void> hostNotify({required String title, required String body}) =>
     buckmeHostCall($id, 'notify', title, body);
 String get hostUserName => buckmeHostCall($id, 'userName');
+// The subscription the portal last confirmed: {required, verified, knownPlan,
+// perks}. Entitlement only — never the access code.
+Map<String, dynamic> get hostLicense => buckmeHostCall($id, 'license');
 String get hostUserHandle => buckmeHostCall($id, 'userHandle');
 double get hostCheckingBalance => buckmeHostCall($id, 'checkingBalance');
 double get hostSavingsBalance => buckmeHostCall($id, 'savingsBalance');
