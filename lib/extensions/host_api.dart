@@ -3795,6 +3795,38 @@ class ExtensionHostApi {
     return true;
   }
 
+  /// Asks the user for one line of text in a host dialog. Returns the text
+  /// they typed, or an empty string when the dialog was dismissed.
+  Future<String> promptText(String title, String hint, String initial) async {
+    final context = appNavigatorKey.currentContext;
+    if (context == null) return '';
+    final controller = TextEditingController(text: initial);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title.isEmpty ? 'Enter a value' : title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: hint),
+          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(''),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(controller.text),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return (result ?? '').trim();
+  }
+
   /// Opens the full story viewer for one story group key ("me" or a friend's
   /// peer id), the same viewer the Feed opens.
   Future<bool> openStoryViewer(String groupKey) async {

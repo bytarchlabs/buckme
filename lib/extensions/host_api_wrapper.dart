@@ -250,6 +250,9 @@ List<Map<String, dynamic>> hostNearbyFriends() =>
     buckmeHostCall($id, 'nearbyFriends');
 Future<bool> hostNavigate(String route) =>
     buckmeHostCall($id, 'navigate', route);
+Future<String> hostPromptText(String title,
+        {String hint = '', String initial = ''}) =>
+    buckmeHostCall($id, 'promptText', title, hint, initial);
 Future<bool> hostOpenChat({String peerId = '', String groupId = ''}) =>
     buckmeHostCall($id, 'openChat', peerId, groupId);
 Future<bool> hostOpenStoryViewer(String groupKey) =>
