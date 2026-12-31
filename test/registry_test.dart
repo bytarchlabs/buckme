@@ -9,6 +9,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:buckme_savings/extensions/ast_bundle_codec.dart'
+    show kAstBundleSourceKey;
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/registry.dart';
 const _manifest = '''
@@ -114,6 +116,18 @@ void main() {
       await registry.addRepo('https://github.com/alice/extensions');
       expect(await registry.userRepos(), ['alice/extensions']);
     });
+    test('an https source is accepted and persisted', () async {
+      final registry = ExtensionRegistry.instance;
+      await registry.addRepo('https://example.com/extensions/manifest.json');
+      await registry.addRepo('https://example.com/extensions/index.json');
+      expect(await registry.userRepos(), [
+        'https://example.com/extensions/manifest.json',
+        'https://example.com/extensions/index.json',
+      ]);
+      await expectLater(
+          registry.addRepo('http://example.com/extensions/manifest.json'),
+          throwsArgumentError);
+    });
   });
   group('repo links', () {
     test('normalizeRepo accepts owner/name and GitHub links', () {
@@ -148,33 +162,55 @@ void main() {
       }
     });
     test('parseInstallLink handles buckme extension links', () {
+      ExtensionLink? parse(String s) => ExtensionRegistry.parseInstallLink(s);
+      expect(parse('buckme://extension?repo=alice/extensions')?.repo,
+          'alice/extensions');
+      expect(parse('buckme://extension?repo=alice/extensions')?.url, isNull);
       expect(
-          ExtensionRegistry.parseInstallLink(
-              'buckme://extension?repo=alice/extensions'),
-          (repo: 'alice/extensions', extensionId: null));
+          parse('buckme://extension?repo=https://github.com/alice/extensions')
+              ?.repo,
+          'alice/extensions');
+      final githubUrl = parse(
+          'buckme://extension?url=https://github.com/alice/extensions&id=com.example.weather');
+      expect(githubUrl?.repo, 'alice/extensions');
+      expect(githubUrl?.url, isNull);
+      expect(githubUrl?.extensionId, 'com.example.weather');
+      expect(parse('buckme://extension/alice/extensions')?.repo,
+          'alice/extensions');
+      expect(parse('https://github.com/alice/extensions')?.repo,
+          'alice/extensions');
+      expect(parse('buckme://post?id=1'), isNull);
+      expect(parse('buckme://extension'), isNull);
+      expect(parse(''), isNull);
+    });
+    test('parseInstallLink distinguishes https sources from repos', () {
+      ExtensionLink? parse(String s) => ExtensionRegistry.parseInstallLink(s);
+      // A full https URL in ?url= is a source, not a repo.
+      final manifest =
+          parse('buckme://extension?url=https://example.com/ext/manifest.json');
+      expect(manifest?.url, 'https://example.com/ext/manifest.json');
+      expect(manifest?.repo, isNull);
+      expect(manifest?.extensionId, isNull);
+      final withId = parse(
+          'buckme://extension?url=https://example.com/ext/manifest.json&id=com.example.weather');
+      expect(withId?.url, 'https://example.com/ext/manifest.json');
+      expect(withId?.extensionId, 'com.example.weather');
+      // A catalog URL is also a valid source.
       expect(
-          ExtensionRegistry.parseInstallLink(
-              'buckme://extension?repo=https://github.com/alice/extensions'),
-          (repo: 'alice/extensions', extensionId: null));
+          parse('https://example.com/extensions/index.json')?.url,
+          'https://example.com/extensions/index.json');
+      // A GitHub release asset manifest is a URL, not a repo link.
       expect(
-          ExtensionRegistry.parseInstallLink(
-              'buckme://extension?url=https://github.com/alice/extensions&id=com.example.weather'),
-          (repo: 'alice/extensions', extensionId: 'com.example.weather'));
-      expect(
-          ExtensionRegistry.parseInstallLink(
-              'buckme://extension/alice/extensions'),
-          (repo: 'alice/extensions', extensionId: null));
-      expect(
-          ExtensionRegistry.parseInstallLink(
-              'https://github.com/alice/extensions'),
-          (repo: 'alice/extensions', extensionId: null));
-      expect(ExtensionRegistry.parseInstallLink('buckme://post?id=1'), isNull);
-      expect(ExtensionRegistry.parseInstallLink('buckme://extension'), isNull);
-      expect(
-          ExtensionRegistry.parseInstallLink(
-              'https://gitlab.com/alice/extensions'),
+          parse('buckme://extension?url=https://github.com/alice/ext/releases/download/com.example.weather%401.0.0/manifest.json')
+              ?.url,
+          'https://github.com/alice/ext/releases/download/com.example.weather%401.0.0/manifest.json');
+      // Other hosts are fine when the URL is https.
+      expect(parse('https://gitlab.com/alice/extensions')?.url,
+          'https://gitlab.com/alice/extensions');
+      // Plain http sources are never accepted.
+      expect(parse('buckme://extension?url=http://example.com/manifest.json'),
           isNull);
-      expect(ExtensionRegistry.parseInstallLink(''), isNull);
+      expect(parse('http://example.com/manifest.json'), isNull);
     });
   });
   group('catalog', () {
@@ -260,6 +296,28 @@ void main() {
       expect(entries.length, 1);
       expect(entries.first.id, 'com.example.weather');
     });
+    test('an entry with only manifestUrl (no repo) is accepted', () {
+      final entry = ExtensionRegistry.parseCatalogEntry({
+        'id': 'com.example.selfhosted',
+        'name': 'Self hosted',
+        'version': '1.0.0',
+        'description': 'Hosted outside GitHub Releases.',
+        'manifestUrl': 'https://example.com/ext/manifest.json',
+      });
+      expect(entry, isNotNull);
+      expect(entry!.repo, isEmpty);
+      expect(entry.tag, isEmpty);
+      expect(entry.manifestUrl, 'https://example.com/ext/manifest.json');
+      // Manifests must be served over https.
+      expect(
+          ExtensionRegistry.parseCatalogEntry({
+            'id': 'com.example.selfhosted',
+            'name': 'Self hosted',
+            'version': '1.0.0',
+            'manifestUrl': 'http://example.com/ext/manifest.json',
+          }),
+          isNull);
+    });
     test('a failed fetch returns empty, not an error', () async {
       final client = StubClient({});
       final (entries, categories) =
@@ -284,6 +342,191 @@ void main() {
           await ExtensionRegistry.instance.fetchCatalog(client: client);
       expect(entries, hasLength(1));
       expect(entries.first.id, 'com.example.weather');
+    });
+  });
+
+  group('https sources', () {
+    setUp(() async {
+      await ExtensionRegistry.instance.debugResetRepos();
+    });
+
+    String astManifest({String bundleUrl = ''}) => jsonEncode({
+          ...jsonDecode(_manifest) as Map<String, dynamic>,
+          'runtime': 'ast',
+          if (bundleUrl.isNotEmpty) 'bundleUrl': bundleUrl,
+        });
+
+    test('a direct manifest URL lists its sibling bundle.ast', () async {
+      const manifestUrl = 'https://example.com/ext/manifest.json';
+      await ExtensionRegistry.instance.addRepo(manifestUrl);
+      final client = StubClient({
+        manifestUrl: astManifest(),
+        'https://example.com/ext/bundle.ast': [1, 2, 3],
+      });
+      final (listings, errors) =
+          await ExtensionRegistry.instance.fetchListings(client: client);
+      expect(errors, isEmpty);
+      expect(listings, hasLength(1));
+      final listing = listings.first;
+      expect(listing.manifest.id, 'com.example.weather');
+      expect(listing.repo, manifestUrl);
+      expect(listing.assetUrls[kAstBundleSourceKey],
+          'https://example.com/ext/bundle.ast');
+      final sources = await ExtensionRegistry.instance
+          .downloadBundle(listing, client: client);
+      expect(sources['manifest.json'], isNotEmpty);
+      expect(sources[kAstBundleSourceKey], base64Encode([1, 2, 3]));
+    });
+
+    test('a manifest bundleUrl overrides the sibling bundle', () async {
+      const manifestUrl = 'https://example.com/ext/manifest.json';
+      await ExtensionRegistry.instance.addRepo(manifestUrl);
+      final client = StubClient({
+        manifestUrl: astManifest(bundleUrl: 'https://cdn.example.com/w.ast'),
+        'https://cdn.example.com/w.ast': [9],
+      });
+      final (listings, _) =
+          await ExtensionRegistry.instance.fetchListings(client: client);
+      expect(listings, hasLength(1));
+      expect(listings.first.assetUrls[kAstBundleSourceKey],
+          'https://cdn.example.com/w.ast');
+    });
+
+    test('a relative bundleUrl resolves against the manifest URL', () async {
+      const manifestUrl = 'https://example.com/ext/manifest.json';
+      await ExtensionRegistry.instance.addRepo(manifestUrl);
+      final client = StubClient({
+        manifestUrl: astManifest(bundleUrl: 'files/weather.ast'),
+        'https://example.com/ext/files/weather.ast': [1],
+      });
+      final (listings, _) =
+          await ExtensionRegistry.instance.fetchListings(client: client);
+      expect(listings, hasLength(1));
+      expect(listings.first.assetUrls[kAstBundleSourceKey],
+          'https://example.com/ext/files/weather.ast');
+    });
+
+    test('a catalog entry with only manifestUrl is installable', () async {
+      const catalogUrl = 'https://example.com/catalog.json';
+      const manifestUrl = 'https://example.com/ext/manifest.json';
+      await ExtensionRegistry.instance.addRepo(catalogUrl);
+      final client = StubClient({
+        catalogUrl: jsonEncode({
+          'format': 1,
+          'categories': ['weather'],
+          'extensions': [
+            {
+              'id': 'com.example.weather',
+              'name': 'Weather',
+              'version': '1.0.0',
+              'manifestUrl': manifestUrl,
+            }
+          ],
+        }),
+        manifestUrl: astManifest(),
+        'https://example.com/ext/bundle.ast': [7],
+      });
+      final (listings, errors) =
+          await ExtensionRegistry.instance.fetchListings(client: client);
+      expect(errors, isEmpty);
+      expect(listings, hasLength(1));
+      expect(listings.first.manifest.id, 'com.example.weather');
+      expect(listings.first.repo, catalogUrl);
+      expect(listings.first.assetUrls[kAstBundleSourceKey],
+          'https://example.com/ext/bundle.ast');
+    });
+
+    test('the official catalog manifestUrl entries are listed directly',
+        () async {
+      final client = StubClient({
+        ExtensionRegistry.officialIndexUrl: jsonEncode({
+          'format': 1,
+          'categories': ['weather'],
+          'extensions': [
+            {
+              'id': 'com.example.weather',
+              'name': 'Weather',
+              'version': '1.0.0',
+              'manifestUrl': 'https://example.com/ext/manifest.json',
+            }
+          ],
+        }),
+        'https://example.com/ext/manifest.json': astManifest(),
+        'https://example.com/ext/bundle.ast': [5],
+      });
+      final (listings, errors) =
+          await ExtensionRegistry.instance.fetchListings(client: client);
+      expect(errors, isEmpty);
+      expect(listings, hasLength(1));
+      expect(listings.first.manifest.id, 'com.example.weather');
+      // Listed from the manifest URL, not from a GitHub release.
+      expect(listings.first.repo, 'https://example.com/ext/manifest.json');
+    });
+
+    test('a manifest whose version disagrees with the catalog is skipped',
+        () async {
+      const catalogUrl = 'https://example.com/catalog.json';
+      await ExtensionRegistry.instance.addRepo(catalogUrl);
+      final client = StubClient({
+        catalogUrl: jsonEncode({
+          'format': 1,
+          'categories': [],
+          'extensions': [
+            {
+              'id': 'com.example.weather',
+              'name': 'Weather',
+              'version': '2.0.0',
+              'manifestUrl': 'https://example.com/ext/manifest.json',
+            }
+          ],
+        }),
+        'https://example.com/ext/manifest.json': astManifest(),
+        'https://example.com/ext/bundle.ast': [1],
+      });
+      final (listings, _) =
+          await ExtensionRegistry.instance.fetchListings(client: client);
+      expect(listings, isEmpty);
+    });
+
+    test('listingFromUrl reads a manifest URL without adding a source',
+        () async {
+      const manifestUrl = 'https://example.com/ext/manifest.json';
+      final client = StubClient({
+        manifestUrl: astManifest(),
+        'https://example.com/ext/bundle.ast': [1, 2, 3],
+      });
+      final listing = await ExtensionRegistry.instance
+          .listingFromUrl(manifestUrl, client: client);
+      expect(listing, isNotNull);
+      expect(listing!.manifest.id, 'com.example.weather');
+      expect(listing.assetUrls[kAstBundleSourceKey],
+          'https://example.com/ext/bundle.ast');
+      expect(await ExtensionRegistry.instance.repos(),
+          isNot(contains(manifestUrl)));
+    });
+
+    test('listingFromUrl reads the first extension of a catalog', () async {
+      const catalogUrl = 'https://example.com/index.json';
+      const manifestUrl = 'https://example.com/ext/manifest.json';
+      final client = StubClient({
+        catalogUrl: jsonEncode({
+          'format': 1,
+          'extensions': [
+            {
+              'id': 'com.example.weather',
+              'name': 'Weather',
+              'version': '1.0.0',
+              'manifestUrl': manifestUrl,
+            }
+          ],
+        }),
+        manifestUrl: astManifest(),
+        'https://example.com/ext/bundle.ast': [1],
+      });
+      final listing = await ExtensionRegistry.instance
+          .listingFromUrl(catalogUrl, client: client);
+      expect(listing, isNotNull);
+      expect(listing!.manifest.id, 'com.example.weather');
     });
   });
 
@@ -425,6 +668,46 @@ void main() {
       expect(listings[0].manifest.id, 'com.example.aardvark');
       expect(listings[1].manifest.version, '2.0.0');
       expect(listings[2].manifest.version, '1.0.0');
+    });
+    test('releases across multiple pages are all fetched', () async {
+      // Page 1 is full (100 releases), so the next page must be requested.
+      final page1 = List<Map<String, dynamic>>.generate(
+          100,
+          (_) => release(
+                tag: 'com.example.weather@1.0.0',
+                assets: {'manifest.json': _manifest},
+              ));
+      final page2 = [
+        {
+          'tag_name': 'com.example.other@1.0.0',
+          'assets': [
+            {
+              'name': 'manifest.json',
+              'browser_download_url': 'https://example.com/other.json',
+            },
+          ],
+        }
+      ];
+      final client = StubClient({
+        'https://api.github.com/repos/alice/extensions/releases?per_page=100':
+            releasesJson(page1),
+        'https://api.github.com/repos/alice/extensions/releases?per_page=100&page=2':
+            releasesJson(page2),
+        'https://example.com/manifest.json': _manifest,
+        'https://example.com/other.json': jsonEncode({
+          ...jsonDecode(_manifest) as Map<String, dynamic>,
+          'id': 'com.example.other',
+          'name': 'Other',
+        }),
+      });
+      final (listings, errors) =
+          await ExtensionRegistry.instance.fetchListings(client: client);
+      expect(errors, isEmpty);
+      expect(listings.any((l) => l.manifest.id == 'com.example.other'), isTrue);
+      expect(
+          client.requested,
+          contains(
+              'https://api.github.com/repos/alice/extensions/releases?per_page=100&page=2'));
     });
     test('version comparison handles missing segments', () {
       expect(ExtensionRegistry.compareVersions('1.0.0', '1.0.0'), 0);

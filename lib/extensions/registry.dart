@@ -1,14 +1,20 @@
-// Marketplace registry: GitHub Releases.
+// Marketplace registry: GitHub Releases and self-hosted extensions.
 //
-// Extensions are published as GitHub Releases. A release is tagged
-// `<extension-id>@<version>` (e.g. `com.example.weather@1.0.0`) and carries
-// the bundle as release assets: `manifest.json` and the Dart source files
-// under their bundle paths (slashes replaced by `__` in the asset name,
-// since release asset names cannot contain `/`).
+// Extensions are published either as GitHub Releases or as plain https
+// files. A GitHub release is tagged `<extension-id>@<version>`
+// (e.g. `com.example.weather@1.0.0`) and carries the bundle as release
+// assets: `manifest.json` and the Dart source files under their bundle
+// paths (slashes replaced by `__` in the asset name, since release asset
+// names cannot contain `/`).
 //
-// The registry is just a list of repos (owner/name) the user has added;
-// nothing is hardcoded and no server of ours is involved. Listing and
-// downloading use the public GitHub REST API over https.
+// A self-hosted extension is any https URL: either a catalog JSON in the
+// same format as index.json, or a direct `manifest.json` URL whose AST
+// bundle is the sibling `bundle.ast` (or the manifest's `bundleUrl`).
+//
+// The registry is just a list of sources the user has added: GitHub repos
+// (owner/name) and https URLs; nothing is hardcoded and no server of ours
+// is involved. Listing and downloading use the public GitHub REST API and
+// the source URLs over https.
 
 import 'dart:convert';
 
@@ -39,6 +45,57 @@ class RegistryListing {
 
   /// Asset name -> download URL.
   final Map<String, String> assetUrls;
+}
+
+/// A parsed extension install link: a GitHub repo reference or an https URL
+/// of a catalog JSON / direct manifest, plus an optional extension id.
+class ExtensionLink {
+  const ExtensionLink({this.repo, this.url, this.extensionId});
+
+  /// GitHub `owner/name` when the extension is published as GitHub Releases.
+  final String? repo;
+
+  /// Absolute https URL of a catalog JSON or a direct manifest.json.
+  final String? url;
+
+  /// Selects one extension when the source publishes several.
+  final String? extensionId;
+
+  bool get isUrl => url != null;
+
+  /// The value to store in the registry: the repo name or the https URL.
+  String get source => repo ?? url!;
+}
+
+/// Returns [value] as a normalized https URL with a host and a path, or
+/// null when it is not one. Fragments are dropped; userinfo is rejected so a
+/// link cannot disguise its host.
+String? _normalizeHttpsUrl(String value) {
+  final uri = Uri.tryParse(value.trim());
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
+  if (uri.userInfo.isNotEmpty) return null;
+  if (uri.path.isEmpty || uri.path == '/') return null;
+  return uri.replace(fragment: '').toString();
+}
+
+/// True when [uri] points at a GitHub repository rather than a file inside
+/// one (a release asset manifest, raw file, etc.).
+bool _isGithubRepoLink(Uri uri) {
+  if (uri.host != 'github.com' && uri.host != 'www.github.com') return false;
+  final path = uri.path;
+  if (path.endsWith('.json')) return false;
+  if (path.contains('/releases/download/')) return false;
+  if (path.startsWith('/raw/')) return false;
+  return true;
+}
+
+Uri? _tryHttpUri(String value) {
+  if (!value.contains('://')) return null;
+  final uri = Uri.tryParse(value);
+  if (uri == null) return null;
+  if (uri.scheme != 'http' && uri.scheme != 'https') return null;
+  if (uri.host.isEmpty) return null;
+  return uri;
 }
 
 /// GitHub Releases-backed extension registry.
@@ -92,10 +149,10 @@ class ExtensionRegistry {
     }
     if (value.startsWith('buckme://')) {
       final parsed = parseInstallLink(value);
-      if (parsed == null) {
+      if (parsed == null || parsed.repo == null) {
         throw ArgumentError('That is not a valid extension link');
       }
-      return parsed.repo;
+      return parsed.repo!;
     }
     if (value.contains('://') ||
         value.startsWith('github.com/') ||
@@ -132,42 +189,116 @@ class ExtensionRegistry {
     return value;
   }
 
-  /// Parses an install link into the repo and an optional extension id.
+  /// Normalizes any registry source: a GitHub repo reference or an https URL
+  /// of a catalog JSON / direct manifest.
+  static String normalizeSource(String input) {
+    final value = input.trim();
+    if (value.isEmpty) {
+      throw ArgumentError(
+        'Use owner/name, a GitHub link, or an https URL',
+      );
+    }
+    if (value.startsWith('buckme://')) {
+      final link = parseInstallLink(value);
+      if (link == null) {
+        throw ArgumentError('That is not a valid extension link');
+      }
+      return link.source;
+    }
+    final uri = _tryHttpUri(value);
+    if (uri != null && !_isGithubRepoLink(uri)) {
+      final url = _normalizeHttpsUrl(value);
+      if (url == null) {
+        throw ArgumentError(
+          'Use an https URL (or a GitHub owner/name link), '
+          'e.g. https://example.com/extensions/manifest.json',
+        );
+      }
+      return url;
+    }
+    return normalizeRepo(value);
+  }
+
+  /// Parses an install link into a GitHub repo reference or an https source
+  /// URL, and an optional extension id.
   ///
   /// Accepts:
   /// - `buckme://extension?repo=owner/name`
   /// - `buckme://extension?url=https://github.com/owner/name`
+  /// - `buckme://extension?url=https://example.com/extensions/manifest.json`
   /// - `buckme://extension/owner/name`
   /// - `https://github.com/owner/name` (or `owner/name`)
+  /// - `https://example.com/extensions/index.json` (or a manifest URL)
   ///
-  /// An optional `id` query parameter selects one extension when the repo
+  /// `url=` names a full https source (a catalog JSON or a manifest); a
+  /// GitHub repo link in either parameter still resolves to the repo.
+  /// An optional `id` query parameter selects one extension when the source
   /// publishes several. Returns null when the link is not valid.
-  static ({String repo, String? extensionId})? parseInstallLink(String input) {
+  static ExtensionLink? parseInstallLink(String input) {
     final value = input.trim();
     if (value.isEmpty) return null;
     if (value.startsWith('buckme://')) {
       final uri = Uri.tryParse(value);
       if (uri == null || uri.host != 'extension') return null;
       final id = (uri.queryParameters['id'] ?? '').trim();
-      var rawRepo =
-          (uri.queryParameters['repo'] ?? uri.queryParameters['url'] ?? '')
-              .trim();
-      if (rawRepo.isEmpty) {
-        final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-        if (segments.length >= 2) rawRepo = '${segments[0]}/${segments[1]}';
+      final extensionId = id.isEmpty ? null : id;
+      final rawRepo = (uri.queryParameters['repo'] ?? '').trim();
+      if (rawRepo.isNotEmpty) {
+        try {
+          return ExtensionLink(
+            repo: normalizeRepo(rawRepo),
+            extensionId: extensionId,
+          );
+        } catch (_) {
+          return null;
+        }
       }
-      if (rawRepo.isEmpty) return null;
-      try {
-        return (
-          repo: normalizeRepo(rawRepo),
-          extensionId: id.isEmpty ? null : id,
-        );
-      } catch (_) {
-        return null;
+      final rawUrl = (uri.queryParameters['url'] ?? '').trim();
+      if (rawUrl.isNotEmpty) {
+        return _linkFromSource(rawUrl, extensionId);
       }
+      final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      if (segments.length >= 2) {
+        try {
+          return ExtensionLink(
+            repo: normalizeRepo('${segments[0]}/${segments[1]}'),
+            extensionId: extensionId,
+          );
+        } catch (_) {
+          return null;
+        }
+      }
+      return null;
+    }
+    return _linkFromSource(value, null);
+  }
+
+  /// Resolves [raw] to a repo reference (owner/name or GitHub link) when it
+  /// is one, otherwise to an https source URL.
+  static ExtensionLink? _linkFromSource(String raw, String? extensionId) {
+    final value = raw.trim();
+    if (value.isEmpty) return null;
+    final uri = _tryHttpUri(value);
+    if (uri != null) {
+      if (_isGithubRepoLink(uri)) {
+        try {
+          return ExtensionLink(
+            repo: normalizeRepo(value),
+            extensionId: extensionId,
+          );
+        } catch (_) {
+          return null;
+        }
+      }
+      final url = _normalizeHttpsUrl(value);
+      if (url == null) return null;
+      return ExtensionLink(url: url, extensionId: extensionId);
     }
     try {
-      return (repo: normalizeRepo(value), extensionId: null);
+      return ExtensionLink(
+        repo: normalizeRepo(value),
+        extensionId: extensionId,
+      );
     } catch (_) {
       return null;
     }
@@ -225,7 +356,7 @@ class ExtensionRegistry {
       (await repos()).where((r) => r != officialRegistryRepo).toList();
 
   Future<void> addRepo(String ownerName) async {
-    final clean = normalizeRepo(ownerName);
+    final clean = normalizeSource(ownerName);
     await repos();
     if (_repos.contains(clean)) return;
     _repos = [..._repos, clean];
@@ -293,9 +424,9 @@ class ExtensionRegistry {
     }
   }
 
-  /// Fetches every extension listing across all configured repos.
-  /// Per-repo failures are collected and returned so one bad repo does not
-  /// hide the others.
+  /// Fetches every extension listing across all configured sources.
+  /// Per-source failures are collected and returned so one bad source does
+  /// not hide the others.
   Future<(List<RegistryListing>, List<String> errors)> fetchListings({
     http.Client? client,
   }) async {
@@ -303,13 +434,39 @@ class ExtensionRegistry {
     final owned = client == null && debugClient == null;
     final out = <RegistryListing>[];
     final errors = <String>[];
+    final listedIds = <String>{};
     try {
-      for (final repo in await repos()) {
+      for (final source in await repos()) {
         try {
-          out.addAll(await _listRepo(repo, c));
+          final listings = source.startsWith('https://')
+              ? await _listUrlSource(source, c)
+              : await _listRepo(source, c);
+          out.addAll(listings);
+          listedIds.addAll(listings.map((l) => l.manifest.id));
         } catch (e) {
-          errors.add('$repo: could not load releases');
+          errors.add('$source: could not load extensions');
         }
+      }
+      // The curated catalog can also carry standalone `manifestUrl` entries
+      // (self-hosted or GitHub release assets) that are installable even when
+      // no release repo is configured for them.
+      final (catalog, _) = await fetchCatalog(client: c);
+      for (final entry in catalog) {
+        if (listedIds.contains(entry.id)) continue;
+        final listing = await _listingFromManifestUrl(
+          entry.manifestUrl,
+          c,
+          source: entry.manifestUrl,
+        );
+        if (listing == null) continue;
+        // The catalog must name the same extension and version as the
+        // manifest it points at.
+        if (listing.manifest.id != entry.id ||
+            listing.manifest.version != entry.version) {
+          continue;
+        }
+        out.add(listing);
+        listedIds.add(entry.id);
       }
     } finally {
       if (owned) c.close();
@@ -323,55 +480,188 @@ class ExtensionRegistry {
     return (out, errors);
   }
 
+  /// All releases of one GitHub repo, across every page of the REST API (the
+  /// API caps a page at 100; newer releases used to be hidden beyond it).
   Future<List<RegistryListing>> _listRepo(String repo, http.Client c) async {
-    final res = await c
-        .get(
-          Uri.parse('https://api.github.com/repos/$repo/releases?per_page=100'),
-          headers: const {'Accept': 'application/vnd.github+json'},
-        )
-        .timeout(const Duration(seconds: 15));
-    if (res.statusCode != 200) {
-      throw Exception('HTTP ${res.statusCode}');
-    }
-    final decoded = jsonDecode(_stripBom(res.body));
-    if (decoded is! List) return const [];
+    const perPage = 100;
+    // A runaway pagination guard (100 pages = 10,000 releases).
+    const maxPages = 100;
     final out = <RegistryListing>[];
-    for (final raw in decoded) {
-      if (raw is! Map) continue;
-      final tag = raw['tag_name']?.toString() ?? '';
-      final assetsRaw = raw['assets'];
-      if (tag.isEmpty || assetsRaw is! List) continue;
-      final assets = <String, String>{};
-      for (final a in assetsRaw) {
-        if (a is! Map) continue;
-        final name = a['name']?.toString() ?? '';
-        final url = a['browser_download_url']?.toString() ?? '';
-        if (name.isNotEmpty && url.isNotEmpty) assets[name] = url;
+    for (var page = 1; page <= maxPages; page++) {
+      // Page 1 keeps the bare query so existing stubs/URLs are unchanged.
+      final query = page == 1
+          ? 'per_page=$perPage'
+          : 'per_page=$perPage&page=$page';
+      final res = await c
+          .get(
+            Uri.parse(
+              'https://api.github.com/repos/$repo/releases?$query',
+            ),
+            headers: const {'Accept': 'application/vnd.github+json'},
+          )
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) {
+        throw Exception('HTTP ${res.statusCode}');
       }
-      final manifestUrl = assets['manifest.json'];
-      if (manifestUrl == null) continue;
-      // A release with no manifest.json is not an extension release.
-      String manifestRaw;
-      try {
-        manifestRaw = await _getText(c, manifestUrl);
-      } catch (_) {
-        continue;
+      final decoded = jsonDecode(_stripBom(res.body));
+      if (decoded is! List) break;
+      if (decoded.isEmpty) break;
+      for (final raw in decoded) {
+        if (raw is! Map) continue;
+        final tag = raw['tag_name']?.toString() ?? '';
+        final assetsRaw = raw['assets'];
+        if (tag.isEmpty || assetsRaw is! List) continue;
+        final assets = <String, String>{};
+        for (final a in assetsRaw) {
+          if (a is! Map) continue;
+          final name = a['name']?.toString() ?? '';
+          final url = a['browser_download_url']?.toString() ?? '';
+          if (name.isNotEmpty && url.isNotEmpty) assets[name] = url;
+        }
+        final manifestUrl = assets['manifest.json'];
+        if (manifestUrl == null) continue;
+        // A release with no manifest.json is not an extension release.
+        String manifestRaw;
+        try {
+          manifestRaw = await _getText(c, manifestUrl);
+        } catch (_) {
+          continue;
+        }
+        final (manifest, error) = ExtensionManifest.parse(manifestRaw);
+        if (manifest == null) continue;
+        // The tag must name this extension and version, so a release cannot
+        // advertise a different id than the one users browse.
+        if (tag != '${manifest.id}@${manifest.version}') continue;
+        out.add(
+          RegistryListing(
+            manifest: manifest,
+            repo: repo,
+            tag: tag,
+            assetUrls: assets,
+          ),
+        );
       }
-      final (manifest, error) = ExtensionManifest.parse(manifestRaw);
-      if (manifest == null) continue;
-      // The tag must name this extension and version, so a release cannot
-      // advertise a different id than the one users browse.
-      if (tag != '${manifest.id}@${manifest.version}') continue;
-      out.add(
-        RegistryListing(
-          manifest: manifest,
-          repo: repo,
-          tag: tag,
-          assetUrls: assets,
-        ),
-      );
+      if (decoded.length < perPage) break;
     }
     return out;
+  }
+
+  /// Reads a self-hosted source: either a catalog JSON (index.json format) or
+  /// a direct manifest.json. [sourceUrl] is what the user added, and becomes
+  /// the listing's repo key so a deep link naming it finds the listing.
+  Future<List<RegistryListing>> _listUrlSource(
+    String sourceUrl,
+    http.Client c,
+  ) async {
+    String raw;
+    try {
+      raw = await _getText(c, sourceUrl);
+    } catch (_) {
+      return const [];
+    }
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(_stripBom(raw));
+    } catch (_) {
+      return const [];
+    }
+    if (decoded is! Map<String, dynamic>) return const [];
+    final extensions = decoded['extensions'];
+    if (extensions is List) {
+      final out = <RegistryListing>[];
+      for (final rawEntry in extensions) {
+        if (rawEntry is! Map<String, dynamic>) continue;
+        final entry = CatalogEntry.parse(rawEntry);
+        if (entry == null) continue;
+        final listing = await _listingFromManifestUrl(
+          entry.manifestUrl,
+          c,
+          source: sourceUrl,
+        );
+        if (listing == null) continue;
+        if (listing.manifest.id != entry.id ||
+            listing.manifest.version != entry.version) {
+          continue;
+        }
+        out.add(listing);
+      }
+      return out;
+    }
+    final listing = _listingFromManifestText(
+      raw,
+      sourceUrl,
+      source: sourceUrl,
+    );
+    return listing == null ? const [] : [listing];
+  }
+
+  /// Fetches the listing a direct https link points at: a manifest.json or a
+  /// catalog (its first extension). Nothing is added as a source and nothing
+  /// is installed here. Used when the user sideloads an extension from its
+  /// URL.
+  Future<RegistryListing?> listingFromUrl(
+    String url, {
+    http.Client? client,
+  }) async {
+    final normalized = _normalizeHttpsUrl(url);
+    if (normalized == null) return null;
+    final c = client ?? debugClient ?? http.Client();
+    final owned = client == null && debugClient == null;
+    try {
+      final listings = await _listUrlSource(normalized, c);
+      return listings.isEmpty ? null : listings.first;
+    } finally {
+      if (owned) c.close();
+    }
+  }
+
+  /// Fetches a manifest by URL and turns it into a listing. Only AST bundles
+  /// can be hosted at a single URL; the bundle is `bundleUrl` resolved
+  /// against the manifest URL, or the sibling `bundle.ast` by default.
+  Future<RegistryListing?> _listingFromManifestUrl(
+    String manifestUrl,
+    http.Client c, {
+    String? source,
+  }) async {
+    final normalized = _normalizeHttpsUrl(manifestUrl);
+    if (normalized == null) return null;
+    String raw;
+    try {
+      raw = await _getText(c, normalized);
+    } catch (_) {
+      return null;
+    }
+    return _listingFromManifestText(
+      raw,
+      normalized,
+      source: source ?? normalized,
+    );
+  }
+
+  RegistryListing? _listingFromManifestText(
+    String raw,
+    String manifestUrl, {
+    required String source,
+  }) {
+    final normalized = _normalizeHttpsUrl(manifestUrl);
+    if (normalized == null) return null;
+    final (manifest, error) = ExtensionManifest.parse(raw);
+    if (manifest == null || !manifest.isAst) return null;
+    final manifestUri = Uri.parse(normalized);
+    final bundleUri = manifest.bundleUrl.isNotEmpty
+        ? manifestUri.resolve(manifest.bundleUrl)
+        : manifestUri.resolve('bundle.ast');
+    // Downloads are https only, even when a manifest names a bundle.
+    if (bundleUri.scheme != 'https' || bundleUri.host.isEmpty) return null;
+    return RegistryListing(
+      manifest: manifest,
+      repo: source,
+      tag: '${manifest.id}@${manifest.version}',
+      assetUrls: {
+        'manifest.json': normalized,
+        kAstBundleSourceKey: bundleUri.toString(),
+      },
+    );
   }
 
   /// Downloads every bundle asset for [listing] and returns the sources
@@ -443,7 +733,10 @@ class ExtensionRegistry {
       text.startsWith('\uFEFF') ? text.substring(1) : text;
 }
 
-/// One entry from the curated catalog index (extension-registry repo).
+/// One entry from a catalog index (the extension-registry `index.json`
+/// format). An entry only needs `id`, `name`, `version` and `manifestUrl`;
+/// `repo` and `tag` are optional so extensions hosted outside GitHub
+/// Releases install straight from their manifest URL.
 class CatalogEntry {
   const CatalogEntry({
     required this.id,
@@ -489,11 +782,11 @@ class CatalogEntry {
     if (id.isEmpty ||
         name.isEmpty ||
         version.isEmpty ||
-        repo.isEmpty ||
-        tag.isEmpty ||
         manifestUrl.isEmpty) {
       return null;
     }
+    // Catalog manifests must be served over https.
+    if (_normalizeHttpsUrl(manifestUrl) == null) return null;
     return CatalogEntry(
       id: id,
       name: name,

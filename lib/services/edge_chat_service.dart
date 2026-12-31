@@ -744,7 +744,12 @@ class EdgeChatService {
   /// Streams one isolated reply (used for tips and other side tasks): it runs
   /// on a temporary session over the loaded engine, so the main chat
   /// conversation is not touched.
-  Stream<String> oneShot(String prompt, {required String system}) async* {
+  Stream<String> oneShot(
+    String prompt, {
+    required String system,
+    int maxTokens = 256,
+    double temperature = 0.8,
+  }) async* {
     await ensureLoaded();
     final m = selectedModel;
     if (m == null) throw StateError('No chat model selected');
@@ -763,7 +768,10 @@ class EdgeChatService {
         try {
           await for (final chunk in session.create(
             [llama.LlamaTextContent(prompt)],
-            params: const llama.GenerationParams(maxTokens: 256),
+            params: llama.GenerationParams(
+              maxTokens: maxTokens,
+              temp: temperature,
+            ),
             enableThinking: false,
           )) {
             if (chunk.choices.isEmpty) continue;

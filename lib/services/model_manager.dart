@@ -395,6 +395,28 @@ class ModelManager {
     return _decodeEnvelope(raw);
   }
 
+  /// Runs a Cactus text model and returns the engine's output exactly as it
+  /// came out — no JSON envelope decoding and no added system prompt. This is
+  /// the raw surface extensions call (hostAiComplete): [systemPrompt] and
+  /// [toolsJson] are passed through verbatim, so an empty prompt means none.
+  Future<String?> completeRaw({
+    CactusModel model = CactusModel.needle3,
+    String systemPrompt = '',
+    String toolsJson = '',
+    required String input,
+    int maxNewTokens = 256,
+  }) async {
+    final ok = await ensureModel(model);
+    if (!ok) return null;
+    return _infer(
+      model,
+      systemPrompt: systemPrompt,
+      toolsJson: toolsJson,
+      input: input,
+      maxNewTokens: maxNewTokens,
+    );
+  }
+
   /// Declares a single tool named [name] with [properties]/[required] so a
   /// tool-calling model (Needle 3) can return structured values or a reply.
   static String singleToolJson({

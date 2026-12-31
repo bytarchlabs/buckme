@@ -142,6 +142,7 @@ class ExtensionManifest {
     this.contributions = const ExtensionContributions(),
     this.access,
     this.runtime = 'source',
+    this.bundleUrl = '',
   });
 
   /// Reverse-domain id, e.g. `com.example.weather`. Unique per install.
@@ -180,6 +181,12 @@ class ExtensionManifest {
   /// runtime; the release carries `bundle.ast` instead of Dart files).
   final String runtime;
 
+  /// Where the AST bundle lives when the extension is hosted outside GitHub
+  /// Releases. Either a relative path resolved against the manifest's URL
+  /// (e.g. `bundle.ast` or `files/bundle.ast`) or an absolute https URL.
+  /// Empty means the bundle sits next to the manifest as `bundle.ast`.
+  final String bundleUrl;
+
   bool get isAst => runtime == 'ast';
 
   Map<String, dynamic> toJson() => {
@@ -195,6 +202,7 @@ class ExtensionManifest {
     if (!contributions.isEmpty) 'contributes': contributions.toJson(),
     if (access != null) 'access': access!.toJson(),
     if (runtime != 'source') 'runtime': runtime,
+    if (bundleUrl.isNotEmpty) 'bundleUrl': bundleUrl,
   };
 
   /// Parses and validates. Returns the first problem found, or null when
@@ -282,6 +290,29 @@ class ExtensionManifest {
       return (null, 'runtime must be "source" or "ast"');
     }
 
+    // The optional bundle location for self-hosted extensions: a relative
+    // path inside the manifest's directory, or an absolute https URL.
+    final bundleUrl = field('bundleUrl');
+    if (bundleUrl.isNotEmpty) {
+      final uri = Uri.tryParse(bundleUrl);
+      final absolute = uri != null && uri.hasScheme;
+      if (absolute) {
+        if (uri.scheme != 'https' || uri.host.isEmpty) {
+          return (
+            null,
+            'bundleUrl must be an https link or a relative path '
+                '(got "$bundleUrl")',
+          );
+        }
+      } else if (bundleUrl.startsWith('/') || bundleUrl.contains('..')) {
+        return (
+          null,
+          'bundleUrl must be an https link or a relative path '
+              '(got "$bundleUrl")',
+        );
+      }
+    }
+
     return (
       ExtensionManifest(
         id: id,
@@ -296,6 +327,7 @@ class ExtensionManifest {
         contributions: contributions,
         access: access,
         runtime: runtime,
+        bundleUrl: bundleUrl,
       ),
       null,
     );

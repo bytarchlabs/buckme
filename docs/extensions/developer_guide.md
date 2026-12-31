@@ -63,7 +63,12 @@ against the importing file's folder (`lib/main.dart` + `ext_api.dart` ->
 | `hostRecentTransactions({limit})` | `transactions` | The newest transactions (max 100) |
 | `hostLog(message)` | â€” | Writes to the extension's own log |
 | `hostJsonEncode(value)` / `hostJsonDecode(source)` | â€” | JSON helpers |
-| `hostAiChat(prompt)` | `ai` | One-shot prompt through the user's local chat model |
+| `hostAiChat(prompt)` | `ai` | One-shot prompt through the user's local chat model (BuckMe's own system prompt) |
+| `hostAiChatRaw(prompt, {system, maxTokens, temperature})` | `ai` | Raw one-shot on the selected local chat model: `system` is sent verbatim (empty = none), no tools, isolated from the AI Chat session |
+| `hostAiModels()` | `ai` | The on-device Cactus models (`needle3`, `mirage`, `whistle`) with `ready` / `state` |
+| `hostAiComplete(prompt, {system, toolsJson, maxTokens})` | `ai` | Raw Cactus Needle 3 completion — no BuckMe prompt, engine output returned as-is |
+| `hostAiDescribeImage(imageBase64)` | `ai` | Raw Cactus Mirage run over a base64 PNG/JPEG |
+| `hostAiTranscribe(wavBase64, {language})` | `ai` | Raw Cactus Whistle transcription of a 16 kHz mono WAV |
 | `hostCommunityPosts()` / `hostCommunityEvents()` | `social` | The community board (posts and events) |
 | `hostPostCommunityPost(text, {announcement})` | `social` | Posts on the community board (broadcast to friends) |
 | `hostPostCommunityEvent({title, startAt, place, note})` | `social` | Posts a community event |
@@ -79,6 +84,16 @@ against the importing file's folder (`lib/main.dart` + `ext_api.dart` ->
 | `hostNearbyFriends()` | `location` | Friends seen nearby in the last 30s |
 | `hostLocationSnapshot()` | `location` | The last known position (`{lat, lng}` or null) |
 | `hostDistanceMeters({fromLat, fromLng, toLat, toLng})` | `location` | Great-circle distance in metres |
+| `hostMapView(lat, lng, {zoom, markers, showUser})` | `location` | The app's own map widget (OSM tiles + offline cache); `markers` is a list of `{lat, lng, label?, color?}`, `showUser` draws the live location blip |
+| `hostOpenInMaps(lat, lng, {label})` | `navigation` | Hands a point to the phone's maps app |
+| `hostClipboardGet()` / `hostClipboardSet(text)` | â€” | Read/write the system clipboard as plain text |
+| `hostVibrate(durationMs)` | â€” | Short vibration burst (50–2000 ms); returns false with no vibrator |
+| `hostShareText(text, {subject})` | â€” | Opens the system share sheet with plain text |
+| `hostBatteryState()` | â€” | Battery level and charging/full/discharging flags |
+| `hostConnectivity()` | â€” | Active network kinds (`wifi`, `mobile`, ...) |
+| `hostAppInfo()` | â€” | App name, package name, version and build number |
+| `hostOpenExternalUrl(url)` | `navigation` | Opens an https link in the browser |
+| `hostInstallExtension(source)` | `network` | Offers to install another extension from an https manifest/catalog URL, a repo link or a `buckme://extension` link — the user confirms the permissions in the marketplace |
 | `hostErrands()` / `hostPostErrand({title, place, reward, note, lat, lng})` | `social` | The errand ping list and posting |
 | `hostAcceptErrand(id)` / `hostCompleteErrand(id)` / `hostReopenErrand(id)` | `social` | Takes, finishes and releases pings |
 | `hostRemoveErrand(id)` | `social` | Removes your ping, hides someone else's |

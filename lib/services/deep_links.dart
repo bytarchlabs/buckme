@@ -60,7 +60,8 @@ bool openBuckmeLink(
       return true;
     case 'extension':
       // buckme://extension?repo=owner/name[&id=com.example.weather]
-      // (also accepts ?url=https://github.com/owner/name or /owner/name).
+      // or buckme://extension?url=https://example.com/extensions/manifest.json
+      // (also accepts a GitHub link in ?url= or /owner/name).
       final parsed = ExtensionRegistry.parseInstallLink(link);
       if (parsed == null) {
         onUnavailable?.call('That extension link is not valid');
@@ -68,7 +69,7 @@ bool openBuckmeLink(
       }
       navigator.pushNamed('/marketplace',
           arguments: MarketplaceRequest(
-            repo: parsed.repo,
+            repo: parsed.source,
             extensionId: parsed.extensionId,
           ));
       return true;

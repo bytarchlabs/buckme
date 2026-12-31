@@ -64,6 +64,16 @@ Map<String, String> _hostStringMapArg(Object? raw) {
   };
 }
 
+List<Map<String, dynamic>> _hostMarkerListArg(Object? raw) {
+  if (raw is! List) return const <Map<String, dynamic>>[];
+  final out = <Map<String, dynamic>>[];
+  for (final item in raw) {
+    final map = _hostMapArg(item);
+    if (map != null) out.add(map);
+  }
+  return out;
+}
+
 String _optStringArg(List<Object?> positional, int index, String fallback) =>
     positional.length > index && positional[index] is String
     ? positional[index] as String
@@ -849,6 +859,43 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
       return api.aiChat(
         D4.getRequiredArg<String>(positional, 2, 'prompt', 'hostAiChat'),
       );
+    case 'aiChatRaw':
+      return api.aiChatRaw(
+        D4.getRequiredArg<String>(positional, 2, 'prompt', 'hostAiChatRaw'),
+        system: _optStringArg(positional, 3, ''),
+        maxTokens: _optIntArg(positional, 4, 512),
+        temperature: positional.length > 5 && positional[5] is num
+            ? (positional[5] as num).toDouble()
+            : 0.8,
+      );
+    case 'aiModels':
+      return api.aiModels();
+    case 'aiComplete':
+      return api.aiComplete(
+        D4.getRequiredArg<String>(positional, 2, 'prompt', 'hostAiComplete'),
+        system: _optStringArg(positional, 3, ''),
+        toolsJson: _optStringArg(positional, 4, ''),
+        maxTokens: _optIntArg(positional, 5, 256),
+      );
+    case 'aiDescribeImage':
+      return api.aiDescribeImage(
+        D4.getRequiredArg<String>(
+          positional,
+          2,
+          'imageBase64',
+          'hostAiDescribeImage',
+        ),
+      );
+    case 'aiTranscribe':
+      return api.aiTranscribe(
+        D4.getRequiredArg<String>(
+          positional,
+          2,
+          'wavBase64',
+          'hostAiTranscribe',
+        ),
+        language: _optStringArg(positional, 3, 'en'),
+      );
     case 'communityPosts':
       return api.communityPosts();
     case 'communityEvents':
@@ -1185,6 +1232,71 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
       );
     case 'locationSnapshot':
       return api.locationSnapshot();
+    case 'mapView':
+      return api.mapView(
+        lat: (D4.getRequiredArg<Object>(
+          positional,
+          2,
+          'lat',
+          'hostMapView',
+        ) as num).toDouble(),
+        lng: (D4.getRequiredArg<Object>(
+          positional,
+          3,
+          'lng',
+          'hostMapView',
+        ) as num).toDouble(),
+        zoom: positional.length > 4 && positional[4] is num
+            ? (positional[4] as num).toDouble()
+            : 13.0,
+        markers: _hostMarkerListArg(
+          positional.length > 5 ? positional[5] : null,
+        ),
+        showUser: _optBoolArg(positional, 6, true),
+      );
+    case 'openInMaps':
+      return api.openInMaps(
+        lat: (D4.getRequiredArg<Object>(
+          positional,
+          2,
+          'lat',
+          'hostOpenInMaps',
+        ) as num).toDouble(),
+        lng: (D4.getRequiredArg<Object>(
+          positional,
+          3,
+          'lng',
+          'hostOpenInMaps',
+        ) as num).toDouble(),
+        label: _optStringArg(positional, 4, ''),
+      );
+    case 'clipboardGet':
+      return api.clipboardGet();
+    case 'clipboardSet':
+      return () async {
+        await api.clipboardSet(_optStringArg(positional, 2, ''));
+        return null;
+      }();
+    case 'vibrate':
+      return api.vibrate(_optIntArg(positional, 2, 200));
+    case 'shareText':
+      return () async {
+        await api.shareText(
+          _optStringArg(positional, 2, ''),
+          subject: _optStringArg(positional, 3, ''),
+        );
+        return null;
+      }();
+    case 'batteryState':
+      return api.batteryState();
+    case 'connectivity':
+      return api.connectivity();
+    case 'appInfo':
+      return api.appInfo();
+    case 'openExternalUrl':
+      return api.openExternalUrl(_optStringArg(positional, 2, ''));
+    case 'installExtension':
+      return api.installExtension(_optStringArg(positional, 2, ''));
     case 'distanceMeters':
       return api.distanceMeters(
         fromLat: (D4.getRequiredArg<Object>(

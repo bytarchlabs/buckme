@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
@@ -10,22 +11,35 @@ import 'package:buckme_savings/screens/extension_detail_screen.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/widgets/app_toast.dart';
 
-/// A request to open the marketplace on a repo, from a deep link or a
-/// pasted GitHub link. When the repo publishes a single matching extension,
+/// The public extension store (a static GitHub Pages site) the marketplace
+/// shows in a WebView. Its "Open in BuckMe" buttons are `buckme://extension`
+/// links that are intercepted and handled in-app.
+const String kMarketplaceWebUrl =
+    'https://bytarchlabs.github.io/extension-registry/';
+
+/// A request to open the marketplace on a source, from a deep link or a
+/// pasted link: a GitHub `owner/name` repo or an https URL (catalog JSON or
+/// direct manifest). When the source publishes a single matching extension,
 /// the marketplace offers to install it.
 class MarketplaceRequest {
   const MarketplaceRequest({required this.repo, this.extensionId});
 
+  /// GitHub `owner/name`, or an https source URL.
   final String repo;
   final String? extensionId;
 }
 
-/// The extension marketplace: browse releases from the configured GitHub
-/// repos, install or update an extension straight from a release.
+/// The extension marketplace: the web store in a WebView by default, with
+/// the native listing (GitHub repos + https sources, install/update) as the
+/// fallback and for handling install links.
 class MarketplaceScreen extends StatefulWidget {
-  const MarketplaceScreen({super.key, this.request});
+  const MarketplaceScreen({super.key, this.request, this.webStore = true});
 
   final MarketplaceRequest? request;
+
+  /// False shows the native listing straight away (used by tests and as the
+  /// fallback view).
+  final bool webStore;
 
   @override
   State<MarketplaceScreen> createState() => _MarketplaceScreenState();
@@ -42,10 +56,88 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   bool _installing = false;
   String _query = '';
 
+  WebViewController? _webController;
+  bool _webLoading = true;
+  int _webProgress = 0;
+  String? _webError;
+  bool _nativeView = false;
+
   @override
   void initState() {
     super.initState();
+    if (widget.webStore) _initWebStore();
     _bootstrap();
+  }
+
+  void _initWebStore() {
+    final controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setBackgroundColor(AppTheme.bg)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onPageStarted: (_) {
+            if (!mounted) return;
+            setState(() {
+              _webLoading = true;
+              _webError = null;
+            });
+          },
+          onProgress: (progress) {
+            if (mounted) setState(() => _webProgress = progress);
+          },
+          onPageFinished: (_) {
+            if (!mounted) return;
+            setState(() {
+              _webLoading = false;
+              _webError = null;
+            });
+          },
+          onWebResourceError: (error) {
+            // Only a failed main frame is a failed store; a missing image
+            // must not replace the page with the error card.
+            if (error.isForMainFrame == false) return;
+            if (!mounted) return;
+            setState(() {
+              _webError = error.description;
+              _webLoading = false;
+            });
+          },
+          onNavigationRequest: (request) {
+            final uri = Uri.tryParse(request.url);
+            if (uri != null && uri.scheme == 'buckme') {
+              // The site's "Open in BuckMe" link: handle it in the app
+              // instead of letting Android open an external intent.
+              unawaited(_handleInstallLink(uri));
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
+        ),
+      )
+      ..loadRequest(Uri.parse(kMarketplaceWebUrl));
+    _webController = controller;
+  }
+
+  /// Handles a buckme://extension link emitted by the web store (or tapped
+  /// inside the page): parse it, remember the source and offer the install.
+  Future<void> _handleInstallLink(Uri uri) async {
+    final parsed = ExtensionRegistry.parseInstallLink(uri.toString());
+    if (parsed == null) {
+      if (mounted) AppToast.warning(context, 'That extension link is not valid');
+      return;
+    }
+    final request = MarketplaceRequest(
+      repo: parsed.source,
+      extensionId: parsed.extensionId,
+    );
+    try {
+      await ExtensionRegistry.instance.addRepo(request.repo);
+    } catch (_) {
+      // Invalid source in the link: the current list still loads.
+    }
+    await _refresh();
+    if (!mounted) return;
+    await _offerRequestedInstall(request);
   }
 
   Future<void> _bootstrap() async {
@@ -54,12 +146,12 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
       try {
         await ExtensionRegistry.instance.addRepo(req.repo);
       } catch (_) {
-        // Invalid repo in the link: the current list still loads.
+        // Invalid source in the link: the current list still loads.
       }
-    }
-    await _refresh();
-    if (req != null && mounted) {
-      await _offerRequestedInstall(req);
+      await _refresh();
+      if (mounted) {
+        await _offerRequestedInstall(req);
+      }
     }
   }
 
@@ -168,16 +260,17 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.card,
-        title: const Text('Add a registry repo',
+        title: const Text('Add a registry source',
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
         content: TextField(
           controller: controller,
           autofocus: true,
           decoration: const InputDecoration(
-            hintText: 'owner/name or GitHub link',
+            hintText: 'owner/name, GitHub link or https URL',
             helperText:
-                'e.g. alice/buckme-extensions or https://github.com/alice/buckme-extensions',
-            helperMaxLines: 2,
+                'e.g. alice/buckme-extensions or\n'
+                'https://example.com/extensions/manifest.json',
+            helperMaxLines: 3,
           ),
         ),
         actions: [
@@ -389,133 +482,243 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final filtered = _visible;
-    return Scaffold(
-      backgroundColor: AppTheme.bg,
-      appBar: AppBar(
+    final showWeb = widget.webStore && !_nativeView;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        // Android back: step back through the web store's history first.
+        if (showWeb) {
+          final controller = _webController;
+          if (controller != null && await controller.canGoBack()) {
+            await controller.goBack();
+            return;
+          }
+        }
+        if (mounted) Navigator.of(context).pop();
+      },
+      child: Scaffold(
         backgroundColor: AppTheme.bg,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        foregroundColor: AppTheme.textDark,
-        title: const Text('Marketplace',
-            style: TextStyle(
-                color: AppTheme.textDark,
-                fontSize: 18,
-                fontWeight: FontWeight.w800)),
-        actions: [
-          IconButton(
-            tooltip: 'Add a registry repo',
-            onPressed: _addRepo,
-            icon: const Icon(Icons.add_rounded,
-                color: AppTheme.primary, size: 24),
-          ),
-        ],
+        appBar: AppBar(
+          backgroundColor: AppTheme.bg,
+          elevation: 0,
+          scrolledUnderElevation: 0,
+          foregroundColor: AppTheme.textDark,
+          title: const Text('Marketplace',
+              style: TextStyle(
+                  color: AppTheme.textDark,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800)),
+          actions: [
+            if (widget.webStore)
+              IconButton(
+                tooltip: showWeb ? 'Native list' : 'Web store',
+                onPressed: _toggleView,
+                icon: Icon(
+                  showWeb ? Icons.view_list_rounded : Icons.public_rounded,
+                  color: AppTheme.primary,
+                  size: 22,
+                ),
+              ),
+            IconButton(
+              tooltip: 'Add a registry source',
+              onPressed: _addRepo,
+              icon: const Icon(Icons.add_rounded,
+                  color: AppTheme.primary, size: 24),
+            ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: showWeb ? _buildWebStore() : _buildNativeList(),
+        ),
       ),
-      body: SafeArea(
-        top: false,
-        child: _loading
-            ? const Center(child: CircularProgressIndicator())
-            : (_repos.isEmpty && _catalog.isEmpty)
-                ? _empty()
-                : RefreshIndicator(
-                    onRefresh: _refresh,
-                    color: AppTheme.primary,
-                    backgroundColor: AppTheme.card,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-                      children: [
-                        TextField(
-                          onChanged: (v) => setState(() => _query = v),
-                          decoration: InputDecoration(
-                            hintText: 'Search extensions',
-                            prefixIcon: const Icon(Icons.search_rounded,
-                                color: AppTheme.textMuted, size: 20),
-                            filled: true,
-                            fillColor: AppTheme.card,
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
-                        ),
-                        if (_categories.isNotEmpty) ...[
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            height: 34,
-                            child: ListView(
-                              scrollDirection: Axis.horizontal,
-                              children: [
-                                _categoryChip('', 'All'),
-                                for (final c in _categories)
-                                  _categoryChip(c, _categoryLabel(c)),
-                              ],
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        for (final repo in _repos)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2),
-                            child: Row(
-                              children: [
-                                const Icon(Icons.public_rounded,
-                                    color: AppTheme.textMuted, size: 14),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                    child: Text(repo,
-                                        style: const TextStyle(
-                                            color: AppTheme.textMuted,
-                                            fontSize: 11))),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  icon: const Icon(Icons.close_rounded,
-                                      size: 15, color: AppTheme.textMuted),
-                                  onPressed: () => _removeRepo(repo),
-                                ),
-                              ],
-                            ),
-                          ),
-                        if (_errors.isNotEmpty) ...[
-                          const SizedBox(height: 4),
-                          for (final e in _errors)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 4),
-                              child: Text(e,
-                                  style: const TextStyle(
-                                      color: AppTheme.warning, fontSize: 11)),
-                            ),
-                        ],
-                        const SizedBox(height: 8),
-                        if (filtered.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.all(24),
-                            child: Text('No extensions found',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                    color: AppTheme.textMuted, fontSize: 12)),
-                          ),
-                        for (final listing in filtered)
-                          _ListingCard(
-                            listing: listing,
-                            updateFrom: _updateFor(listing),
-                            installedVersion: _installedVersion(listing),
-                            installing: _installing,
-                            onInstall: () async {
-            await _install(listing);
-          },
-                            onOpen: () => _openInstalled(listing),
-                            onDetails: () => _openDetails(listing),
-                            official: _catalog.any((e) =>
-                                e.id == listing.manifest.id && e.official),
-                            rating: _catalog
-                                .where((e) => e.id == listing.manifest.id)
-                                .map((e) => e.rating)
-                                .firstOrNull,
-                          ),
-                      ],
-                    ),
+    );
+  }
+
+  void _toggleView() {
+    final toNative = !_nativeView;
+    setState(() => _nativeView = toNative);
+    // The native list is loaded lazily when it is opened.
+    if (toNative) unawaited(_refresh());
+  }
+
+  Widget _buildWebStore() {
+    final controller = _webController;
+    if (controller == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_webError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.cloud_off_rounded,
+                  color: AppTheme.textMuted, size: 44),
+              const SizedBox(height: 12),
+              const Text(
+                'Could not load the extension store',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    color: AppTheme.textDark,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Check your connection and try again.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              ),
+              const SizedBox(height: 16),
+              FilledButton.icon(
+                onPressed: () {
+                  setState(() {
+                    _webError = null;
+                    _webLoading = true;
+                  });
+                  controller.reload();
+                },
+                icon: const Icon(Icons.refresh_rounded, size: 17),
+                label: const Text('Retry'),
+                style:
+                    FilledButton.styleFrom(backgroundColor: AppTheme.primary),
+              ),
+              TextButton(
+                onPressed: () {
+                  setState(() => _nativeView = true);
+                  if (_listings.isEmpty && _catalog.isEmpty) unawaited(_refresh());
+                },
+                child: const Text('Use the native list'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Stack(
+      children: [
+        WebViewWidget(controller: controller),
+        if (_webLoading)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: LinearProgressIndicator(
+              value: _webProgress <= 0 ? null : _webProgress / 100,
+              minHeight: 2,
+              backgroundColor: Colors.transparent,
+              valueColor: const AlwaysStoppedAnimation(AppTheme.primary),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildNativeList() {
+    final filtered = _visible;
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_repos.isEmpty && _catalog.isEmpty) return _empty();
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      color: AppTheme.primary,
+      backgroundColor: AppTheme.card,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+        children: [
+          TextField(
+            onChanged: (v) => setState(() => _query = v),
+            decoration: InputDecoration(
+              hintText: 'Search extensions',
+              prefixIcon: const Icon(Icons.search_rounded,
+                  color: AppTheme.textMuted, size: 20),
+              filled: true,
+              fillColor: AppTheme.card,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          if (_categories.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 34,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  _categoryChip('', 'All'),
+                  for (final c in _categories)
+                    _categoryChip(c, _categoryLabel(c)),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          for (final repo in _repos)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                children: [
+                  const Icon(Icons.public_rounded,
+                      color: AppTheme.textMuted, size: 14),
+                  const SizedBox(width: 6),
+                  Expanded(
+                      child: Text(repo,
+                          style: const TextStyle(
+                              color: AppTheme.textMuted, fontSize: 11))),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.close_rounded,
+                        size: 15, color: AppTheme.textMuted),
+                    onPressed: () => _removeRepo(repo),
                   ),
+                ],
+              ),
+            ),
+          if (_errors.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            for (final e in _errors)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(e,
+                    style: const TextStyle(
+                        color: AppTheme.warning, fontSize: 11)),
+              ),
+          ],
+          const SizedBox(height: 8),
+          if (filtered.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('No extensions found',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                      color: AppTheme.textMuted, fontSize: 12)),
+            ),
+          for (final listing in filtered)
+            _ListingCard(
+              listing: listing,
+              updateFrom: _updateFor(listing),
+              installedVersion: _installedVersion(listing),
+              installing: _installing,
+              onInstall: () async {
+                await _install(listing);
+              },
+              onOpen: () => _openInstalled(listing),
+              onDetails: () => _openDetails(listing),
+              official: _catalog
+                  .any((e) => e.id == listing.manifest.id && e.official),
+              rating: _catalog
+                  .where((e) => e.id == listing.manifest.id)
+                  .map((e) => e.rating)
+                  .firstOrNull,
+            ),
+        ],
       ),
     );
   }
@@ -572,8 +775,9 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
             const SizedBox(height: 6),
             const Text(
               'Add a public GitHub repo that publishes extensions as '
-              'releases, then browse and install from here. Nothing is '
-              'hardcoded and no server of ours is involved.',
+              'releases, or an https link to a manifest.json, then browse '
+              'and install from here. Nothing is hardcoded and no server of '
+              'ours is involved.',
               textAlign: TextAlign.center,
               style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
             ),
@@ -581,7 +785,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
             FilledButton.icon(
               onPressed: _addRepo,
               icon: const Icon(Icons.add_rounded, size: 17),
-              label: const Text('Add a repo'),
+              label: const Text('Add a source'),
               style:
                   FilledButton.styleFrom(backgroundColor: AppTheme.primary),
             ),

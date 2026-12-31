@@ -17,6 +17,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:battery_plus/battery_plus.dart';
+import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:vibration/vibration.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
@@ -25,6 +32,8 @@ import 'package:webview_flutter/webview_flutter.dart';
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/online_access.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/extensions/registry.dart';
+import 'package:buckme_savings/screens/marketplace_screen.dart' show MarketplaceRequest;
 import 'package:buckme_savings/extensions/ui_mode.dart';
 import 'package:buckme_savings/extractors/crypto.dart' as extractor_crypto;
 import 'package:buckme_savings/extractors/dom.dart' as extractor_dom;
@@ -64,6 +73,10 @@ import 'package:buckme_savings/services/update_service.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:video_player/video_player.dart';
+
+import 'package:buckme_savings/services/ai_service.dart';
+import 'package:buckme_savings/services/model_manager.dart';
+import 'package:buckme_savings/widgets/extension_map.dart';
 
 /// One extension's view of the host. All calls are permission-checked and
 /// namespaced to this extension's id.
@@ -1207,6 +1220,29 @@ class ExtensionHostApi {
     return openBuckmeLink(nav, uri);
   }
 
+  /// Installs another extension from an https manifest/catalog URL, a repo
+  /// link or a `buckme://extension` link. The marketplace opens on the install
+  /// offer so the user sees the name, permissions and publisher and confirms;
+  /// nothing is ever installed without that confirmation. Only with the
+  /// `network` permission. Returns false when the link is not an extension
+  /// link.
+  Future<bool> installExtension(String source) async {
+    grants.require(ExtensionPermission.network);
+    _requireOnline();
+    final link = ExtensionRegistry.parseInstallLink(source);
+    if (link == null) return false;
+    final nav = appNavigatorKey.currentState;
+    if (nav == null) return false;
+    await nav.pushNamed(
+      '/marketplace',
+      arguments: MarketplaceRequest(
+        repo: link.source,
+        extensionId: link.extensionId,
+      ),
+    );
+    return true;
+  }
+
   // ---- media playback ----
   //
   // Video is native: the interpreter cannot hold an ExoPlayer controller, so
@@ -2168,6 +2204,136 @@ class ExtensionHostApi {
   Future<void> leaveGroup(String groupId) async {
     grants.require(ExtensionPermission.chat);
     await FriendService.instance.leaveGroup(groupId.trim());
+  }
+
+  // ---- native maps ----
+
+  /// Builds the app's own map widget centred on ([lat], [lng]) — the same
+  /// OpenStreetMap tiles, offline tile cache and look the native screens use.
+  /// [markers] is a list of `{lat, lng, label?, color?}` maps (color is an
+  /// ARGB int); [showUser] draws the shared live location blip. Only with the
+  /// `location` permission.
+  Widget mapView({
+    required double lat,
+    required double lng,
+    double zoom = 13,
+    List<Map<String, dynamic>> markers = const [],
+    bool showUser = true,
+  }) {
+    grants.require(ExtensionPermission.location);
+    if (!lat.isFinite || !lng.isFinite || lat.abs() > 90 || lng.abs() > 180) {
+      throw ArgumentError('lat/lng must be valid coordinates');
+    }
+    return ExtensionMapView(
+      lat: lat,
+      lng: lng,
+      zoom: zoom,
+      markers: markers,
+      showUser: showUser,
+    );
+  }
+
+  /// Hands a point to the phone's own maps application. Only with the
+  /// `navigation` permission.
+  Future<bool> openInMaps({
+    required double lat,
+    required double lng,
+    String label = '',
+  }) async {
+    grants.require(ExtensionPermission.navigation);
+    if (!lat.isFinite || !lng.isFinite || lat.abs() > 90 || lng.abs() > 180) {
+      throw ArgumentError('lat/lng must be valid coordinates');
+    }
+    final cleanLabel = label.trim();
+    final query = cleanLabel.isEmpty
+        ? '$lat,$lng'
+        : '$lat,$lng(${cleanLabel.replaceAll('(', ' ').replaceAll(')', ' ')})';
+    final uri = Uri(
+      scheme: 'geo',
+      path: '$lat,$lng',
+      queryParameters: {'q': query},
+    );
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+
+  // ---- device ----
+
+  /// The phone clipboard's plain text (empty when it holds nothing).
+  Future<String> clipboardGet() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    return data?.text ?? '';
+  }
+
+  /// Puts plain text on the phone clipboard.
+  Future<void> clipboardSet(String text) async {
+    if (text.length > 20000) {
+      throw ArgumentError('text too long (max 20000 chars)');
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+  }
+
+  /// A short vibration burst, 50–2000 ms. Returns false when the device has
+  /// no vibrator.
+  Future<bool> vibrate(int durationMs) async {
+    if (!await Vibration.hasVibrator()) return false;
+    await Vibration.vibrate(duration: durationMs.clamp(50, 2000));
+    return true;
+  }
+
+  /// Opens the system share sheet with plain text.
+  Future<void> shareText(String text, {String subject = ''}) async {
+    final clean = text.trim();
+    if (clean.isEmpty) throw ArgumentError('text must not be empty');
+    if (clean.length > 10000) {
+      throw ArgumentError('text too long (max 10000 chars)');
+    }
+    await SharePlus.instance.share(
+      ShareParams(
+        text: clean,
+        subject: subject.trim().isEmpty ? null : subject.trim(),
+      ),
+    );
+  }
+
+  /// Battery level (0–100) and charge state.
+  Future<Map<String, dynamic>> batteryState() async {
+    final battery = Battery();
+    final state = await battery.batteryState;
+    return {
+      'level': await battery.batteryLevel,
+      'charging': state == BatteryState.charging,
+      'full': state == BatteryState.full,
+      'discharging': state == BatteryState.discharging,
+    };
+  }
+
+  /// Active network kinds (`wifi`, `mobile`, `ethernet`, ...), empty when
+  /// offline.
+  Future<List<String>> connectivity() async {
+    final results = await Connectivity().checkConnectivity();
+    return [for (final r in results) r.name];
+  }
+
+  /// This app's identity: name, package name, version and build number.
+  Future<Map<String, dynamic>> appInfo() async {
+    final info = await PackageInfo.fromPlatform();
+    return {
+      'appName': info.appName,
+      'packageName': info.packageName,
+      'version': info.version,
+      'buildNumber': info.buildNumber,
+    };
+  }
+
+  /// Opens an external https link in the browser (buckme:// links use
+  /// [openUrl] instead). Only with the `navigation` permission.
+  Future<bool> openExternalUrl(String url) async {
+    grants.require(ExtensionPermission.navigation);
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+      throw ArgumentError('url must be an https link');
+    }
+    return launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   // ---- location ----
@@ -4193,6 +4359,189 @@ class ExtensionHostApi {
     final text = buffer.toString().trim();
     if (text.isEmpty) throw Exception('The model returned an empty answer.');
     return text;
+  }
+
+  /// Runs an isolated one-shot prompt through the user's selected local chat
+  /// model with NO BuckMe system prompt and no tools: [system] goes to the
+  /// model verbatim (empty means no system message), the reply is returned
+  /// untouched, and the user's normal AI Chat session is not modified. Only
+  /// with the `ai` permission.
+  Future<String> aiChatRaw(
+    String prompt, {
+    String system = '',
+    int maxTokens = 512,
+    double temperature = 0.8,
+  }) async {
+    grants.require(ExtensionPermission.ai);
+    if (prompt.trim().isEmpty) throw ArgumentError('prompt must not be empty');
+    if (prompt.length > 16000) {
+      throw ArgumentError('prompt too long (max 16000 chars)');
+    }
+    if (system.length > 16000) {
+      throw ArgumentError('system prompt too long (max 16000 chars)');
+    }
+    if (!await EdgeChatService.instance.chatReady) {
+      throw Exception('No chat model is ready. Install one in AI Chat first.');
+    }
+    final buffer = StringBuffer();
+    await for (final token in EdgeChatService.instance.oneShot(
+      prompt,
+      system: system,
+      maxTokens: maxTokens.clamp(1, 2048),
+      temperature: temperature.clamp(0.0, 2.0),
+    )) {
+      buffer.write(token);
+    }
+    final text = buffer.toString();
+    if (text.trim().isEmpty) {
+      throw Exception('The model returned an empty answer.');
+    }
+    return text;
+  }
+
+  /// The on-device Cactus models (Needle 3, Mirage, Whistle) with their
+  /// readiness. Only with the `ai` permission.
+  Future<List<Map<String, dynamic>>> aiModels() async {
+    grants.require(ExtensionPermission.ai);
+    final mgr = ModelManager.instance;
+    final out = <Map<String, dynamic>>[];
+    for (final m in CactusModel.values) {
+      final state = await mgr.stateOf(m);
+      out.add({
+        'id': m.name,
+        'name': m.displayName,
+        'ready': state == ModelState.ready && mgr.runtimeAvailable,
+        'state': state.name,
+      });
+    }
+    return out;
+  }
+
+  /// Raw text completion on the Cactus Needle 3 engine. No BuckMe prompt is
+  /// added: [system] and [toolsJson] go to cactus_init verbatim (empty means
+  /// none) and the engine's output is returned as-is, not decoded as a JSON
+  /// envelope. Only with the `ai` permission.
+  Future<String> aiComplete(
+    String prompt, {
+    String system = '',
+    String toolsJson = '',
+    int maxTokens = 256,
+  }) async {
+    grants.require(ExtensionPermission.ai);
+    if (prompt.isEmpty) throw ArgumentError('prompt must not be empty');
+    if (prompt.length > 16000) {
+      throw ArgumentError('prompt too long (max 16000 chars)');
+    }
+    if (system.length > 16000) {
+      throw ArgumentError('system prompt too long (max 16000 chars)');
+    }
+    if (toolsJson.length > 16000) {
+      throw ArgumentError('toolsJson too long (max 16000 chars)');
+    }
+    if (!await AiService.onDeviceReady(CactusModel.needle3)) {
+      throw Exception(
+        'Needle 3 is not ready. Download it in Settings → On-device models.',
+      );
+    }
+    final raw = await ModelManager.instance.completeRaw(
+      input: prompt,
+      systemPrompt: system,
+      toolsJson: toolsJson,
+      maxNewTokens: maxTokens.clamp(1, 2048),
+    );
+    if (raw == null) {
+      throw Exception(
+        ModelManager.instance.lastNativeError ??
+            'The on-device model returned no output.',
+      );
+    }
+    return raw;
+  }
+
+  /// Raw vision run on the Cactus Mirage model: [imageBase64] is a PNG or
+  /// JPEG, and the model's text comes back untouched. Only with the `ai`
+  /// permission.
+  Future<String> aiDescribeImage(String imageBase64) async {
+    grants.require(ExtensionPermission.ai);
+    final clean = imageBase64.trim();
+    if (clean.isEmpty) throw ArgumentError('imageBase64 must not be empty');
+    if (clean.length > 8 * 1024 * 1024) {
+      throw ArgumentError('image too large (max 8 MB base64)');
+    }
+    Uint8List bytes;
+    try {
+      bytes = base64Decode(clean);
+    } catch (_) {
+      throw ArgumentError('imageBase64 is not valid base64');
+    }
+    if (!await AiService.onDeviceReady(CactusModel.mirage)) {
+      throw Exception(
+        'Mirage is not ready. Download it in Settings → On-device models.',
+      );
+    }
+    final dir = await getTemporaryDirectory();
+    final file = File(
+      '${dir.path}/ext_img_${extensionId.hashCode}_'
+      '${DateTime.now().microsecondsSinceEpoch}',
+    );
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+      final text = await ModelManager.instance.extractReceipt(file.path);
+      if (text == null || text.trim().isEmpty) {
+        throw Exception('The model returned an empty answer.');
+      }
+      return text;
+    } finally {
+      try {
+        await file.delete();
+      } catch (_) {}
+    }
+  }
+
+  /// Raw transcription on the Cactus Whistle model: [wavBase64] is a 16 kHz
+  /// mono 16-bit WAV file and the text comes back untouched. Only with the
+  /// `ai` permission.
+  Future<String> aiTranscribe(
+    String wavBase64, {
+    String language = 'en',
+  }) async {
+    grants.require(ExtensionPermission.ai);
+    final clean = wavBase64.trim();
+    if (clean.isEmpty) throw ArgumentError('wavBase64 must not be empty');
+    if (clean.length > 24 * 1024 * 1024) {
+      throw ArgumentError('audio too large (max 24 MB base64)');
+    }
+    Uint8List bytes;
+    try {
+      bytes = base64Decode(clean);
+    } catch (_) {
+      throw ArgumentError('wavBase64 is not valid base64');
+    }
+    if (!await AiService.onDeviceReady(CactusModel.whistle)) {
+      throw Exception(
+        'Whistle is not ready. Download it in Settings → On-device models.',
+      );
+    }
+    final dir = await getTemporaryDirectory();
+    final file = File(
+      '${dir.path}/ext_audio_${extensionId.hashCode}_'
+      '${DateTime.now().microsecondsSinceEpoch}.wav',
+    );
+    try {
+      await file.writeAsBytes(bytes, flush: true);
+      final text = await ModelManager.instance.transcribeAudio(
+        file.path,
+        language: language.trim().isEmpty ? 'en' : language.trim(),
+      );
+      if (text == null || text.trim().isEmpty) {
+        throw Exception('The model returned an empty answer.');
+      }
+      return text;
+    } finally {
+      try {
+        await file.delete();
+      } catch (_) {}
+    }
   }
 }
 

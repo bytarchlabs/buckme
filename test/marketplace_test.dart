@@ -105,7 +105,7 @@ void main() {
   testWidgets('an extension that is not installed shows Install',
       (tester) async {
     stubRegistry('1.0.0');
-    await tester.pumpWidget(const MaterialApp(home: MarketplaceScreen()));
+    await tester.pumpWidget(const MaterialApp(home: MarketplaceScreen(webStore: false)));
     await tester.pumpAndSettle();
     expect(find.text('Install'), findsOneWidget);
     expect(find.text('Installed'), findsNothing);
@@ -119,7 +119,7 @@ void main() {
     String? openedRoute;
     Object? openedArgs;
     await tester.pumpWidget(MaterialApp(
-      home: const MarketplaceScreen(),
+      home: const MarketplaceScreen(webStore: false),
       onGenerateRoute: (settings) {
         openedRoute = settings.name;
         openedArgs = settings.arguments;
@@ -144,7 +144,7 @@ void main() {
       (tester) async {
     stubRegistry('2.0.0');
     await installVersion('1.0.0');
-    await tester.pumpWidget(const MaterialApp(home: MarketplaceScreen()));
+    await tester.pumpWidget(const MaterialApp(home: MarketplaceScreen(webStore: false)));
     await tester.pumpAndSettle();
     expect(find.text('Installed v1.0.0'), findsOneWidget);
     expect(find.text('Update'), findsOneWidget);
@@ -155,7 +155,7 @@ void main() {
   testWidgets('installing from the marketplace flips the card to installed',
       (tester) async {
     stubRegistry('1.0.0');
-    await tester.pumpWidget(const MaterialApp(home: MarketplaceScreen()));
+    await tester.pumpWidget(const MaterialApp(home: MarketplaceScreen(webStore: false)));
     await tester.pumpAndSettle();
     expect(find.text('Install'), findsOneWidget);
 

@@ -273,6 +273,47 @@ double hostDistanceMeters(
     buckmeHostCall($id, 'distanceMeters', fromLat, fromLng, toLat, toLng)
         as double;
 
+// ---- native maps and device ----
+
+Widget hostMapView(double lat, double lng,
+        {double zoom = 13,
+        List<Map<String, dynamic>> markers = const [],
+        bool showUser = true}) =>
+    buckmeHostCall($id, 'mapView', lat, lng, zoom, markers, showUser);
+Future<bool> hostOpenInMaps(double lat, double lng, {String label = ''}) =>
+    buckmeHostCall($id, 'openInMaps', lat, lng, label);
+Future<String> hostClipboardGet() => buckmeHostCall($id, 'clipboardGet');
+Future<void> hostClipboardSet(String text) =>
+    buckmeHostCall($id, 'clipboardSet', text);
+Future<bool> hostVibrate(int durationMs) =>
+    buckmeHostCall($id, 'vibrate', durationMs);
+Future<void> hostShareText(String text, {String subject = ''}) =>
+    buckmeHostCall($id, 'shareText', text, subject);
+Future<Map<String, dynamic>> hostBatteryState() =>
+    buckmeHostCall($id, 'batteryState');
+Future<List<String>> hostConnectivity() =>
+    buckmeHostCall($id, 'connectivity');
+Future<Map<String, dynamic>> hostAppInfo() =>
+    buckmeHostCall($id, 'appInfo');
+Future<bool> hostOpenExternalUrl(String url) =>
+    buckmeHostCall($id, 'openExternalUrl', url);
+Future<bool> hostInstallExtension(String source) =>
+    buckmeHostCall($id, 'installExtension', source);
+Future<String> hostAiChatRaw(String prompt,
+        {String system = '',
+        int maxTokens = 512,
+        double temperature = 0.8}) =>
+    buckmeHostCall($id, 'aiChatRaw', prompt, system, maxTokens, temperature);
+Future<List<Map<String, dynamic>>> hostAiModels() =>
+    buckmeHostCall($id, 'aiModels');
+Future<String> hostAiComplete(String prompt,
+        {String system = '', String toolsJson = '', int maxTokens = 256}) =>
+    buckmeHostCall($id, 'aiComplete', prompt, system, toolsJson, maxTokens);
+Future<String> hostAiDescribeImage(String imageBase64) =>
+    buckmeHostCall($id, 'aiDescribeImage', imageBase64);
+Future<String> hostAiTranscribe(String wavBase64, {String language = 'en'}) =>
+    buckmeHostCall($id, 'aiTranscribe', wavBase64, language);
+
 // ---- errands ----
 
 List<Map<String, dynamic>> hostErrands() => buckmeHostCall($id, 'errands');
