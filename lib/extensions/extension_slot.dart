@@ -33,6 +33,7 @@ class ExtensionSlot extends StatefulWidget {
 class _ExtensionSlotState extends State<ExtensionSlot> {
   List<Widget> _children = const [];
   bool _loading = true;
+  int _generation = 0;
 
   @override
   void initState() {
@@ -52,12 +53,22 @@ class _ExtensionSlotState extends State<ExtensionSlot> {
   }
 
   Future<void> _load() async {
+    final generation = ++_generation;
     final out = <Widget>[];
     final argsJson = jsonEncode(widget.args);
     final installed = ExtensionManager.instance.installed;
     for (final ext in installed) {
       if (!ext.enabled) continue;
       try {
+        // Most installed extensions do not implement a slot entry point at
+        // all. Checking that first avoids starting the interpreter for them
+        // on the UI isolate, which stalled the host list for seconds.
+        if (!await ExtensionRuntime.instance.supportsSlot(
+          manifest: ext.manifest,
+          sources: ext.sources,
+        )) {
+          continue;
+        }
         final grants =
             await ExtensionManager.instance.grantsFor(ext.manifest.id);
         final built = await ExtensionRuntime.instance.buildSlot(
@@ -85,8 +96,9 @@ class _ExtensionSlotState extends State<ExtensionSlot> {
       } catch (_) {
         // A broken contribution never breaks the host screen.
       }
+      if (!mounted || generation != _generation) return;
     }
-    if (!mounted) return;
+    if (!mounted || generation != _generation) return;
     setState(() {
       _children = out;
       _loading = false;

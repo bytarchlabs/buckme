@@ -41,6 +41,7 @@ import 'package:buckme_savings/extensions/host_api_wrapper.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
 import 'package:buckme_savings/extensions/online_access.dart';
 import 'package:buckme_savings/extensions/permissions.dart';
+import 'package:buckme_savings/extensions/slot_support.dart';
 
 export 'package:buckme_savings/extensions/host_api_wrapper.dart';
 export 'package:buckme_savings/extensions/bundle_prepare.dart'
@@ -128,6 +129,12 @@ class ExtensionRuntime {
   /// Decoded AST bundles by extension id + encoded payload, so repeated media
   /// calls do not re-gunzip and re-parse the 2.4 MB module graph each time.
   final Map<String, ({String encoded, d4ast.AstBundle bundle})> _astCache = {};
+
+  /// Slot entry-point checks by extension id, version and bundle size. Slot
+  /// support is not in the manifest, so these let a screen with a slot skip
+  /// extensions that do not define `buildSlot` / `slotData` without starting
+  /// the interpreter (which blocks the UI isolate).
+  final Map<String, bool> _slotSupportCache = {};
 
   bool _warmedUp = false;
 
@@ -249,6 +256,30 @@ class ExtensionRuntime {
         'Extension "${manifest.name}" could not be loaded',
       );
     }
+  }
+
+  /// Whether [manifest]'s installed bundle has a slot entry point at all.
+  ///
+  /// Source bundles are scanned directly. Compiled AST bundles are decoded in
+  /// a background isolate and the answer is cached, so opening a host screen
+  /// never has to start the interpreter just to discover that an extension
+  /// contributes nothing.
+  Future<bool> supportsSlot({
+    required ExtensionManifest manifest,
+    required Map<String, String> sources,
+  }) async {
+    final ast = sources[kAstBundleSourceKey];
+    if (ast == null || ast.isEmpty) {
+      return sourcesDeclareSlotEntryPoint(sources);
+    }
+    final key = '${manifest.id}@${manifest.version}#${ast.length}';
+    final cached = _slotSupportCache[key];
+    if (cached != null) return cached;
+    final supported = await Isolate.run(
+      () => astBundleDeclaresSlotEntryPoint(ast),
+    );
+    _slotSupportCache[key] = supported;
+    return supported;
   }
 
   /// Renders an extension's contribution to a host screen slot.

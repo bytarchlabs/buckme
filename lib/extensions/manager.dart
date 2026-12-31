@@ -80,6 +80,12 @@ class ExtensionManager {
   List<InstalledExtension> _installed = [];
   bool _loaded = false;
 
+  /// The raw store contents [_installed] was built from. [reload] compares
+  /// against it so a no-op reload (the settings screen calls one on every
+  /// open, as does the periodic update check) does not bump [revision] and
+  /// make every mounted extension slot run its interpreter again.
+  String _loadedStore = '';
+
   /// Permissions the user has explicitly revoked, as
   /// `<extensionId>:<permissionName>` keys.
   Set<String> _revokedKeys = {};
@@ -93,6 +99,9 @@ class ExtensionManager {
 
   /// Re-reads the store (called by the manager screen on return).
   Future<void> reload() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_storeKey) ?? '';
+    if (_loaded && raw == _loadedStore) return;
     _loaded = false;
     await _ensureLoaded();
     revision.value++;
@@ -155,6 +164,7 @@ class ExtensionManager {
       }
     }
     _installed = list;
+    _loadedStore = raw;
     _revokedKeys =
         (prefs.getStringList('extension_revoked_permissions') ?? const [])
             .toSet();
@@ -163,10 +173,9 @@ class ExtensionManager {
 
   Future<void> _save() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _storeKey,
-      jsonEncode([for (final e in _installed) e.toJson()]),
-    );
+    final encoded = jsonEncode([for (final e in _installed) e.toJson()]);
+    await prefs.setString(_storeKey, encoded);
+    _loadedStore = encoded;
     revision.value++;
   }
 
