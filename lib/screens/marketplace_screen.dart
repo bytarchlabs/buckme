@@ -13,9 +13,10 @@ import 'package:buckme_savings/widgets/app_toast.dart';
 
 /// The public extension store (a static GitHub Pages site) the marketplace
 /// shows in a WebView. Its "Open in BuckMe" buttons are `buckme://extension`
-/// links that are intercepted and handled in-app.
+/// links that are intercepted and handled in-app. The custom domain is used
+/// directly because the github.io address redirects to it.
 const String kMarketplaceWebUrl =
-    'https://bytarchlabs.github.io/extension-registry/';
+    'https://extensions.buckme.bytarch.devs.dev/';
 
 /// A request to open the marketplace on a source, from a deep link or a
 /// pasted link: a GitHub `owner/name` repo or an https URL (catalog JSON or
