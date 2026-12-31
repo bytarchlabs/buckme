@@ -783,7 +783,7 @@ class StubApp extends StatelessWidget {
         await expectLater(
             api.httpRequest(bad), throwsA(isA<ArgumentError>()));
       }
-      await expectLater(api.httpRequest('https://example.com', method: 'DELETE'),
+      await expectLater(api.httpRequest('https://example.com', method: 'BAD METHOD'),
           throwsA(isA<ArgumentError>()));
       await expectLater(
           api.httpRequest('https://example.com', headers: {'X': 'a\r\nb'}),
