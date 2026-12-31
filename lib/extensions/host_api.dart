@@ -5101,7 +5101,10 @@ class ExtensionHostApi {
       await file.writeAsBytes(bytes, flush: true);
       final text = await ModelManager.instance.extractReceipt(file.path);
       if (text == null || text.trim().isEmpty) {
-        throw Exception('The model returned an empty answer.');
+        throw Exception(
+          ModelManager.instance.lastNativeError ??
+              'The vision model read no text from this image.',
+        );
       }
       return text;
     } finally {

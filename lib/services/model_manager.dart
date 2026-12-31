@@ -618,8 +618,11 @@ class ModelManager {
     final bytes = await (await _weightFile(model)).readAsBytes();
     // Mirage options are a JSON object; ask for the text section (OCR lines).
     const options = '{"sections":["text"]}';
-    return _serialized(() => Isolate.run(() {
-          if (!CactusLib.loadModel(bytes)) return null;
+    lastNativeError = null;
+    final res = await _serialized(() => Isolate.run(() {
+          if (!CactusLib.loadModel(bytes)) {
+            return _InferOutcome(null, 'cactus_load: ${CactusLib.lastError()}');
+          }
           // Mirage does NOT use cactus_init (the Python reference only calls
           // it for text agents); calling it with no tools fails the engine.
           try {
@@ -629,16 +632,26 @@ class ModelManager {
               height,
               options: options,
             );
-            if (raw == null) return null;
+            if (raw == null) {
+              return _InferOutcome(
+                  null, 'cactus_describe: ${CactusLib.lastError()}');
+            }
             final env = _decodeEnvelope(raw);
             final text = env?['text'];
             if (text is List) {
-              // Each item may be a string or {"text": "..."} / {"line": "..."}.
-              return text
+              // Each item may be a string, or a Mirage text line
+              // ({"string": "...", "bbox": [...]}).
+              final joined = text
                   .map((e) {
                     if (e is String) return e;
                     if (e is Map) {
-                      for (final k in const ['text', 'line', 'value']) {
+                      for (final k in const [
+                        'string',
+                        'text',
+                        'line',
+                        'value',
+                        'name',
+                      ]) {
                         if (e[k] is String) return e[k] as String;
                       }
                     }
@@ -646,13 +659,17 @@ class ModelManager {
                   })
                   .where((s) => s.isNotEmpty)
                   .join('\n');
+              return _InferOutcome(joined, null);
             }
-            if (text is String) return text;
-            return null;
+            if (text is String) return _InferOutcome(text, null);
+            final snippet = raw.length > 200 ? raw.substring(0, 200) : raw;
+            return _InferOutcome(null, 'vision envelope: $snippet');
           } finally {
             CactusLib.unload();
           }
         }));
+    lastNativeError = res.error;
+    return res.value;
   }
 }
 

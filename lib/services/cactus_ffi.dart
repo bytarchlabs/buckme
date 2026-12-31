@@ -369,7 +369,10 @@ final class CactusLib {
         out.cast<Utf8>(),
         capacity,
       );
-      if (rc < 0) return null;
+      if (rc < 0) {
+        _log('cactus_describe failed: rc=$rc ${lastError()}');
+        return null;
+      }
       return _readCString(out, capacity);
     } finally {
       calloc.free(rgbPtr);
