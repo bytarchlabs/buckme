@@ -802,6 +802,238 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
         await api.notify(title: title, body: body);
         return null;
       }();
+    case 'socketOpen':
+      return api.socketOpen(
+        _optStringArg(positional, 2, ''),
+        headers: _hostStringMapArg(positional.length > 3 ? positional[3] : null),
+      );
+    case 'socketSend':
+      return () async {
+        await api.socketSend(
+          _optStringArg(positional, 2, ''),
+          _optStringArg(positional, 3, ''),
+        );
+        return null;
+      }();
+    case 'socketSendBytes':
+      return () async {
+        await api.socketSendBytes(
+          _optStringArg(positional, 2, ''),
+          _optStringArg(positional, 3, ''),
+        );
+        return null;
+      }();
+    case 'socketPoll':
+      return api.socketPoll(_optStringArg(positional, 2, ''));
+    case 'socketError':
+      return api.socketError(_optStringArg(positional, 2, ''));
+    case 'socketClose':
+      return () async {
+        await api.socketClose(_optStringArg(positional, 2, ''));
+        return null;
+      }();
+    case 'tcpOpen':
+      return api.tcpOpen(
+        _optStringArg(positional, 2, ''),
+        _optIntArg(positional, 3, 0),
+        tls: _optBoolArg(positional, 4, false),
+      );
+    case 'tcpSend':
+      return () async {
+        await api.tcpSend(
+          _optStringArg(positional, 2, ''),
+          _optStringArg(positional, 3, ''),
+          isBase64: _optBoolArg(positional, 4, false),
+        );
+        return null;
+      }();
+    case 'tcpPoll':
+      return api.tcpPoll(_optStringArg(positional, 2, ''));
+    case 'tcpError':
+      return api.tcpError(_optStringArg(positional, 2, ''));
+    case 'tcpClose':
+      return () async {
+        await api.tcpClose(_optStringArg(positional, 2, ''));
+        return null;
+      }();
+    case 'udpOpen':
+      return api.udpOpen(
+        _optStringArg(positional, 2, ''),
+        _optIntArg(positional, 3, 0),
+      );
+    case 'udpSend':
+      return () async {
+        await api.udpSend(
+          _optStringArg(positional, 2, ''),
+          _optStringArg(positional, 3, ''),
+          host: _optStringArg(positional, 4, ''),
+          port: _optIntArg(positional, 5, 0),
+          isBase64: _optBoolArg(positional, 6, false),
+        );
+        return null;
+      }();
+    case 'udpPoll':
+      return api.udpPoll(_optStringArg(positional, 2, ''));
+    case 'udpClose':
+      return () async {
+        api.udpClose(_optStringArg(positional, 2, ''));
+        return null;
+      }();
+    case 'httpStreamOpen':
+      return api.httpStreamOpen(
+        _optStringArg(positional, 2, ''),
+        method: _optStringArg(positional, 3, 'GET'),
+        headers: _hostStringMapArg(positional.length > 4 ? positional[4] : null),
+        body: _optStringArg(positional, 5, ''),
+      );
+    case 'httpStreamPoll':
+      return api.httpStreamPoll(_optStringArg(positional, 2, ''));
+    case 'httpStreamStatus':
+      return api.httpStreamStatus(_optStringArg(positional, 2, ''));
+    case 'httpStreamError':
+      return api.httpStreamError(_optStringArg(positional, 2, ''));
+    case 'httpStreamClose':
+      return () async {
+        await api.httpStreamClose(_optStringArg(positional, 2, ''));
+        return null;
+      }();
+    case 'notifyEx':
+      return () async {
+        await api.notifyEx(
+          title: _optStringArg(positional, 2, ''),
+          body: _optStringArg(positional, 3, ''),
+          id: _optIntArg(positional, 4, 0),
+          icon: _optStringArg(positional, 5, ''),
+          largeIcon: _optStringArg(positional, 6, ''),
+          color: _optIntArg(positional, 7, 0) == 0
+              ? null
+              : _optIntArg(positional, 7, 0),
+          ongoing: _optBoolArg(positional, 8, false),
+          bigText: _optStringArg(positional, 9, ''),
+          subText: _optStringArg(positional, 10, ''),
+          payload: _optStringArg(positional, 11, ''),
+        );
+        return null;
+      }();
+    case 'scheduleNotification':
+      return api.scheduleNotification(
+        id: _optIntArg(positional, 2, 0),
+        atMs: _optIntArg(positional, 3, 0),
+        title: _optStringArg(positional, 4, ''),
+        body: _optStringArg(positional, 5, ''),
+        icon: _optStringArg(positional, 6, ''),
+        largeIcon: _optStringArg(positional, 7, ''),
+        color: _optIntArg(positional, 8, 0) == 0
+            ? null
+            : _optIntArg(positional, 8, 0),
+        ongoing: _optBoolArg(positional, 9, false),
+        bigText: _optStringArg(positional, 10, ''),
+        subText: _optStringArg(positional, 11, ''),
+      );
+    case 'cancelNotification':
+      return () async {
+        await api.cancelNotification(_optIntArg(positional, 2, 0));
+        return null;
+      }();
+    case 'cancelAllNotifications':
+      return () async {
+        await api.cancelAllNotifications();
+        return null;
+      }();
+    case 'pickFile':
+      return api.pickFile(kind: _optStringArg(positional, 2, 'text'));
+    case 'exportFile':
+      return api.exportFile(
+        _optStringArg(positional, 2, ''),
+        _optStringArg(positional, 3, ''),
+        isBase64: _optBoolArg(positional, 4, false),
+        mime: _optStringArg(positional, 5, ''),
+        subject: _optStringArg(positional, 6, ''),
+      );
+    case 'downloadFile':
+      return api.downloadFile(
+        _optStringArg(positional, 2, ''),
+        name: _optStringArg(positional, 3, ''),
+        title: _optStringArg(positional, 4, ''),
+      );
+    case 'canInstallApk':
+      return api.canInstallApk();
+    case 'openInstallSettings':
+      return () async {
+        await api.openInstallSettings();
+        return null;
+      }();
+    case 'installApk':
+      return api.installApk(_optStringArg(positional, 2, ''));
+    case 'startBackgroundTask':
+      return api.startBackgroundTask(
+        _optStringArg(positional, 2, ''),
+        _optIntArg(positional, 3, 15),
+        _optStringArg(positional, 4, ''),
+        title: _optStringArg(positional, 5, ''),
+        body: _optStringArg(positional, 6, ''),
+        method: _optStringArg(positional, 7, 'GET'),
+        postBody: _optStringArg(positional, 8, ''),
+      );
+    case 'stopBackgroundTask':
+      return () async {
+        await api.stopBackgroundTask(_optStringArg(positional, 2, ''));
+        return null;
+      }();
+    case 'markdown':
+      return api.markdown(
+        _optStringArg(positional, 2, ''),
+        fontSize: _optIntArg(positional, 3, 15).toDouble(),
+        color: _optStringArg(positional, 4, ''),
+        followLinks: _optBoolArg(positional, 5, false),
+      );
+    case 'webEvalResult':
+      return api.webEvalResult(
+        _optStringArg(positional, 2, ''),
+        _optStringArg(positional, 3, ''),
+      );
+    case 'webLoadHtml':
+      return () async {
+        await api.webLoadHtml(
+          _optStringArg(positional, 2, ''),
+          _optStringArg(positional, 3, ''),
+          baseUrl: _optStringArg(positional, 4, ''),
+        );
+        return null;
+      }();
+    case 'webForward':
+      return api.webForward(_optStringArg(positional, 2, ''));
+    case 'webSetUserAgent':
+      return () async {
+        await api.webSetUserAgent(
+          _optStringArg(positional, 2, ''),
+          _optStringArg(positional, 3, ''),
+        );
+        return null;
+      }();
+    case 'webSetMediaGestures':
+      return () async {
+        await api.webSetMediaGestures(
+          _optStringArg(positional, 2, ''),
+          _optBoolArg(positional, 3, true),
+        );
+        return null;
+      }();
+    case 'webSetCookie':
+      return () async {
+        await api.webSetCookie(
+          _optStringArg(positional, 2, ''),
+          _optStringArg(positional, 3, ''),
+          _optStringArg(positional, 4, ''),
+          path: _optStringArg(positional, 5, '/'),
+        );
+        return null;
+      }();
+    case 'webClearCookies':
+      return () async {
+        await api.webClearCookies();
+        return null;
+      }();
     case 'license':
       return api.license;
     case 'userName':

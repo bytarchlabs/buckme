@@ -136,6 +136,122 @@ List<Map<String, dynamic>> hostManifestLinks(String json) =>
     buckmeHostCall($id, 'manifestLinks', json);
 String hostExtractJson(String source, String marker) =>
     buckmeHostCall($id, 'extractJson', source, marker);
+Future<void> hostNotifyEx(
+        {required String title,
+        required String body,
+        int id = 0,
+        String icon = '',
+        String largeIcon = '',
+        int? color,
+        bool ongoing = false,
+        String bigText = '',
+        String subText = '',
+        String payload = ''}) =>
+    buckmeHostCall($id, 'notifyEx', title, body, id, icon, largeIcon, color ?? 0,
+        ongoing, bigText, subText, payload);
+Future<bool> hostScheduleNotification(
+        {required int id,
+        required int atMs,
+        required String title,
+        required String body,
+        String icon = '',
+        String largeIcon = '',
+        int? color,
+        bool ongoing = false,
+        String bigText = '',
+        String subText = ''}) =>
+    buckmeHostCall($id, 'scheduleNotification', id, atMs, title, body, icon,
+        largeIcon, color ?? 0, ongoing, bigText, subText);
+Future<void> hostCancelNotification(int id) =>
+    buckmeHostCall($id, 'cancelNotification', id);
+Future<void> hostCancelAllNotifications() =>
+    buckmeHostCall($id, 'cancelAllNotifications');
+Future<Map<String, dynamic>> hostPickFile({String kind = 'text'}) =>
+    buckmeHostCall($id, 'pickFile', kind);
+Future<bool> hostExportFile(String name, String contents,
+        {bool isBase64 = false, String mime = '', String subject = ''}) =>
+    buckmeHostCall($id, 'exportFile', name, contents, isBase64, mime, subject);
+Future<Map<String, dynamic>> hostDownloadFile(String url,
+        {String name = '', String title = ''}) =>
+    buckmeHostCall($id, 'downloadFile', url, name, title);
+Future<bool> hostCanInstallApk() => buckmeHostCall($id, 'canInstallApk');
+Future<void> hostOpenInstallSettings() =>
+    buckmeHostCall($id, 'openInstallSettings');
+Future<bool> hostInstallApk(String path) =>
+    buckmeHostCall($id, 'installApk', path);
+Future<String> hostStartBackgroundTask(String id, int minutes, String url,
+        {String title = '',
+        String body = '',
+        String method = 'GET',
+        String postBody = ''}) =>
+    buckmeHostCall($id, 'startBackgroundTask', id, minutes, url, title, body,
+        method, postBody);
+Future<void> hostStopBackgroundTask(String taskName) =>
+    buckmeHostCall($id, 'stopBackgroundTask', taskName);
+Widget hostMarkdown(String text,
+        {double fontSize = 15, String color = '', bool followLinks = false}) =>
+    buckmeHostCall($id, 'markdown', text, fontSize.round(), color, followLinks);
+Future<String> hostWebEvalResult(String webId, String javascript) =>
+    buckmeHostCall($id, 'webEvalResult', webId, javascript);
+Future<void> hostWebLoadHtml(String webId, String html, {String baseUrl = ''}) =>
+    buckmeHostCall($id, 'webLoadHtml', webId, html, baseUrl);
+Future<bool> hostWebForward(String webId) =>
+    buckmeHostCall($id, 'webForward', webId);
+Future<void> hostWebSetUserAgent(String webId, String userAgent) =>
+    buckmeHostCall($id, 'webSetUserAgent', webId, userAgent);
+Future<void> hostWebSetMediaGestures(String webId, bool required) =>
+    buckmeHostCall($id, 'webSetMediaGestures', webId, required);
+Future<void> hostWebSetCookie(String url, String name, String value,
+        {String path = '/'}) =>
+    buckmeHostCall($id, 'webSetCookie', url, name, value, path);
+Future<void> hostWebClearCookies() => buckmeHostCall($id, 'webClearCookies');
+Future<String> hostSocketOpen(String url,
+        {Map<String, String> headers = const {}}) =>
+    buckmeHostCall($id, 'socketOpen', url, headers);
+Future<void> hostSocketSend(String socketId, String text) =>
+    buckmeHostCall($id, 'socketSend', socketId, text);
+Future<void> hostSocketSendBytes(String socketId, String base64Data) =>
+    buckmeHostCall($id, 'socketSendBytes', socketId, base64Data);
+List<String> hostSocketPoll(String socketId) =>
+    buckmeHostCall($id, 'socketPoll', socketId);
+String hostSocketError(String socketId) =>
+    buckmeHostCall($id, 'socketError', socketId);
+Future<void> hostSocketClose(String socketId) =>
+    buckmeHostCall($id, 'socketClose', socketId);
+Future<String> hostTcpOpen(String host, int port, {bool tls = false}) =>
+    buckmeHostCall($id, 'tcpOpen', host, port, tls);
+Future<void> hostTcpSend(String socketId, String data,
+        {bool isBase64 = false}) =>
+    buckmeHostCall($id, 'tcpSend', socketId, data, isBase64);
+List<String> hostTcpPoll(String socketId) =>
+    buckmeHostCall($id, 'tcpPoll', socketId);
+String hostTcpError(String socketId) =>
+    buckmeHostCall($id, 'tcpError', socketId);
+Future<void> hostTcpClose(String socketId) =>
+    buckmeHostCall($id, 'tcpClose', socketId);
+Future<String> hostUdpOpen(String host, int port) =>
+    buckmeHostCall($id, 'udpOpen', host, port);
+Future<void> hostUdpSend(String socketId, String data,
+        {String host = '', int port = 0, bool isBase64 = false}) =>
+    buckmeHostCall($id, 'udpSend', socketId, data, host, port, isBase64);
+List<String> hostUdpPoll(String socketId) =>
+    buckmeHostCall($id, 'udpPoll', socketId);
+void hostUdpClose(String socketId) =>
+    buckmeHostCall($id, 'udpClose', socketId);
+Future<String> hostHttpStreamOpen(String url,
+        {String method = 'GET',
+        Map<String, String> headers = const {},
+        String body = ''}) =>
+    buckmeHostCall($id, 'httpStreamOpen', url, method, headers, body);
+List<String> hostHttpStreamPoll(String streamId) =>
+    buckmeHostCall($id, 'httpStreamPoll', streamId);
+int hostHttpStreamStatus(String streamId) =>
+    buckmeHostCall($id, 'httpStreamStatus', streamId);
+String hostHttpStreamError(String streamId) =>
+    buckmeHostCall($id, 'httpStreamError', streamId);
+Future<void> hostHttpStreamClose(String streamId) =>
+    buckmeHostCall($id, 'httpStreamClose', streamId);
+
 Future<void> hostNotify({required String title, required String body}) =>
     buckmeHostCall($id, 'notify', title, body);
 String get hostUserName => buckmeHostCall($id, 'userName');

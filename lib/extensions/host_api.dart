@@ -16,8 +16,10 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData, MethodChannel;
 import 'package:battery_plus/battery_plus.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -28,6 +30,12 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:gpt_markdown/gpt_markdown.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:workmanager/workmanager.dart';
+import 'package:buckme_savings/services/background_downloader.dart';
 
 import 'package:buckme_savings/data/app_data.dart';
 import 'package:buckme_savings/extensions/online_access.dart';
@@ -166,10 +174,10 @@ class ExtensionHostApi {
   }) async {
     _requireOnline();
     final cleanMethod = method.trim().toUpperCase();
-    if (cleanMethod != 'GET' &&
-        cleanMethod != 'POST' &&
-        cleanMethod != 'HEAD') {
-      throw ArgumentError('method must be GET, POST or HEAD');
+    if (cleanMethod.isEmpty ||
+        cleanMethod.length > 20 ||
+        !RegExp(r'^[A-Z]+$').hasMatch(cleanMethod)) {
+      throw ArgumentError('invalid method');
     }
     if (body.length > 200000) {
       throw ArgumentError('body too large (max 200000 chars)');
@@ -218,6 +226,248 @@ class ExtensionHostApi {
     } finally {
       client.close();
     }
+  }
+
+  // ---- raw sockets, WebSockets, SSE / streaming bodies ----
+  //
+  // One poll-based shape for everything that pushes data at the extension:
+  // open it, receive an id, `web`-style poll for chunks, send, close.
+
+  final Map<String, WebSocket> _wsClients = <String, WebSocket>{};
+  final Map<String, Socket> _tcpClients = <String, Socket>{};
+  final Map<String, RawDatagramSocket> _udpClients = <String, RawDatagramSocket>{};
+  final Map<String, List<String>> _sockInbox = <String, List<String>>{};
+  final Map<String, String> _sockErrors = <String, String>{};
+  final Map<String, http.Client> _streamClients = <String, http.Client>{};
+  final Map<String, List<String>> _streamLines = <String, List<String>>{};
+  final Map<String, int> _streamStatus = <String, int>{};
+  final Map<String, String> _streamErrors = <String, String>{};
+  int _netSeq = 0;
+
+  /// Opens a WebSocket. Binary frames come back base64 encoded with a
+  /// `bin:` prefix. Poll with [socketPoll].
+  Future<String> socketOpen(String url,
+      {Map<String, String> headers = const {}}) async {
+    grants.require(ExtensionPermission.network);
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || !(uri.scheme == 'ws' || uri.scheme == 'wss')) {
+      throw ArgumentError('url must be ws(s)');
+    }
+    final id = 'ws-${++_netSeq}';
+    final merged = _checkedHeaders(headers);
+    final socket = await WebSocket.connect(
+      uri.toString(),
+      headers: merged.isEmpty ? null : merged,
+    ).timeout(const Duration(seconds: 20));
+    _wsClients[id] = socket;
+    _sockInbox[id] = <String>[];
+    socket.listen(
+      (data) {
+        if (data is String) {
+          _sockInbox[id]?.add(data);
+        } else if (data is List<int>) {
+          _sockInbox[id]?.add('bin:' + base64Encode(data));
+        }
+      },
+      onError: (e) => _sockErrors[id] = e.toString(),
+      onDone: () => _sockInbox[id]?.add('__closed__'),
+      cancelOnError: false,
+    );
+    return id;
+  }
+
+  Future<void> socketSend(String id, String text) async {
+    final socket = _wsClients[id];
+    if (socket == null) throw ArgumentError('no such socket: $id');
+    socket.add(text);
+  }
+
+  Future<void> socketSendBytes(String id, String base64Data) async {
+    final socket = _wsClients[id];
+    if (socket == null) throw ArgumentError('no such socket: $id');
+    socket.add(base64Decode(base64Data.trim()));
+  }
+
+  /// Everything received since the last poll, oldest first.
+  List<String> socketPoll(String id) {
+    final list = _sockInbox[id];
+    if (list == null) return <String>[];
+    final out = List<String>.from(list);
+    list.clear();
+    return out;
+  }
+
+  String socketError(String id) => _sockErrors[id] ?? '';
+
+  Future<void> socketClose(String id) async {
+    final socket = _wsClients.remove(id);
+    _sockInbox.remove(id);
+    _sockErrors.remove(id);
+    try {
+      await socket?.close();
+    } catch (_) {}
+  }
+
+  /// Opens a raw TCP (or TLS) socket. Data is delivered as lines/chunks with
+  /// binary encoded as `bin:<base64>`.
+  Future<String> tcpOpen(String host, int port, {bool tls = false}) async {
+    grants.require(ExtensionPermission.network);
+    final id = 'tcp-${++_netSeq}';
+    final socket = tls
+        ? await SecureSocket.connect(host, port,
+            timeout: const Duration(seconds: 20))
+        : await Socket.connect(host, port,
+            timeout: const Duration(seconds: 20));
+    _tcpClients[id] = socket;
+    _sockInbox[id] = <String>[];
+    socket.listen(
+      (data) => _sockInbox[id]?.add('bin:' + base64Encode(data)),
+      onError: (e) => _sockErrors[id] = e.toString(),
+      onDone: () => _sockInbox[id]?.add('__closed__'),
+      cancelOnError: false,
+    );
+    return id;
+  }
+
+  Future<void> tcpSend(String id, String data, {bool isBase64 = false}) async {
+    final socket = _tcpClients[id];
+    if (socket == null) throw ArgumentError('no such socket: $id');
+    socket.add(isBase64 ? base64Decode(data.trim()) : utf8.encode(data));
+  }
+
+  List<String> tcpPoll(String id) {
+    final list = _sockInbox[id];
+    if (list == null) return <String>[];
+    final out = List<String>.from(list);
+    list.clear();
+    return out;
+  }
+
+  String tcpError(String id) => _sockErrors[id] ?? '';
+
+  Future<void> tcpClose(String id) async {
+    final socket = _tcpClients.remove(id);
+    _sockInbox.remove(id);
+    _sockErrors.remove(id);
+    try {
+      await socket?.close();
+    } catch (_) {}
+  }
+
+  /// Opens a UDP socket bound to an ephemeral local port. [host]/[port] are
+  /// the default destination used by [udpSend].
+  Future<String> udpOpen(String host, int port) async {
+    grants.require(ExtensionPermission.network);
+    final id = 'udp-${++_netSeq}';
+    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    socket.broadcastEnabled = true;
+    _udpClients[id] = socket;
+    _sockInbox[id] = <String>[];
+    socket.listen((event) {
+      if (event == RawSocketEvent.read) {
+        final datagram = socket.receive();
+        if (datagram != null) {
+          final from = datagram.address.address + ':' + datagram.port.toString();
+          _sockInbox[id]?.add(from + '|' + base64Encode(datagram.data));
+        }
+      }
+    });
+    _udpTargets[id] = host + ':' + port.toString();
+    return id;
+  }
+
+  final Map<String, String> _udpTargets = <String, String>{};
+
+  Future<void> udpSend(String id, String data,
+      {String host = '', int port = 0, bool isBase64 = false}) async {
+    final socket = _udpClients[id];
+    if (socket == null) throw ArgumentError('no such socket: $id');
+    final target = host.isEmpty ? (_udpTargets[id] ?? '') : host + ':' + port.toString();
+    final parts = target.split(':');
+    if (parts.length < 2) throw ArgumentError('host and port are required');
+    final address = InternetAddress.tryParse(parts[0]) ??
+        (await InternetAddress.lookup(parts[0])).first;
+    final portNumber = int.parse(parts[1]);
+    final bytes = isBase64 ? base64Decode(data.trim()) : utf8.encode(data);
+    socket.send(bytes, address, portNumber);
+  }
+
+  List<String> udpPoll(String id) {
+    final list = _sockInbox[id];
+    if (list == null) return <String>[];
+    final out = List<String>.from(list);
+    list.clear();
+    return out;
+  }
+
+  void udpClose(String id) {
+    _udpClients.remove(id)?.close();
+    _sockInbox.remove(id);
+    _udpTargets.remove(id);
+  }
+
+  /// Starts a streaming HTTP request (SSE, chunked, long-lived NDJSON...)
+  /// and returns its id. Poll with [httpStreamPoll] for the lines received so
+  /// far. Any method, headers and body are allowed.
+  Future<String> httpStreamOpen(String url,
+      {String method = 'GET',
+      Map<String, String> headers = const {},
+      String body = ''}) async {
+    grants.require(ExtensionPermission.network);
+    _requireOnline();
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
+      throw ArgumentError('url must be http(s)');
+    }
+    final id = 'sse-${++_netSeq}';
+    final request = http.Request(method.trim().toUpperCase().isEmpty
+        ? 'GET'
+        : method.trim().toUpperCase(), uri);
+    request.headers.addAll(_checkedHeaders(headers));
+    request.headers.putIfAbsent('Accept', () => 'text/event-stream');
+    if (body.isNotEmpty) request.body = body;
+    final client = http.Client();
+    _streamClients[id] = client;
+    _streamLines[id] = <String>[];
+    _streamStatus[id] = 0;
+    client.send(request).then((response) {
+      _streamStatus[id] = response.statusCode;
+      response.stream
+          .transform(utf8.decoder)
+          .transform(const LineSplitter())
+          .listen(
+        (line) => _streamLines[id]?.add(line),
+        onError: (e) => _streamErrors[id] = e.toString(),
+        onDone: () => _streamLines[id]?.add('__done__'),
+        cancelOnError: false,
+      );
+    }).catchError((e) {
+      _streamErrors[id] = e.toString();
+    });
+    return id;
+  }
+
+  /// Lines received since the last poll. An empty line separates SSE events.
+  List<String> httpStreamPoll(String id) {
+    final list = _streamLines[id];
+    if (list == null) return <String>[];
+    final out = List<String>.from(list);
+    list.clear();
+    return out;
+  }
+
+  int httpStreamStatus(String id) => _streamStatus[id] ?? 0;
+
+  String httpStreamError(String id) => _streamErrors[id] ?? '';
+
+  Future<void> httpStreamClose(String id) async {
+    final client = _streamClients.remove(id);
+    _streamLines.remove(id);
+    _streamStatus.remove(id);
+    _streamErrors.remove(id);
+    try {
+      client?.close();
+    } catch (_) {}
   }
 
   /// Runs [url] in a headless WebView and returns the first .m3u8 request it
@@ -698,6 +948,274 @@ class ExtensionHostApi {
       title: title.length > 60 ? title.substring(0, 60) : title,
       body: body.length > 150 ? body.substring(0, 150) : body,
       id: 'ext-$extensionId'.hashCode.remainder(100000),
+    );
+  }
+
+  /// A notification with full customisation: drawable [icon] name (default
+  /// BuckMe's), base64 [largeIcon] bitmap, ARGB [color], [ongoing] flag, big
+  /// text, sub text and a [payload] delivered on tap. A unique [id] updates
+  /// the same notification in place.
+  Future<void> notifyEx({
+    required String title,
+    required String body,
+    int id = 0,
+    String icon = '',
+    String largeIcon = '',
+    int? color,
+    bool ongoing = false,
+    String bigText = '',
+    String subText = '',
+    String payload = '',
+  }) async {
+    grants.require(ExtensionPermission.notifications);
+    if (title.isEmpty) return;
+    final nid = id != 0 ? id : 'ext-$extensionId'.hashCode.remainder(100000).abs();
+    await NotificationService.instance.show(
+      title: title,
+      body: body,
+      id: nid,
+      payload: payload.isEmpty ? null : payload,
+      icon: icon,
+      largeIcon: largeIcon,
+      color: color,
+      ongoing: ongoing,
+      bigText: bigText,
+      subText: subText,
+    );
+  }
+
+  /// Schedules a notification for [atMs] (ms since epoch). Fires even when the
+  /// app is closed.
+  Future<bool> scheduleNotification({
+    required int id,
+    required int atMs,
+    required String title,
+    required String body,
+    String icon = '',
+    String largeIcon = '',
+    int? color,
+    bool ongoing = false,
+    String bigText = '',
+    String subText = '',
+  }) async {
+    grants.require(ExtensionPermission.notifications);
+    if (title.isEmpty) return false;
+    return NotificationService.instance.schedule(
+      id: id,
+      when: DateTime.fromMillisecondsSinceEpoch(atMs),
+      title: title,
+      body: body,
+      icon: icon,
+      largeIcon: largeIcon,
+      color: color,
+      ongoing: ongoing,
+      bigText: bigText,
+      subText: subText,
+    );
+  }
+
+  Future<void> cancelNotification(int id) async {
+    grants.require(ExtensionPermission.notifications);
+    await NotificationService.instance.cancel(id);
+  }
+
+  Future<void> cancelAllNotifications() async {
+    grants.require(ExtensionPermission.notifications);
+    await NotificationService.instance.cancelAll();
+  }
+
+  // ---- files: pick, export, download, install ----
+
+  /// Lets the user choose a file on the device. With [kind] `text` returns
+  /// `{name, text, size}`; with `image` returns `{name, image, size}` where
+  /// image is base64 PNG/JPEG. Empty map when the user cancels.
+  Future<Map<String, dynamic>> pickFile({String kind = 'text'}) async {
+    if (kind == 'image') {
+      final picked = await FilePicker.platform.pickFiles(
+          type: FileType.image, withData: true);
+      if (picked == null || picked.files.isEmpty) return <String, dynamic>{};
+      final f = picked.files.first;
+      final bytes = f.bytes;
+      if (bytes == null) return <String, dynamic>{};
+      return <String, dynamic>{
+        'name': f.name,
+        'image': base64Encode(bytes),
+        'size': bytes.length,
+      };
+    }
+    final picked =
+        await FilePicker.platform.pickFiles(type: FileType.any, withData: true);
+    if (picked == null || picked.files.isEmpty) return <String, dynamic>{};
+    final f = picked.files.first;
+    final bytes = f.bytes;
+    if (bytes == null) return <String, dynamic>{};
+    return <String, dynamic>{
+      'name': f.name,
+      'text': utf8.decode(bytes, allowMalformed: true),
+      'size': bytes.length,
+    };
+  }
+
+  /// Writes [contents] to a temp file called [name] and opens the system share
+  /// sheet so the user can save it to Downloads, Drive or another app.
+  /// [isBase64] decodes binary content first.
+  Future<bool> exportFile(
+    String name,
+    String contents, {
+    bool isBase64 = false,
+    String mime = '',
+    String subject = '',
+  }) async {
+    final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    if (safe.isEmpty) throw ArgumentError('name is required');
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}${Platform.pathSeparator}$safe');
+    final bytes = isBase64 ? base64Decode(contents.trim()) : utf8.encode(contents);
+    await file.writeAsBytes(bytes, flush: true);
+    final title = subject.trim();
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile(file.path, mimeType: mime.trim().isEmpty ? null : mime.trim())],
+      text: title.isEmpty ? null : title,
+      subject: title.isEmpty ? null : title,
+      title: title.isEmpty ? null : title,
+    ));
+    return true;
+  }
+
+  /// Downloads [url] with Android's DownloadManager (keeps running when the
+  /// app is closed) into BuckMe's external Downloads folder and waits for it
+  /// to finish. Returns `{id, name, path}`.
+  Future<Map<String, dynamic>> downloadFile(String url,
+      {String name = '', String title = ''}) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
+      throw ArgumentError('url must be http(s)');
+    }
+    var fileName = name.trim();
+    if (fileName.isEmpty) {
+      fileName = uri.pathSegments.isEmpty ? '' : uri.pathSegments.last;
+      if (fileName.isEmpty) fileName = 'download';
+    }
+    fileName = fileName.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    const folder = 'extensions';
+    final id = await BackgroundDownloader.instance.enqueue(
+      url: uri.toString(),
+      fileName: fileName,
+      title: title.trim().isEmpty ? fileName : title.trim(),
+      folder: folder,
+    );
+    if (id == null) throw StateError('Downloads are not supported here');
+    final start = DateTime.now();
+    while (DateTime.now().difference(start) < const Duration(minutes: 3)) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      final st = await BackgroundDownloader.instance.status(id);
+      if (st.state == 'success') {
+        final path = await BackgroundDownloader.instance
+            .localPath(id, fileName, folder: folder);
+        return <String, dynamic>{'id': id, 'name': fileName, 'path': path ?? ''};
+      }
+      if (st.state == 'failed') throw StateError('Download failed');
+    }
+    throw StateError('Download timed out');
+  }
+
+  static const MethodChannel _updaterChannel =
+      MethodChannel('com.bytarch.buckme_savings/updater');
+
+  /// Whether BuckMe may install APKs (install unknown apps switch on).
+  Future<bool> canInstallApk() async {
+    try {
+      return (await _updaterChannel.invokeMethod<bool>('canInstall')) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Opens the Android screen that lets the user allow installing apps.
+  Future<void> openInstallSettings() async {
+    try {
+      await _updaterChannel.invokeMethod('openInstallSettings');
+    } catch (_) {}
+  }
+
+  /// Hands an APK file on the device to Android's installer.
+  Future<bool> installApk(String path) async {
+    final file = File(path);
+    if (!await file.exists()) throw ArgumentError('APK not found');
+    try {
+      return (await _updaterChannel
+              .invokeMethod<bool>('install', {'path': path})) ==
+          true;
+    } catch (_) {
+      throw StateError('Install failed');
+    }
+  }
+
+  // ---- background tasks ----
+
+  /// Registers a periodic background task that runs while BuckMe is closed
+  /// (WorkManager, Android, minimum 15 minutes): it fetches [url] and shows a
+  /// notification with [title] / [body] plus the response status. Returns the
+  /// task name to pass to [stopBackgroundTask].
+  Future<String> startBackgroundTask(
+    String id,
+    int minutes,
+    String url, {
+    String title = '',
+    String body = '',
+    String method = 'GET',
+    String postBody = '',
+  }) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https')) {
+      throw ArgumentError('url must be http(s)');
+    }
+    final slug = id.replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_');
+    final taskName = 'extbg_${extensionId.hashCode.abs()}_$slug';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      'extbg:$taskName',
+      jsonEncode(<String, dynamic>{
+        'url': uri.toString(),
+        'title': title,
+        'body': body,
+        'method': method,
+        'postBody': postBody,
+      }),
+    );
+    await Workmanager().registerPeriodicTask(
+      taskName,
+      'ext-background',
+      frequency: Duration(minutes: minutes < 15 ? 15 : minutes),
+      existingWorkPolicy: ExistingPeriodicWorkPolicy.replace,
+      constraints: Constraints(networkType: NetworkType.connected),
+      inputData: <String, dynamic>{'config': 'extbg:$taskName'},
+    );
+    return taskName;
+  }
+
+  Future<void> stopBackgroundTask(String taskName) async {
+    await Workmanager().cancelByUniqueName(taskName);
+  }
+
+  // ---- markdown ----
+
+  /// Renders [text] with BuckMe's gpt_markdown renderer (headings, lists,
+  /// tables, code blocks, maths, links, images). No permission needed.
+  Widget markdown(String text,
+      {double fontSize = 15, String color = '', bool followLinks = false}) {
+    var c = const Color(0xFFFFFFFF);
+    final hex = color.trim().replaceFirst('#', '');
+    if (hex.length == 6 || hex.length == 8) {
+      final value = int.tryParse(hex, radix: 16);
+      if (value != null) {
+        c = Color(hex.length == 6 ? (0xFF000000 | value) : value);
+      }
+    }
+    return GptMarkdown(
+      text,
+      style: TextStyle(fontSize: fontSize, color: c, height: 1.38),
+      followLinkColor: followLinks,
     );
   }
 
@@ -1510,6 +2028,29 @@ class ExtensionHostApi {
           if (list.length > 100) list.removeAt(0);
         },
       );
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final platform = controller.platform;
+      if (platform is AndroidWebViewController) {
+        platform
+            .setMediaPlaybackRequiresUserGesture(false)
+            .then((_) {}, onError: (_) {});
+        platform.setOnShowFileSelector((params) async {
+          try {
+            final res = await FilePicker.platform.pickFiles(
+              type: FileType.any,
+              withData: false,
+            );
+            if (res == null) return <String>[];
+            return res.files
+                .map((f) => f.path ?? '')
+                .where((p) => p.isNotEmpty)
+                .toList();
+          } catch (_) {
+            return <String>[];
+          }
+        });
+      }
+    }
     if (userAgent.trim().isNotEmpty) {
       controller.setUserAgent(userAgent.trim());
     }
@@ -1600,6 +2141,56 @@ class ExtensionHostApi {
     _webViews.remove(id);
     _webStates.remove(id);
     _webOrder.remove(id);
+  }
+
+  /// Runs [javascript] in the page and returns its JSON-encoded result.
+  Future<String> webEvalResult(String id, String javascript) async {
+    final value = await _web(id).runJavaScriptReturningResult(javascript);
+    return value.toString();
+  }
+
+  /// Loads an HTML string (with [baseUrl] for relative links) into the view.
+  Future<void> webLoadHtml(String id, String html, {String baseUrl = ''}) async {
+    await _web(id).loadHtmlString(
+      html,
+      baseUrl: baseUrl.trim().isEmpty ? null : baseUrl.trim(),
+    );
+  }
+
+  /// Goes forward in the history, returning false if there is nowhere to go.
+  Future<bool> webForward(String id) async {
+    final c = _web(id);
+    if (!await c.canGoForward()) return false;
+    await c.goForward();
+    return true;
+  }
+
+  /// Overrides the User-Agent header for the view.
+  Future<void> webSetUserAgent(String id, String userAgent) async {
+    await _web(id).setUserAgent(userAgent.trim().isEmpty ? null : userAgent.trim());
+  }
+
+  /// Allows or blocks autoplay / media that needs no user gesture.
+  Future<void> webSetMediaGestures(String id, bool required) async {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    final platform = _web(id).platform;
+    if (platform is AndroidWebViewController) {
+      await platform.setMediaPlaybackRequiresUserGesture(required);
+    }
+  }
+
+  /// Sets a cookie for [url] (the cookie is also sent to its domain).
+  Future<void> webSetCookie(String url, String name, String value,
+      {String path = '/'}) async {
+    final host = Uri.parse(url.trim()).host;
+    await WebViewCookieManager().setCookie(
+      WebViewCookie(name: name, value: value, domain: host, path: path),
+    );
+  }
+
+  /// Removes every cookie the app's web views have stored.
+  Future<void> webClearCookies() async {
+    await WebViewCookieManager().clearCookies();
   }
 
   // ---- local web server ----

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart'
@@ -6,6 +7,8 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 import 'package:buckme_savings/theme/app_theme.dart';
 import 'package:buckme_savings/services/offline_pack_service.dart';
@@ -68,6 +71,56 @@ const String _extensionUpdateTask = 'extension-updates';
 @pragma('vm:entry-point')
 void callbackDispatcher() {
   Workmanager().executeTask((task, inputData) async {
+    if (task == 'ext-background') {
+      try {
+        final config = inputData?['config']?.toString() ?? '';
+        if (config.isNotEmpty) {
+          final prefs = await SharedPreferences.getInstance();
+          final raw = prefs.getString(config);
+          if (raw != null && raw.isNotEmpty) {
+            final cfg = jsonDecode(raw);
+            if (cfg is Map) {
+              final url = (cfg['url'] ?? '').toString();
+              final method = (cfg['method'] ?? 'GET').toString().toUpperCase();
+              final postBody = (cfg['postBody'] ?? '').toString();
+              if (url.isNotEmpty) {
+                final uri = Uri.tryParse(url);
+                if (uri != null) {
+                  String note = '';
+                  try {
+                    final res = method == 'POST'
+                        ? await http
+                            .post(uri, body: postBody)
+                            .timeout(const Duration(seconds: 25))
+                        : await http
+                            .get(uri)
+                            .timeout(const Duration(seconds: 25));
+                    note = 'HTTP ' + res.statusCode.toString();
+                    final snippet = res.body.replaceAll(
+                        RegExp(r'\s+'), ' ');
+                    if (snippet.isNotEmpty) {
+                      note += ' - ' +
+                          (snippet.length > 120
+                              ? snippet.substring(0, 120)
+                              : snippet);
+                    }
+                  } catch (e) {
+                    note = 'Task ran (request failed)';
+                  }
+                  final title = (cfg['title'] ?? '').toString();
+                  final body = (cfg['body'] ?? '').toString();
+                  await NotificationService.instance.show(
+                    title: title.isEmpty ? 'Background task' : title,
+                    body: body.isEmpty ? note : (body + ' - ' + note),
+                    id: config.hashCode.remainder(100000).abs(),
+                  );
+                }
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
     if (task == _extensionUpdateTask) {
       try {
         final updated = await ExtensionUpdateService.instance.checkNow();

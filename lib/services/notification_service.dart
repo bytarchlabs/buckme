@@ -86,29 +86,69 @@ class NotificationService {
     } catch (_) {}
   }
 
-  Future<void> show({
-    required String title,
-    required String body,
-    int id = 0,
-    String? payload,
-  }) async {
-    if (!_initialized) await init();
-    const androidDetails = AndroidNotificationDetails(
+  /// Android details builder for an extension notification: drawable [icon]
+  /// name, a base64 [largeIcon] bitmap, an ARGB [color], an ongoing flag, big
+  /// text and sub text.
+  AndroidNotificationDetails _details({
+    String icon = '',
+    String largeIcon = '',
+    int? color,
+    bool ongoing = false,
+    String bigText = '',
+    String subText = '',
+  }) {
+    final ic = icon.trim();
+    return AndroidNotificationDetails(
       channelId,
       channelName,
       channelDescription: channelDescription,
       importance: Importance.high,
       priority: Priority.high,
-      icon: '@drawable/ic_stat_buckme',
+      icon: ic.isEmpty
+          ? '@drawable/ic_stat_buckme'
+          : (ic.contains('/') ? ic : '@drawable/$ic'),
       playSound: true,
       enableVibration: true,
+      ongoing: ongoing,
+      autoCancel: !ongoing,
+      color: color == null ? null : Color(color),
+      largeIcon: largeIcon.trim().isEmpty
+          ? null
+          : ByteArrayAndroidBitmap.fromBase64String(largeIcon.trim()),
+      subText: subText.trim().isEmpty ? null : subText.trim(),
+      styleInformation: bigText.trim().isEmpty
+          ? null
+          : BigTextStyleInformation(bigText.trim()),
+    );
+  }
+
+  Future<void> show({
+    required String title,
+    required String body,
+    int id = 0,
+    String? payload,
+    String icon = '',
+    String largeIcon = '',
+    int? color,
+    bool ongoing = false,
+    String bigText = '',
+    String subText = '',
+  }) async {
+    if (!_initialized) await init();
+    final details = _details(
+      icon: icon,
+      largeIcon: largeIcon,
+      color: color,
+      ongoing: ongoing,
+      bigText: bigText,
+      subText: subText,
     );
     try {
       await _plugin.show(
         id: id,
         title: title,
         body: body,
-        notificationDetails: const NotificationDetails(android: androidDetails),
+        notificationDetails: NotificationDetails(android: details),
         payload: payload,
       );
     } catch (_) {}
@@ -212,6 +252,12 @@ class NotificationService {
     required DateTime when,
     required String title,
     required String body,
+    String icon = '',
+    String largeIcon = '',
+    int? color,
+    bool ongoing = false,
+    String bigText = '',
+    String subText = '',
   }) async {
     if (!_initialized) await init();
     final tzWhen = tz.TZDateTime.from(when, tz.local);
@@ -222,7 +268,16 @@ class NotificationService {
         title: title,
         body: body,
         scheduledDate: tzWhen,
-        notificationDetails: const NotificationDetails(android: androidDetails),
+        notificationDetails: NotificationDetails(
+          android: _details(
+            icon: icon,
+            largeIcon: largeIcon,
+            color: color,
+            ongoing: ongoing,
+            bigText: bigText,
+            subText: subText,
+          ),
+        ),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
       return true;

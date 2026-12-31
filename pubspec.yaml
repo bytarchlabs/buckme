@@ -53,6 +53,7 @@ dependencies:
   # Embedded browser view for extensions (extension screens can host a live
   # web page: WASM apps, scripts, canvas/WebGL).
   webview_flutter: ^4.10.0
+  webview_flutter_android: ^4.13.0
   tom_d4rt: ^1.289.0
   tom_d4rt_flutter: ^1.13.4
   # Analyzer-free runtime for precompiled AST extension bundles. 2.0.0 is the
