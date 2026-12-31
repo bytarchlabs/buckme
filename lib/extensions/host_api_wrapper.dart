@@ -32,8 +32,6 @@ import 'package:buckme_host/host.dart';
 
 Future<void> hostStorageSet(String key, String value) =>
     buckmeHostCall($id, 'storageSet', key, value);
-Future<void> hostClipboardSet(String text) =>
-    buckmeHostCall($id, 'clipboardSet', text);
 Future<String> hostStorageGet(String key) =>
     buckmeHostCall($id, 'storageGet', key);
 Future<String> hostFetch(String url,
