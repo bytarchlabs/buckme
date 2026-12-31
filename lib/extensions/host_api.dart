@@ -115,6 +115,15 @@ class ExtensionHostApi {
         '';
   }
 
+  /// Copies [text] to the device clipboard. No permission is needed: the
+  /// extension can only do this from a button the user taps.
+  Future<void> clipboardSet(String text) async {
+    if (text.length > 200000) {
+      throw ArgumentError('clipboard text too big');
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+  }
+
   Map<String, String> _checkedHeaders(Map<String, String> headers) {
     if (headers.length > 32) {
       throw ArgumentError('too many headers (max 32)');

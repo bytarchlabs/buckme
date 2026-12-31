@@ -498,6 +498,10 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
       return api.storageGet(
         D4.getRequiredArg<String>(positional, 2, 'key', 'hostStorageGet'),
       );
+    case 'clipboardSet':
+      return api.clipboardSet(
+        D4.getRequiredArg<String>(positional, 2, 'text', 'hostClipboardSet'),
+      );
     case 'fetch':
       return api.fetch(
         D4.getRequiredArg<String>(positional, 2, 'url', 'hostFetch'),
