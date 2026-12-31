@@ -109,16 +109,61 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
     });
     Map<String, dynamic>? info;
     Map<String, dynamic>? update;
+    Map<String, dynamic>? download;
     try {
       info = await hostInstalledVersion();
       update = await hostLatestUpdate();
+      download = hostUpdateDownloadState();
     } catch (_) {}
     if (!mounted) return;
     setState(() {
       _info = info;
       _update = update;
+      _download = download;
       _checking = false;
     });
+  }
+
+  /// The APK path when this update was already downloaded (e.g. before the
+  /// screen was closed), so the user can install it without downloading again.
+  String? _readyPath() {
+    final state = _download;
+    final update = _update;
+    if (state == null || update == null) return null;
+    if (state['downloading'] == true) return null;
+    final path = state['path'];
+    if (path is! String || path.isEmpty) return null;
+    final version = state['version'];
+    if (version is String && version.isNotEmpty && version != update['version']) {
+      return null;
+    }
+    return path;
+  }
+
+  Future<void> _installReady(String path) async {
+    setState(() {
+      _installing = true;
+      _error = null;
+    });
+    try {
+      if (!await hostCanInstallUpdate()) {
+        if (!mounted) return;
+        setState(() => _installing = false);
+        _toast('Enable "install unknown apps" to update');
+        await hostOpenUpdateSettings();
+        return;
+      }
+      await hostInstallUpdate(path);
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _installing = false;
+          _error = 'Could not open the installer for the downloaded update.';
+        });
+      }
+      return;
+    }
+    if (mounted) setState(() => _installing = false);
   }
 
   Future<void> _install() async {
@@ -322,7 +367,11 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: _installing ? null : _install,
+              onPressed: _installing
+                  ? null
+                  : (_readyPath() != null
+                      ? () => _installReady(_readyPath()!)
+                      : _install),
               icon: _installing
                   ? const SizedBox(
                       width: 18,
@@ -330,8 +379,14 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                       child: CircularProgressIndicator(
                           strokeWidth: 2, color: Colors.white),
                     )
-                  : const Icon(Icons.download, size: 19),
-              label: Text(_installing ? _progressLabel() : 'Download & install'),
+                  : Icon(_readyPath() != null
+                      ? Icons.install_mobile
+                      : Icons.download, size: 19),
+              label: Text(_installing
+                  ? _progressLabel()
+                  : (_readyPath() != null
+                      ? 'Install update'
+                      : 'Download & install')),
               style: ElevatedButton.styleFrom(
                 backgroundColor: kSavings,
                 foregroundColor: Colors.black,

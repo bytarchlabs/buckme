@@ -45,6 +45,8 @@ class UpdateService {
       'https://api.github.com/repos/$owner/$repo/releases/latest';
   static const String _channel = 'com.bytarch.buckme_savings/updater';
   static const String _lastCheckKey = 'buckme_last_update_check';
+  static const String _downloadPathKey = 'buckme_update_download_path';
+  static const String _downloadVersionKey = 'buckme_update_download_version';
 
   /// Re-check while the app stays open, so a release published mid-session is
   /// picked up without a restart. The GitHub API allows 60 calls an hour per
@@ -170,6 +172,25 @@ class UpdateService {
     AppUpdate update, {
     void Function(int received, int total)? onProgress,
   }) async {
+    final dir = await getApplicationCacheDirectory();
+    final file = File('${dir.path}${Platform.pathSeparator}buckme-update.apk');
+    final prefs = await SharedPreferences.getInstance();
+
+    // A previous download of this same version is still on disk: reuse it so
+    // reopening the updates screen (or the app) never downloads it again.
+    if (await file.exists() &&
+        prefs.getString(_downloadVersionKey) == update.version &&
+        await file.length() > 100000) {
+      final size = await file.length();
+      downloading = false;
+      downloadVersion = update.version;
+      downloadReceived = size;
+      downloadTotal = size;
+      downloadPath = file.path;
+      downloadError = null;
+      return file.path;
+    }
+
     downloading = true;
     downloadVersion = update.version;
     downloadReceived = 0;
@@ -179,8 +200,6 @@ class UpdateService {
     _lastNotify = null;
     await _notifyDownload(update.version);
 
-    final dir = await getApplicationCacheDirectory();
-    final file = File('${dir.path}${Platform.pathSeparator}buckme-update.apk');
     if (await file.exists()) await file.delete();
 
     try {
@@ -216,6 +235,8 @@ class UpdateService {
       if (size < 100000) throw Exception('Downloaded file is too small');
       downloadPath = file.path;
       downloading = false;
+      await prefs.setString(_downloadVersionKey, update.version);
+      await prefs.setString(_downloadPathKey, file.path);
       await NotificationService.instance.appUpdateProgress(
         title: 'Update ${update.version} downloaded',
         body: 'Installing\u2026',
@@ -249,10 +270,35 @@ class UpdateService {
     await _method.invokeMethod('install', {'path': path});
   }
 
+  /// Restores a finished download after an app restart: the APK is still in
+  /// the cache directory, so the updates screen can install it again without
+  /// downloading it from scratch.
+  Future<void> restoreDownload() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final version = prefs.getString(_downloadVersionKey);
+      final path = prefs.getString(_downloadPathKey);
+      if (version == null || path == null) return;
+      final file = File(path);
+      if (!await file.exists() || await file.length() < 100000) {
+        await prefs.remove(_downloadPathKey);
+        await prefs.remove(_downloadVersionKey);
+        return;
+      }
+      final size = await file.length();
+      downloadVersion = version;
+      downloadPath = path;
+      downloadReceived = size;
+      downloadTotal = size;
+      downloading = false;
+      downloadError = null;
+    } catch (_) {}
+  }
   /// Called once shortly after app start. Does nothing unless a newer public
   /// release exists; then downloads and launches the installer automatically.
   /// Keeps re-checking while the app stays open.
   Future<void> autoCheckAndInstall(GlobalKey<NavigatorState> navKey) async {
+    await restoreDownload();
     await _autoCheck(navKey);
     _timer ??= Timer.periodic(_checkInterval, (_) {
       unawaited(_autoCheck(navKey));
