@@ -1,16 +1,12 @@
 // Software updates, rebuilt as an extension.
 //
 // This UI was formerly the app's built-in Updates screen and now lives only
-// here, in interpreted Dart, wired to the real updater through the host's
-// `updates` surface: the installed version via `hostInstalledVersion`, the
-// latest release via `hostLatestUpdate`, and downloading + installing with
-// `hostDownloadUpdate`, `hostCanInstallUpdate`, `hostOpenUpdateSettings`
-// and `hostInstallUpdate`. Android's installer still does the actual
-// install; this screen just drives it.
+// here, in interpreted Dart, wired to the host's `updates` surface: the
+// installed version via `hostInstalledVersion` and the latest release via
+// `hostLatestUpdate`. The download itself is handed to the system browser
+// (`hostOpenExternalUrl`), which saves the APK and opens the installer.
 //
 // AppTheme is not bridged, so the app colors are inlined as constants.
-
-import 'dart:async';
 
 import 'package:flutter/material.dart';
 
@@ -41,65 +37,13 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
   Map<String, dynamic>? _info;
   Map<String, dynamic>? _update;
   bool _checking = true;
-  bool _installing = false;
+  bool _opening = false;
   String? _error;
-  Map<String, dynamic>? _download;
-  Timer? _poll;
 
   @override
   void initState() {
     super.initState();
     _load();
-  }
-
-  @override
-  void dispose() {
-    _poll?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _tick() async {
-    try {
-      final state = await hostUpdateDownloadState();
-      if (!mounted) return;
-      setState(() => _download = state);
-    } catch (_) {}
-  }
-
-  void _startPolling() {
-    _poll?.cancel();
-    _poll = Timer.periodic(const Duration(milliseconds: 300), (_) {
-      _tick();
-    });
-  }
-
-  void _stopPolling() {
-    _poll?.cancel();
-    _poll = null;
-  }
-
-  double? _progress() {
-    final state = _download;
-    if (state == null || state['downloading'] != true) return null;
-    final total = state['total'];
-    if (total is num && total > 0) {
-      final value = state['progress'];
-      if (value is num) return value.toDouble().clamp(0.0, 1.0);
-    }
-    return null;
-  }
-
-  String _progressLabel() {
-    final state = _download;
-    if (state == null || state['downloading'] != true) return 'Installing…';
-    final total = state['total'];
-    final received = state['received'];
-    if (total is num && total > 0 && received is num) {
-      final percent = ((received / total) * 100).round();
-      final mb = (received / (1024 * 1024)).toStringAsFixed(1);
-      return '$percent%  ·  $mb MB';
-    }
-    return 'Starting download…';
   }
 
   Future<void> _load() async {
@@ -109,98 +53,42 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
     });
     Map<String, dynamic>? info;
     Map<String, dynamic>? update;
-    Map<String, dynamic>? download;
     try {
       info = await hostInstalledVersion();
       update = await hostLatestUpdate();
-      download = hostUpdateDownloadState();
     } catch (_) {}
     if (!mounted) return;
     setState(() {
       _info = info;
       _update = update;
-      _download = download;
       _checking = false;
     });
   }
 
-  /// The APK path when this update was already downloaded (e.g. before the
-  /// screen was closed), so the user can install it without downloading again.
-  String? _readyPath() {
-    final state = _download;
+  /// Opens the release APK link in the browser so it can download and install.
+  Future<void> _openInBrowser() async {
     final update = _update;
-    if (state == null || update == null) return null;
-    if (state['downloading'] == true) return null;
-    final path = state['path'];
-    if (path is! String || path.isEmpty) return null;
-    final version = state['version'];
-    if (version is String && version.isNotEmpty && version != update['version']) {
-      return null;
-    }
-    return path;
-  }
-
-  Future<void> _installReady(String path) async {
-    setState(() {
-      _installing = true;
-      _error = null;
-    });
-    try {
-      if (!await hostCanInstallUpdate()) {
-        if (!mounted) return;
-        setState(() => _installing = false);
-        _toast('Enable "install unknown apps" to update');
-        await hostOpenUpdateSettings();
-        return;
-      }
-      await hostInstallUpdate(path);
-    } catch (_) {
-      if (mounted) {
-        setState(() {
-          _installing = false;
-          _error = 'Could not open the installer for the downloaded update.';
-        });
-      }
+    if (update == null) return;
+    final apk = (update['apkUrl'] ?? '').toString().trim();
+    final page = (update['pageUrl'] ?? '').toString().trim();
+    final url = apk.isNotEmpty ? apk : page;
+    if (url.isEmpty) {
+      setState(() => _error = 'This release has no download link.');
       return;
     }
-    if (mounted) setState(() => _installing = false);
-  }
-
-  Future<void> _install() async {
-    if (_update == null) return;
     setState(() {
-      _installing = true;
+      _opening = true;
       _error = null;
-      _download = null;
     });
-    _startPolling();
     try {
-      final path = await hostDownloadUpdate();
-      _stopPolling();
-      await _tick();
-      if (!await hostCanInstallUpdate()) {
-        if (!mounted) return;
-        setState(() => _installing = false);
-        _toast('Enable "install unknown apps" to update');
-        await hostOpenUpdateSettings();
-        return;
+      final ok = await hostOpenExternalUrl(url);
+      if (!ok && mounted) {
+        setState(() => _error = 'Could not open the browser.');
       }
-      await hostInstallUpdate(path);
-      if (mounted) setState(() => _installing = false);
     } catch (_) {
-      _stopPolling();
-      if (!mounted) return;
-      setState(() {
-        _installing = false;
-        _error = 'Could not download the update. Check your connection.';
-      });
+      if (mounted) setState(() => _error = 'Could not open the browser.');
     }
-  }
-
-  void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    if (mounted) setState(() => _opening = false);
   }
 
   @override
@@ -346,47 +234,20 @@ class _UpdatesScreenState extends State<UpdatesScreen> {
                   color: kTextMuted, fontSize: 12, height: 1.5),
             ),
           ],
-          if (_installing) ...[
-            const SizedBox(height: 16),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: _progress(),
-                color: kSavings,
-                backgroundColor: Colors.white12,
-                minHeight: 6,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              _progressLabel(),
-              style: const TextStyle(color: kTextMuted, fontSize: 12),
-            ),
-          ],
           const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: _installing
-                  ? null
-                  : (_readyPath() != null
-                      ? () => _installReady(_readyPath()!)
-                      : _install),
-              icon: _installing
+              onPressed: _opening ? null : _openInBrowser,
+              icon: _opening
                   ? const SizedBox(
                       width: 18,
                       height: 18,
                       child: CircularProgressIndicator(
                           strokeWidth: 2, color: Colors.white),
                     )
-                  : Icon(_readyPath() != null
-                      ? Icons.install_mobile
-                      : Icons.download, size: 19),
-              label: Text(_installing
-                  ? _progressLabel()
-                  : (_readyPath() != null
-                      ? 'Install update'
-                      : 'Download & install')),
+                  : const Icon(Icons.download, size: 19),
+              label: const Text('Download in browser'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: kSavings,
                 foregroundColor: Colors.black,
