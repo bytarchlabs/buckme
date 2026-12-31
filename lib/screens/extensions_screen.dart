@@ -10,6 +10,7 @@ import 'package:buckme_savings/extensions/ast_bundle_codec.dart'
     show kAstBundleSourceKey;
 import 'package:buckme_savings/extensions/manager.dart';
 import 'package:buckme_savings/extensions/manifest.dart';
+import 'package:buckme_savings/extensions/permissions.dart';
 import 'package:buckme_savings/extensions/registry.dart';
 import 'package:buckme_savings/services/extension_defaults_service.dart';
 import 'package:buckme_savings/services/extension_task_service.dart';
