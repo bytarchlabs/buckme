@@ -75,7 +75,7 @@ String? _normalizeHttpsUrl(String value) {
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
   if (uri.userInfo.isNotEmpty) return null;
   if (uri.path.isEmpty || uri.path == '/') return null;
-  return uri.replace(fragment: '').toString();
+  return uri.removeFragment().toString();
 }
 
 /// True when [uri] points at a GitHub repository rather than a file inside

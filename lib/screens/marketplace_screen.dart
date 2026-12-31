@@ -67,7 +67,12 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
   void initState() {
     super.initState();
     if (widget.webStore) _initWebStore();
-    _bootstrap();
+    if (widget.request != null) {
+      _bootstrap();
+    } else if (!widget.webStore) {
+      // The native list is shown straight away: load it once.
+      unawaited(_refresh());
+    }
   }
 
   void _initWebStore() {
