@@ -171,6 +171,9 @@ Future<Map<String, dynamic>> hostPickFile({String kind = 'text'}) =>
 Future<bool> hostExportFile(String name, String contents,
         {bool isBase64 = false, String mime = '', String subject = ''}) =>
     buckmeHostCall($id, 'exportFile', name, contents, isBase64, mime, subject);
+Future<Map<String, dynamic>> hostSaveFile(String name, String contents,
+        {bool isBase64 = false, String folder = 'extensions'}) =>
+    buckmeHostCall($id, 'saveFile', name, contents, isBase64, folder);
 Future<Map<String, dynamic>> hostDownloadFile(String url,
         {String name = '', String title = ''}) =>
     buckmeHostCall($id, 'downloadFile', url, name, title);

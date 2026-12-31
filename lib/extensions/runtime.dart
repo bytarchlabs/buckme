@@ -950,6 +950,13 @@ Object? _dispatchApiCall(ExtensionHostApi api, List<Object?> positional) {
         mime: _optStringArg(positional, 5, ''),
         subject: _optStringArg(positional, 6, ''),
       );
+    case 'saveFile':
+      return api.saveFile(
+        _optStringArg(positional, 2, ''),
+        _optStringArg(positional, 3, ''),
+        isBase64: _optBoolArg(positional, 4, false),
+        folder: _optStringArg(positional, 5, 'extensions'),
+      );
     case 'downloadFile':
       return api.downloadFile(
         _optStringArg(positional, 2, ''),

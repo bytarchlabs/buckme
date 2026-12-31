@@ -1082,6 +1082,37 @@ class ExtensionHostApi {
     return true;
   }
 
+  /// Writes [contents] straight into the device's Downloads folder
+  /// (`Downloads/<folder>/<name>`) without any dialog. Returns
+  /// `{path, name, size}`.
+  Future<Map<String, dynamic>> saveFile(
+    String name,
+    String contents, {
+    bool isBase64 = false,
+    String folder = 'extensions',
+  }) async {
+    final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    if (safe.isEmpty) throw ArgumentError('name is required');
+    final cleanFolder =
+        folder.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    Directory? base;
+    try {
+      final dirs =
+          await getExternalStorageDirectories(type: StorageDirectory.downloads);
+      if (dirs != null && dirs.isNotEmpty) base = dirs.first;
+    } catch (_) {}
+    base ??= await getExternalStorageDirectory();
+    base ??= await getApplicationDocumentsDirectory();
+    final dir = Directory(
+        '${base.path}${Platform.pathSeparator}${cleanFolder.isEmpty ? 'extensions' : cleanFolder}');
+    await dir.create(recursive: true);
+    final file = File('${dir.path}${Platform.pathSeparator}$safe');
+    final bytes =
+        isBase64 ? base64Decode(contents.trim()) : utf8.encode(contents);
+    await file.writeAsBytes(bytes, flush: true);
+    return {'path': file.path, 'name': safe, 'size': bytes.length};
+  }
+
   /// Downloads [url] with Android's DownloadManager (keeps running when the
   /// app is closed) into BuckMe's external Downloads folder and waits for it
   /// to finish. Returns `{id, name, path}`.
