@@ -199,11 +199,12 @@ void main() {
       expect(
           parse('https://example.com/extensions/index.json')?.url,
           'https://example.com/extensions/index.json');
-      // A GitHub release asset manifest is a URL, not a repo link.
+      // A GitHub release asset manifest is a URL, not a repo link. Query
+      // percent-encoding is decoded like any other query parameter.
       expect(
           parse('buckme://extension?url=https://github.com/alice/ext/releases/download/com.example.weather%401.0.0/manifest.json')
               ?.url,
-          'https://github.com/alice/ext/releases/download/com.example.weather%401.0.0/manifest.json');
+          'https://github.com/alice/ext/releases/download/com.example.weather@1.0.0/manifest.json');
       // Other hosts are fine when the URL is https.
       expect(parse('https://gitlab.com/alice/extensions')?.url,
           'https://gitlab.com/alice/extensions');
