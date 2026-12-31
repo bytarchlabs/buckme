@@ -71,11 +71,15 @@ class ExtensionLink {
 /// null when it is not one. Fragments are dropped; userinfo is rejected so a
 /// link cannot disguise its host.
 String? _normalizeHttpsUrl(String value) {
-  final uri = Uri.tryParse(value.trim());
+  final text = value.trim();
+  final uri = Uri.tryParse(text);
   if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
   if (uri.userInfo.isNotEmpty) return null;
   if (uri.path.isEmpty || uri.path == '/') return null;
-  return uri.removeFragment().toString();
+  // Drop the fragment by cutting the raw text so the rest of the URL keeps
+  // its exact percent-encoding (a re-built Uri would decode e.g. %40).
+  final hash = text.indexOf('#');
+  return hash == -1 ? text : text.substring(0, hash);
 }
 
 /// True when [uri] points at a GitHub repository rather than a file inside
